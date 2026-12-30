@@ -16,7 +16,10 @@ use koma_core::{
 };
 use koma_db::Databases;
 use koma_ffmpeg::FfmpegProbe;
-use koma_library::jobs::{JobServices, StepOutcome, backoff_delay, defer_job, pick_job, run_job};
+use koma_library::jobs::{
+    EnrichServices, JobServices, StepOutcome, backoff_delay, defer_job, pick_job, run_job,
+};
+use koma_library::provider_pause::{PROVIDER_PAUSE, ProviderPause};
 use koma_metadata::catalogue::Catalogue;
 use koma_metadata::fanart::FanartClient;
 use koma_metadata::keys::{ApiKeys, BUILT_IN_FANART_PROJECT_KEY, BUILT_IN_TMDB_KEY};
@@ -191,7 +194,6 @@ impl JobInbox {
 }
 
 /// Clients built once per thread lifetime and borrowed by each step.
-#[allow(dead_code)] // Used by provider gating and upkeep in the next tasks.
 pub(crate) struct Providers<'a> {
     pub search: &'a dyn TitleSearch,
     pub details: &'a dyn DetailsSource,
@@ -203,8 +205,11 @@ pub(crate) struct Jobs<'a> {
     databases: &'a Databases,
     workers: &'a Workers,
     clock: Clock<'a>,
-    #[allow(dead_code)] // Used by provider gating in the next task.
     providers: Option<Providers<'a>>,
+    /// Whether requests were allowed in the last step, so coming back online resets waiting jobs once.
+    asked: bool,
+    /// When the provider pause expires, if a provider failed.
+    closed_until: Option<Instant>,
     failures: u32,
     quiet_until: Option<Instant>,
     told: bool,
@@ -234,6 +239,37 @@ impl Jobs<'_> {
 
     fn work(&mut self, now: Instant, wall: SystemTime) -> Result<Duration, StoreError> {
         let roots = self.workers.roots();
+        let can_ask = self.can_ask();
+        if can_ask && !self.asked {
+            let connected: Vec<SourceId> = roots
+                .iter()
+                .map(|(id, _)| *id)
+                .filter(|&id| lock(&self.workers.states).state(id, now) == SourceState::Connected)
+                .collect();
+            for id in connected {
+                self.databases.retry_source(id)?;
+            }
+            self.asked = true;
+        } else if !can_ask {
+            self.asked = false;
+        }
+        let closed = self.closed_until.is_some_and(|until| until > now);
+        let pause = self
+            .providers
+            .as_ref()
+            .map(|providers| ProviderPause::new(providers.search, providers.details, closed));
+        let online = &self.workers.store().online;
+        let enrich = match (self.providers.as_ref(), pause.as_ref()) {
+            (Some(providers), Some(pause)) if online.notice_seen() => Some(EnrichServices {
+                details: pause,
+                pictures: providers.pictures,
+            }),
+            _ => None,
+        };
+        let search = pause
+            .as_ref()
+            .filter(|_| can_ask && !closed)
+            .map(|pause| pause as &dyn TitleSearch);
         let source = |id: SourceId| {
             let connected =
                 lock(&self.workers.states).state(id, (self.clock)().0) == SourceState::Connected;
@@ -248,16 +284,26 @@ impl Jobs<'_> {
         let services = JobServices {
             source: &source,
             probe: Some(&*self.workers.parts.probe),
-            search: None,
-            enrich: None,
+            search,
+            enrich,
         };
         let Some(job) = pick_job(self.databases, &services, wall)? else {
             return Ok(REST);
         };
-        let _ = now;
         let interrupt = self.workers.jobs.interrupt();
         let result = catch_non_fatal(|| run_job(self.databases, &services, job, wall, interrupt));
+        // Anchor the pause to the same step-start `now` as `wall`, so a failed enrichment wakes right when it ends.
+        if pause.as_ref().is_some_and(ProviderPause::has_failed) {
+            self.closed_until = Some(now + PROVIDER_PAUSE);
+            tracing::warn!("pausing metadata provider");
+        }
         self.finish_job(job, wall, result)
+    }
+
+    fn can_ask(&self) -> bool {
+        self.providers.is_some()
+            && self.workers.parts.keys.tmdb().as_str().is_some()
+            && self.workers.store().online.may_ask()
     }
 
     fn finish_job(
@@ -380,6 +426,8 @@ pub(crate) fn with_jobs(
         workers,
         clock,
         providers,
+        asked: false,
+        closed_until: None,
         failures: 0,
         quiet_until: None,
         told: false,

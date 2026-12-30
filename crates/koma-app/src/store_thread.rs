@@ -268,6 +268,12 @@ fn replace_or_push(views: &mut Vec<(View, u64)>, view: View, visit: u64) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn read_settings_once(databases: Arc<Databases>, workers: Arc<Workers>) {
+    let mut store = Store::new(databases, workers, REST);
+    store.read_settings();
+}
+
 /// Starts `koma-store`, which runs until [`StoreInbox::finish`].
 pub(crate) fn start(
     databases: Arc<Databases>,

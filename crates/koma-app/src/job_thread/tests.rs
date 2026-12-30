@@ -8,13 +8,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use koma_core::fakes::MemorySource;
 use koma_core::{
-    Entry, EntryKind, FileStat, HdrKind, JobKind, JobStore, JobTarget, MediaTime, ProbeError,
-    ProbeInfo, RootLook, SourceId, VPath, job_priority,
+    Entry, EntryKind, FileStat, HdrKind, ItemId, ItemKey, JobKind, JobStore, JobTarget, MediaTime,
+    ProbeError, ProbeInfo, RootLook, SourceId, VPath, job_priority,
 };
 use koma_db::Databases;
 use koma_ffmpeg::FfmpegProbe;
 use koma_library::scan::scan_source;
 use koma_metadata::keys::ApiKeys;
+use koma_net::HttpRequest;
+use koma_net::HttpResponse;
+use koma_net::NetError;
+use koma_net::OfflineFlag;
 use koma_net::fake::FakeHttpClient;
 use tempfile::TempDir;
 
@@ -36,6 +40,7 @@ const SAMPLE: &str = concat!(
 );
 
 type ProbeHook = Box<dyn Fn(&VPath, &Interrupt) -> Result<ProbeInfo, ProbeError> + Send + Sync>;
+type SendHook = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
 
 /// Probe returning a fixed info or running a test closure.
 pub(crate) struct HookProbe {
@@ -111,13 +116,36 @@ impl MediaProbe for SharedProbe {
     }
 }
 
+/// Wrapper sharing an `Arc<FakeHttpClient>` and the [`OfflineFlag`] so tests match `NetClient`'s offline short-circuit.
+struct SharedHttp {
+    inner: Arc<FakeHttpClient>,
+    offline: OfflineFlag,
+    on_send: SendHook,
+}
+
+impl HttpClient for SharedHttp {
+    fn send(&self, request: &HttpRequest, interrupt: &Interrupt) -> Result<HttpResponse, NetError> {
+        if self.offline.is_offline() {
+            return Err(NetError::Offline);
+        }
+        let hook = lock(&self.on_send).take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        self.inner.send(request, interrupt)
+    }
+}
+
 /// Real fixture creating sources whose `SourceId` values are assigned by `SQLite`.
 struct TestEnv {
     folder: TempDir,
+    _pictures_dir: Option<TempDir>,
     databases: Arc<Databases>,
     online: Arc<Online>,
     workers: Arc<Workers>,
     probe: Arc<HookProbe>,
+    http: Arc<FakeHttpClient>,
+    on_send: SendHook,
     roots: std::collections::BTreeMap<SourceId, Arc<FakeRoot>>,
     ids: Vec<SourceId>,
     now: Arc<Mutex<(Instant, SystemTime)>>,
@@ -126,17 +154,61 @@ struct TestEnv {
 impl TestEnv {
     fn new(count: usize) -> Self {
         let probe = Arc::new(HookProbe::ok());
+        let http = Arc::new(FakeHttpClient::new());
+        let on_send = Arc::new(Mutex::new(None));
+        let online = Arc::new(Online::new());
         let parts = JobParts {
             probe: Box::new(SharedProbe(Arc::clone(&probe))),
-            http: Box::new(FakeHttpClient::new()),
+            http: Box::new(SharedHttp {
+                inner: Arc::clone(&http),
+                offline: online.flag(),
+                on_send: Arc::clone(&on_send),
+            }),
             keys: ApiKeys::default(),
             answers: None,
             pictures: None,
         };
-        Self::with_parts(count, parts, probe)
+        Self::with_parts(count, online, parts, probe, http, on_send, None)
     }
 
-    fn with_parts(count: usize, parts: JobParts, probe: Arc<HookProbe>) -> Self {
+    fn with_providers(count: usize, tmdb_key: Option<&str>) -> Self {
+        let probe = Arc::new(HookProbe::ok());
+        let http = Arc::new(FakeHttpClient::new());
+        let on_send = Arc::new(Mutex::new(None));
+        let online = Arc::new(Online::new());
+        let pictures_dir = tempfile::tempdir().unwrap();
+        let pictures = DiskCache::open(pictures_dir.path(), 16 * 1024 * 1024).unwrap();
+        let parts = JobParts {
+            probe: Box::new(SharedProbe(Arc::clone(&probe))),
+            http: Box::new(SharedHttp {
+                inner: Arc::clone(&http),
+                offline: online.flag(),
+                on_send: Arc::clone(&on_send),
+            }),
+            keys: ApiKeys::with_built_in(tmdb_key, None),
+            answers: None,
+            pictures: Some(pictures),
+        };
+        Self::with_parts(
+            count,
+            online,
+            parts,
+            probe,
+            http,
+            on_send,
+            Some(pictures_dir),
+        )
+    }
+
+    fn with_parts(
+        count: usize,
+        online: Arc<Online>,
+        parts: JobParts,
+        probe: Arc<HookProbe>,
+        http: Arc<FakeHttpClient>,
+        on_send: SendHook,
+        pictures_dir: Option<TempDir>,
+    ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let databases = Arc::new(Databases::open(folder.path()).unwrap());
         let mut ids = Vec::new();
@@ -164,7 +236,6 @@ impl TestEnv {
             });
         }
         let made = roots.clone();
-        let online = Arc::new(Online::new());
         let workers = Arc::new(Workers::new(
             Arc::new(Outbox::new(|| {})),
             Arc::clone(&online),
@@ -188,10 +259,13 @@ impl TestEnv {
         }
         Self {
             folder,
+            _pictures_dir: pictures_dir,
             databases,
             online,
             workers,
             probe,
+            http,
+            on_send,
             roots,
             ids,
             now: Arc::new(Mutex::new((now, wall))),
@@ -243,15 +317,19 @@ impl TestEnv {
     }
 
     fn run_steps(&self, count: usize) -> Vec<Duration> {
-        let clock_ref = Arc::clone(&self.now);
-        let clock = move || *lock(&clock_ref);
         let mut rests = Vec::with_capacity(count);
-        with_jobs(&self.databases, &self.workers, &clock, &mut |jobs| {
+        self.in_session(&mut |jobs| {
             for _ in 0..count {
                 rests.push(jobs.step_caught());
             }
         });
         rests
+    }
+
+    fn in_session(&self, work: &mut dyn FnMut(&mut Jobs<'_>)) {
+        let clock_ref = Arc::clone(&self.now);
+        let clock = move || *lock(&clock_ref);
+        with_jobs(&self.databases, &self.workers, &clock, work);
     }
 
     fn jobs_list(&self) -> Vec<(JobKind, i32, u32)> {
@@ -406,10 +484,13 @@ fn a_job_that_cannot_be_saved_does_not_block_the_others() {
     // Corrupt the stored path of the first file so its job fails with DbError/StoreError.
     let TestEnv {
         folder,
+        _pictures_dir: _,
         databases,
         online,
         workers,
         probe,
+        http: _,
+        on_send: _,
         roots,
         ids,
         now,
@@ -608,10 +689,13 @@ fn damage_ends_the_jobs_and_the_scans() {
     env.scan_files(src, &[("Damaged Film (2020).mkv", b"damaged")]);
     let TestEnv {
         folder,
+        _pictures_dir: _,
         databases,
         online,
         workers,
         probe,
+        http: _,
+        on_send: _,
         roots,
         ids,
         now,
@@ -848,4 +932,380 @@ fn a_file_is_fingerprinted_and_probed() {
         )
         .unwrap();
     assert!(width.is_some());
+}
+
+const SEARCH_OK: &[u8] = br#"{"results":[{"id":42,"title":"Alpha","release_date":"2020-01-01"}]}"#;
+const MOVIE_42: &[u8] =
+    br#"{"id":42,"title":"Alpha","overview":"About Alpha.","release_date":"2020-01-01"}"#;
+const LOCAL_NFO: &[u8] = br"<movie><title>Local Alpha</title><plot>From disk.</plot></movie>";
+
+fn finish_fp_and_probe(env: &TestEnv, file_count: usize) {
+    // Fingerprint and probe run before match/enrich; drain them first.
+    let steps = file_count * 2;
+    assert_eq!(env.run_steps(steps), vec![Duration::ZERO; steps]);
+}
+
+fn match_item_id(env: &TestEnv, title: &str) -> ItemId {
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    let id: i64 = conn
+        .query_row("SELECT id FROM items WHERE title = ?1", [title], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    ItemId(id)
+}
+
+fn item_title_and_summary(env: &TestEnv, item: ItemId) -> (String, Option<String>) {
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    conn.query_row(
+        "SELECT title, overview FROM items WHERE id = ?1",
+        [item.0],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+
+fn set_item_matched(env: &TestEnv, item: ItemId, tmdb_id: u64) {
+    let wall = lock(&env.now).1;
+    let key = ItemKey::movie(tmdb_id);
+    env.databases
+        .write_jobs(wall, &mut |batch| {
+            batch.set_match(item, &key, false)?;
+            batch.enqueue_job(JobTarget::Enrich(item), job_priority::DETAILS)
+        })
+        .unwrap();
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    conn.execute(
+        "DELETE FROM jobs WHERE kind = 'match' AND target = ?1",
+        [item.0],
+    )
+    .unwrap();
+}
+
+#[test]
+fn nothing_is_asked_before_the_notice() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.stored(false); // Online, but notice is still open.
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let item = match_item_id(&env, "Alpha");
+    env.databases
+        .write_jobs(lock(&env.now).1, &mut |batch| {
+            batch.enqueue_job(JobTarget::Enrich(item), job_priority::DETAILS)
+        })
+        .unwrap();
+    // Both match and enrich stay untouched while notice is open.
+    assert_eq!(env.run_steps(1), [REST]);
+    assert!(env.http.requests().is_empty());
+    let jobs = env.jobs_list();
+    assert!(jobs.iter().any(|(k, _, a)| *k == JobKind::Match && *a == 0));
+    assert!(
+        jobs.iter()
+            .any(|(k, _, a)| *k == JobKind::Enrich && *a == 0)
+    );
+}
+
+#[test]
+fn closing_the_notice_starts_the_matches() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    assert_eq!(env.run_steps(1), [REST]);
+    assert!(env.http.requests().is_empty());
+    // Clear any prior wake before reading settings via store_thread.
+    let _ = env.workers.jobs.wait(Duration::ZERO);
+    env.databases
+        .user()
+        .set_first_start_notice_seen(true)
+        .unwrap();
+    crate::store_thread::read_settings_once(Arc::clone(&env.databases), Arc::clone(&env.workers));
+    let began = Instant::now();
+    assert!(env.workers.jobs.wait(LIMIT));
+    assert!(began.elapsed() < Duration::from_secs(2));
+    env.http
+        .push_ok("https://api.themoviedb.org/3/search/movie", SEARCH_OK);
+    assert_eq!(env.run_steps(1), [Duration::ZERO]);
+    assert_eq!(env.http.requests().len(), 1);
+}
+
+#[test]
+fn the_client_shares_the_switch() {
+    let online = Online::new();
+    let parts = JobParts::new(&online, None);
+    let request = HttpRequest::get(
+        koma_net::ProviderId::Tmdb,
+        "https://api.themoviedb.org/3/test",
+    );
+    assert_eq!(
+        parts.http.send(&request, &Interrupt::new()),
+        Err(NetError::Offline)
+    );
+}
+
+#[test]
+fn offline_a_match_waits_untouched_and_local_details_are_saved() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(true);
+    env.scan_files(
+        src,
+        &[
+            ("Alpha (2020).mkv", b"alpha"),
+            ("Alpha (2020).nfo", LOCAL_NFO),
+            ("Beta (2021).mkv", b"beta"),
+        ],
+    );
+    finish_fp_and_probe(&env, 2);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    // Match on Beta stays untouched; Enrich on Alpha saves NFO details without any HTTP request.
+    assert_eq!(env.run_steps(1), [Duration::ZERO]);
+    assert!(env.http.requests().is_empty());
+    let (title, summary) = item_title_and_summary(&env, alpha);
+    assert_eq!(title, "Local Alpha");
+    assert_eq!(summary.as_deref(), Some("From disk."));
+    let jobs = env.jobs_list();
+    assert!(jobs.iter().any(|(k, _, a)| *k == JobKind::Match && *a == 0));
+}
+
+#[test]
+fn back_online_the_waiting_titles_are_tried_at_once() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    let future = i64::try_from(
+        (lock(&env.now).1 + Duration::from_mins(30))
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    env.in_session(&mut |jobs| {
+        // First step online sets `asked = true` while there are no jobs yet.
+        assert_eq!(jobs.step_caught(), REST);
+        // Going offline flips `asked` back to `false`.
+        env.online.stored(true);
+        assert_eq!(jobs.step_caught(), REST);
+        env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+        assert_eq!(jobs.step_caught(), Duration::ZERO); // Fingerprint
+        assert_eq!(jobs.step_caught(), Duration::ZERO); // Probe
+        let alpha = match_item_id(&env, "Alpha");
+        set_item_matched(&env, alpha, 42);
+        let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+        conn.execute(
+            "UPDATE jobs SET attempts = 5, not_before = ?1 WHERE kind = 'enrich' AND target = ?2",
+            [future, alpha.0],
+        )
+        .unwrap();
+        drop(conn);
+        // Still offline: waiting enrichment stays deferred.
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(env.http.requests().is_empty());
+        env.http
+            .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+        env.online.stored(false);
+        // Coming back online resets waiting jobs via retry_source and runs the enrichment immediately.
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(!env.http.requests().is_empty());
+    });
+}
+
+#[test]
+fn a_failure_leaves_the_other_matches_untouched() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(
+        src,
+        &[
+            ("Alpha (2020).mkv", b"alpha"),
+            ("Beta (2021).mkv", b"beta"),
+            ("Gamma (2022).mkv", b"gamma"),
+        ],
+    );
+    finish_fp_and_probe(&env, 3);
+    env.http.push(Ok(HttpResponse {
+        status: 500,
+        headers: Vec::new(),
+        body: Vec::new(),
+        final_url: "https://api.themoviedb.org/3/search/movie".to_owned(),
+    }));
+    // First match fails and pauses provider; next step finds no allowed match job and rests.
+    assert_eq!(env.run_steps(2), [Duration::ZERO, REST]);
+    assert_eq!(env.http.requests().len(), 1);
+    let jobs = env.jobs_list();
+    let untouched = jobs
+        .iter()
+        .filter(|(k, _, a)| *k == JobKind::Match && *a == 0)
+        .count();
+    assert_eq!(untouched, 2);
+}
+
+#[test]
+fn one_job_tries_after_the_pause() {
+    // Part (a): a failing match pauses other matches for exactly PROVIDER_PAUSE.
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(
+        src,
+        &[("Alpha (2020).mkv", b"alpha"), ("Beta (2021).mkv", b"beta")],
+    );
+    finish_fp_and_probe(&env, 2);
+    env.in_session(&mut |jobs| {
+        env.http.push(Ok(HttpResponse {
+            status: 500,
+            headers: Vec::new(),
+            body: Vec::new(),
+            final_url: "https://api.themoviedb.org/3/search/movie".to_owned(),
+        }));
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        env.advance(
+            PROVIDER_PAUSE
+                .checked_sub(Duration::from_millis(1))
+                .unwrap(),
+        );
+        assert_eq!(jobs.step_caught(), REST);
+        assert_eq!(env.http.requests().len(), 1);
+        env.advance(Duration::from_millis(1));
+        env.http
+            .push_ok("https://api.themoviedb.org/3/search/movie", SEARCH_OK);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert_eq!(env.http.requests().len(), 2);
+    });
+
+    // Part (b): a failing enrichment anchors the pause to step-start `now`, even if the HTTP call took 2 seconds.
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    let clock_ref = Arc::clone(&env.now);
+    *lock(&env.on_send) = Some(Box::new(move || {
+        let mut clock = lock(&clock_ref);
+        clock.0 += Duration::from_secs(2);
+        clock.1 += Duration::from_secs(2);
+    }));
+    env.in_session(&mut |jobs| {
+        env.http.push(Ok(HttpResponse {
+            status: 500,
+            headers: Vec::new(),
+            body: Vec::new(),
+            final_url: "https://api.themoviedb.org/3/movie/42".to_owned(),
+        }));
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        // Clock is now step_start + 2s; advance to step_start + PROVIDER_PAUSE - 1ms.
+        env.advance(
+            PROVIDER_PAUSE
+                .checked_sub(Duration::from_secs(2) + Duration::from_millis(1))
+                .unwrap(),
+        );
+        assert_eq!(jobs.step_caught(), REST);
+        assert_eq!(env.http.requests().len(), 1);
+        // Exactly at step_start + PROVIDER_PAUSE, the failed enrichment is eligible again.
+        env.advance(Duration::from_millis(1));
+        env.http
+            .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert_eq!(env.http.requests().len(), 2);
+    });
+}
+
+#[test]
+fn after_an_answer_the_provider_stays_open() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(
+        src,
+        &[("Alpha (2020).mkv", b"alpha"), ("Beta (2021).mkv", b"beta")],
+    );
+    finish_fp_and_probe(&env, 2);
+    env.http
+        .push_ok("https://api.themoviedb.org/3/search/movie", SEARCH_OK);
+    env.http
+        .push_ok("https://api.themoviedb.org/3/search/movie", SEARCH_OK);
+    assert_eq!(env.run_steps(2), [Duration::ZERO, Duration::ZERO]);
+    assert_eq!(env.http.requests().len(), 2);
+}
+
+#[test]
+fn local_details_are_saved_during_the_pause() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(
+        src,
+        &[
+            ("Alpha (2020).mkv", b"alpha"),
+            ("Alpha (2020).nfo", LOCAL_NFO),
+            ("Beta (2021).mkv", b"beta"),
+        ],
+    );
+    finish_fp_and_probe(&env, 2);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    env.in_session(&mut |jobs| {
+        env.http.push(Ok(HttpResponse {
+            status: 500,
+            headers: Vec::new(),
+            body: Vec::new(),
+            final_url: "https://api.themoviedb.org/3/search/movie".to_owned(),
+        }));
+        // Beta fails and starts the 5-minute pause.
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert_eq!(env.http.requests().len(), 1);
+        // Alpha's local NFO details are still saved during the pause without asking the network.
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert_eq!(env.http.requests().len(), 1);
+    });
+    let (title, summary) = item_title_and_summary(&env, alpha);
+    assert_eq!(title, "Local Alpha");
+    assert_eq!(summary.as_deref(), Some("From disk."));
+}
+
+#[test]
+fn without_a_store_of_pictures_nothing_is_matched() {
+    let env = TestEnv::new(1);
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    assert_eq!(env.run_steps(1), [REST]);
+    assert!(env.http.requests().is_empty());
+    assert!(
+        env.jobs_list()
+            .iter()
+            .any(|(k, _, a)| *k == JobKind::Match && *a == 0)
+    );
+}
+
+#[test]
+fn without_a_tmdb_key_nothing_is_matched() {
+    let env = TestEnv::with_providers(1, None);
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    assert_eq!(env.run_steps(1), [REST]);
+    assert!(env.http.requests().is_empty());
+    assert!(
+        env.jobs_list()
+            .iter()
+            .any(|(k, _, a)| *k == JobKind::Match && *a == 0)
+    );
 }
