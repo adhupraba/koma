@@ -6,7 +6,7 @@
 
 use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use crate::crash::catch_non_fatal;
 use crate::run::Ended;
 use crate::shutdown::{Shutdown, Stage};
 use crate::startup::{Answer, Opened, Question};
-use crate::workers::Workers;
+use crate::workers::{Workers, lock};
 
 /// Documentation URL shown when no supported graphics API (hardware or software) can be opened.
 pub const PLATFORMS_DOC_URL: &str =
@@ -358,10 +358,6 @@ fn start_boxed(
             done_rx,
             thread: Some(thread),
         })
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

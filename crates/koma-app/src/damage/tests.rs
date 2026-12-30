@@ -181,6 +181,23 @@ fn a_damaged_user_file_is_asked_about_first() {
 }
 
 #[test]
+fn a_foreign_user_file_is_asked_about_before_the_library_moves() {
+    let dir = filled();
+    let folder = dir.path();
+    fs::copy(folder.join("library.db"), folder.join("user.db")).unwrap();
+    break_page(folder, DbFile::Library);
+    mark_damaged(folder).unwrap();
+    let before = [bytes(folder, "library.db"), bytes(folder, "user.db")];
+    let (opened, asked) = start(folder, Answer::Quit);
+    assert!(opened.is_none());
+    assert_eq!(asked, [damaged_question(false)]);
+    assert_eq!(set_aside_files(folder), [""; 0]);
+    let after = [bytes(folder, "library.db"), bytes(folder, "user.db")];
+    assert_eq!(after, before);
+    assert!(there(folder, CHECK));
+}
+
+#[test]
 fn the_question_after_a_check_offers_the_backups() {
     let dir = filled();
     let folder = dir.path();

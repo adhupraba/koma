@@ -269,13 +269,18 @@ fn the_mark_has_the_files_checked_after_the_look() {
 
 #[test]
 fn a_damaged_user_file_is_only_asked_about() {
+    let foreign = DbError::Foreign(DbFile::User);
     for marks in [CHECK, CHECK_AGAIN] {
-        for library in [Ok(()), Err(LIBRARY), Err(CANNOT_OPEN)] {
-            for backups in [0, 2] {
-                let events = [looked(false, backups), checked(library.clone(), Err(USER))];
-                let (steps, note) = steps_with(marks, &events);
-                assert_eq!(steps[1], ask(Cause::Damaged, backups > 0), "{library:?}");
-                assert_eq!(note, Note::Remove);
+        for user in [USER, foreign.clone()] {
+            for library in [Ok(()), Err(LIBRARY), Err(CANNOT_OPEN)] {
+                for backups in [0, 2] {
+                    let checked = checked(library.clone(), Err(user.clone()));
+                    let events = [looked(false, backups), checked];
+                    let (steps, note) = steps_with(marks, &events);
+                    let asked = ask(Cause::Damaged, backups > 0);
+                    assert_eq!(steps[1], asked, "{library:?} {user:?}");
+                    assert_eq!(note, Note::Remove);
+                }
             }
         }
     }
@@ -322,11 +327,12 @@ fn a_sound_library_is_set_aside_only_without_the_note() {
 
 #[test]
 fn an_error_of_the_check_that_is_no_damage_changes_nothing() {
-    let foreign = DbError::Foreign(DbFile::User);
+    // `open` sets a library of something else aside itself.
+    let foreign = DbError::Foreign(DbFile::Library);
     for (library, user) in [
         (Err(CANNOT_OPEN), Ok(())),
         (Ok(()), Err(FULL)),
-        (Ok(()), Err(foreign)),
+        (Err(foreign), Ok(())),
         (Err(FULL), Err(newer())),
     ] {
         let events = [looked(false, 2), checked(library, user)];

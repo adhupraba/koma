@@ -214,13 +214,13 @@ impl Startup {
         }
     }
 
-    /// What follows the check of both files. A damaged `user.db` is only asked about: whatever the user answers, the
-    /// new `user.db` gets a new library.
+    /// What follows the check of both files. A `user.db` that is damaged or of something else is only asked about, as
+    /// after `open`: whatever the user answers, the new `user.db` gets a new library.
     fn checked(&mut self, library: &Result<(), DbError>, user: &Result<(), DbError>) -> Step {
         match (library, user) {
             // `open` refuses a newer file, so what the check found in the other one leads to nothing here.
             (Err(DbError::Newer { .. }), _) | (_, Err(DbError::Newer { .. })) => Step::Open,
-            (_, Err(DbError::Damaged(_))) => {
+            (_, Err(DbError::Damaged(_) | DbError::Foreign(_))) => {
                 self.note = Note::Remove;
                 self.ask(Cause::Damaged, self.backups > 0)
             }

@@ -747,6 +747,19 @@ fn the_check_tells_a_newer_file_from_a_damaged_one() {
 }
 
 #[test]
+fn the_check_tells_a_foreign_file_from_a_sound_one() {
+    let folder = Folder::new();
+    drop(folder.open());
+    // Each is a sound database, in the place of the other one.
+    fs::rename(folder.path("user.db"), folder.path("kept")).unwrap();
+    fs::rename(folder.path("library.db"), folder.path("user.db")).unwrap();
+    fs::rename(folder.path("kept"), folder.path("library.db")).unwrap();
+    let foreign = |file| (file, Err(DbError::Foreign(file)));
+    let both = [foreign(DbFile::Library), foreign(DbFile::User)];
+    assert_eq!(check_files(&folder.data()), both);
+}
+
+#[test]
 fn an_unmarked_file_with_an_unreadable_schema_is_damaged() {
     let folder = Folder::new();
     fs::create_dir_all(folder.data()).unwrap();

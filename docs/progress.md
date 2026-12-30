@@ -139,6 +139,11 @@ Open owner rows of the [verify register](verify-register.md):
 - Older than 7c (seen 2026-12-30): the error of a failed `gpu::init` on the terminal can hold a source path of the build
   machine. It is not written to the log. Settle before a release.
 - Later: `artwork.rs` could share the thread group of pull request 7d for starting and joining its threads.
+- Settle before 7h (7c): a `user.db` that is damaged inside but still opens now stops the next start after a mark of
+  damage. Backups are made only before a migration of `user.db`, so none exists yet, and the question offers only to
+  start empty or to quit. Possible answers are a backup now and then, or a third answer that goes on.
+- Limit (7c): a damaged schema number in the header of `library.db` reads as a newer version or as an error, so each
+  start is refused although the library could be built again. Telling it from a file of a newer Koma is not safe.
 - `koma-render`'s test `artwork::tests::one_pixel_works` failed once in a full gate (it read 0,0,0,0) and not in 160
   reruns (2026-12-30). The cause is not known.
 

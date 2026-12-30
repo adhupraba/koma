@@ -57,12 +57,12 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `outbox::{Outbox, Updates, Message}` — the one way from the worker threads to the interface: the latest snapshot of
   each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures again for, at
   most eight toasts, and one open wake-up until `take`.
-- `workers::{Workers, WatchedSource}` — what the worker threads share. `databases_open` starts `koma-store`, unless
+- `workers::Workers` — what the worker threads share. `databases_open` starts `koma-store`, unless
   `stop` was called or the thread is there; `stop` ends the watch inboxes; `finish_store` returns when every waiting
   change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
   `damaged`, from any worker thread, notes a damaged database for the next start and tells the user once;
   `first_frame_drawn(sound)` calls it when the check after the first frame found damage.
-- `damage::{mark_damaged, is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
+- `damage::{is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
   `koma_db::check_files` found.
 - `store_thread::{StoreInbox, Change, View}` — what the interface asks of `koma-store`: changes are done in order and
   before any view, of each kind of view only the newest waits, and at most 256 changes wait. A change that fails tells
@@ -123,7 +123,7 @@ The next start then reads both files completely before it opens them, in the win
 | Found | Done |
 |---|---|
 | a file of a newer Koma | the check leads to nothing: the start goes on as without the mark, and the newer file is refused |
-| `user.db` damaged | the user is asked; nothing is touched before the answer |
+| `user.db` damaged, or a database of something else | the user is asked; nothing is touched before the answer |
 | only `library.db` damaged | it is set aside and built again |
 | both sound | `library.db` is set aside, once: the file `library-rebuilt` notes it, until a check finds real damage |
 | any other error | logged; the start goes on |

@@ -41,7 +41,7 @@ pub enum Note {
 ///
 /// # Errors
 /// When the mark cannot be written.
-pub fn mark_damaged(folder: &Path) -> io::Result<()> {
+pub(crate) fn mark_damaged(folder: &Path) -> io::Result<()> {
     fs::write(folder.join(CHECK), "")
 }
 

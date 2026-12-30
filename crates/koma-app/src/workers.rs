@@ -22,7 +22,7 @@ use crate::outbox::{Message, Outbox};
 use crate::store_thread::{self, StoreInbox};
 
 /// A source with what its watch thread needs.
-pub struct WatchedSource {
+pub(crate) struct WatchedSource {
     /// The source.
     pub source: Source,
     /// The folders for which something was chosen.
@@ -215,7 +215,8 @@ impl Workers {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+/// Locks a mutex, also one that a panic has poisoned.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
