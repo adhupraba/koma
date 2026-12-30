@@ -2,66 +2,16 @@
 
 Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of
 the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)), the components and overlays, and the
-plain Rust modules that decide what the shell does
+bridge to the plain Rust modules of [`koma-ui-model`](../koma-ui-model/README.md) that decide what the shell does
 ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell around the screens is there
 (top bar, page host, lists, splash), and of the screens the Files and folder pages; the others follow in step 11.
 `examples/gallery.rs` shows everything with made-up content.
 
 ## Public API
-Rust modules, without Slint types; times are passed in, so none reads a clock:
-- `focus` — `FocusEngine` (scopes, census, ring), `focus::spatial::nearest`, and the types `Direction`, `Rect`, `Size`,
-  `Point`, `Scope` ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)). A shelf or grid takes part in a census as a
-  `List` (`report_list`): inside it the focus moves by the items' numbers, and `Resolution` says whether the target has no
-  element now (`missing`) and whether an arrow key led there (`moved`). Only both together scroll to the item: a sheet that
-  closes leaves the page as it was scrolled. Left and Right stop at the ends of a list with a single row, as a shelf or a grid with few items is,
-  and bring the item back into view; from
-  the sides of a grid with several rows they go on to what lies beside it. Down stops at Undo in a toast before the page scrolls on below it.
-- `focus::list` — for virtualised lists: `step`, `visible`, `cells` (the items to create), `scrolled` (the offset that
-  shows an item), and `cell_id` and `cell_of` for the ids of the items.
-- `nav` — `Navigation`: the tab and its stack of pages, with their phases and what is visible.
-- `pages` — `Pages` runs a `Navigation` over time. `push`, `pop`, `switch_tab` and `inserted` start the movements,
-  `advance` ends those that are due and returns the scopes of the pages that are gone, `next_wake` says when. `views` gives
-  each page's `Place`, which Slint animates to; `current`, `tab`, `at_first_page` and `is_scrolled` are for the top bar.
-- `overlay` — `Overlays`: sheets (`top_sheet`), the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
-  `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
-  menu does not open with its focus there.
-- `input` — `command` for keys and `Gamepad` for buttons, stick and repeat; `Press` tells a double click.
-- `scroll` — `Bar`: where the thumb of a scroll bar lies and which offset a press or drag leads to; `grip` says where a press
-  holds the thumb.
-- `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) from the
-  desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
-  `bind::show_window_buttons` shows them.
-- `files` — `FilesPage` and `FolderPage`: the view-models of the Files page and of one folder page. They take the
-  library's answers (`data`, `listing`, `files`) and the states of the sources in any order and drop what is older;
-  `show` gives what to draw and where the focus goes when entries moved, `chosen` what an element asks for
-  (`FilesIntent`). Time is passed in: at `next_wake` the owner calls `due`, which gives the toast that follows "Try
-  again" and ends the wait for a listing (10 s), and shows the page again. The lists of a folder page are made when an
-  answer arrives, not each time it is shown. A visit is one time the user opens the page or comes back to it; a change of
-  the library asks again with the same number, else the wait for the disk would start with each change. `states` takes
-  the time too: the wait starts anew when a source that was away or empty can be used again, and the owner then asks
-  for the listing again. `FolderView::start` is where the focus goes when the page opens. `Debug` of
-  `FilesIntent` has no paths (ADR-0028). Names are drawn as they are, on one line.
-- `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
-- `confirm` — `CONFIRM_SHEET`, `ConfirmKind`, `ConfirmPrompt` (`remove_source`, `refresh_details`) and `Confirm`, which
-  opens the confirm sheet and remembers what it asked: `acted` gives the kind that was shown if the action was chosen,
-  and every other way to close is Cancel (`closed`). While one question is open, no other replaces it; a sheet that
-  has closed does not count as open, also if `closed` was never called. Names are cut after 80 characters (UI spec §3).
-- `notice` — `NOTICE_SHEET`, `Notice` and `NoticeClosed`: the notice of the first start. `show_if_due` opens it when it
-  was not seen and no other sheet is open; the owner asks again after a sheet closed. `acted` and `closed` give
-  `NoticeClosed` once, with `open_settings` for the button that leads there; `look` gives it too when the sheet is gone
-  and nobody said so (UI spec §3).
-- `data` — what `koma-app` gives the Files, folder, Library and Settings pages: `SourceKind`, `SourceTile`, `FilesData`,
-  `FolderData` (`TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary` (including
-  `returned`), over types of `koma-core`. The data of a page carries the number of its `visit`. `Debug` leaves out names,
-  titles and paths (ADR-0028).
-- `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
-- `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
-  what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing; `sheet_is_open` tells an
-  owner that may have missed it). `focused_in` says which element of a page has or had the focus, and `renamed` moves
-  the focus with an item whose number in a list has changed. `prefer` names the element that a page which is opening gives
-  the focus to, in place of its first one. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
-  open; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
-  the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
+The Rust modules without Slint types (`focus`, `nav`, `pages`, `overlay`, `input`, `scroll`, `chrome`, `files`,
+`restore`, `confirm`, `notice`, `data`, `strings` and `shell`) are in [`koma-ui-model`](../koma-ui-model/README.md)
+([ADR-0075](../../docs/adr/0075-interface-logic-without-slint.md)). This crate re-exports them under the same names, so
+`koma_ui::shell` is `koma_ui_model::shell`.
 
 With Slint types:
 - `bind` — `Bridge::new(window, clock, events)` connects a window to a `Shell`; `update` changes the shell and shows the
@@ -128,13 +78,9 @@ icons of the Files and folder pages were fetched on 2026-12-30, the rest on 2026
   `313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd`. Only those in use are copied, with LF line ends.
 
 ## Invariants
-- The last of the active focus scopes is the main one; it gets the focus when it changes. Report the focus of an opener
-  (`FocusEngine::gained`) before opening its layer, so that it gets the focus back.
-- Each message of `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order (tested). Those
-  with variables have none: the view-models format them with `Strings::format`.
-- In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`). The
-  gamepad's dead zone, repeat times and turn threshold are constants in `src/input.rs`: they describe the input, not the
-  look.
+- Each message of `koma-ui-model`'s `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order
+  (tested there).
+- In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`).
 - An opener has the focus before its layer opens: `Control` focuses itself before `clicked`.
 - A folder page is shown (`show_folder`) as soon as it is open, also while nothing is known: a page without an element
   gives the focus to none.
@@ -286,6 +232,7 @@ icons of the Files and folder pages were fetched on 2026-12-30, the rest on 2026
 ## How to test
 `cargo test -p koma-ui`: headless, with Slint's testing backend and mocked time; it opens no window and needs no GPU.
 `tests/sheets.rs` uses the interface's own window, for what `ui/app.slint` alone does.
+The logic has its own tests (`cargo test -p koma-ui-model`); they do not run for `-p koma-ui`.
 `build.rs` also compiles two files that only the tests use, because Rust reaches Slint globals through a component:
 `tests/test-window.slint`, whose `AppWindow` takes the place of the real one in the unit tests, and
 `tests/theme-probe.slint`. The headless backend draws nothing and does not read colours, radii or shadows. The unit tests check

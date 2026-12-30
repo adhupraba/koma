@@ -521,9 +521,10 @@ impl Shell {
         });
     }
 
-    /// The items of a list that have an element. An element out of the window is not found by the tests.
-    #[cfg(test)]
-    pub(crate) fn with_elements(&self, scope: Scope, id: &str) -> Range<usize> {
+    /// The items of a list that have an element, as the screen last told with [`list_shows`](Self::list_shows); none for
+    /// a list it has not told of. For the owner's tests: an element out of the window is not found by them.
+    #[must_use]
+    pub fn with_elements(&self, scope: Scope, id: &str) -> Range<usize> {
         let mut lists = self.lists.iter();
         let list = lists.find(|list| list.scope == scope && list.id == id);
         list.map_or(0..0, |list| list.shown.clone())

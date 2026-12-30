@@ -61,6 +61,10 @@ Goals:
 - **In `koma-app`.** One crate less to cross, but each mutant would link FFmpeg, libass and SQLite, and the gallery could not use the screens.
 - **A new crate.** A clean border, but it would share the generated Slint types with `koma-ui` or copy them. No gain today.
 
+> **Note, 2026-12-30:** view-models go into a new crate after all, `koma-ui-model`
+> ([ADR-0075](../../adr/0075-interface-logic-without-slint.md)). They name no Slint type, so nothing is shared or copied, and a mutant in
+> them builds in 0.8 s instead of 5.8 s. `koma-ui` keeps the `.slint` files and what connects them to the view-models.
+
 A view-model gets data and gives back an intent. It knows neither a database nor a thread. `koma-app` turns intents into requests to its workers.
 
 > **Note, 2026-12-29:** the picture queue and the texture cache are plain state in `koma-artwork`, not queues of
@@ -258,7 +262,7 @@ The owner delegated these to Claude on 2026-12-28 ("check and merge it yourself"
 | 13 | The wording proposals listed in [progress](../../progress.md#waiting-on-the-owner) are accepted as drawn. | They are in the UI spec and the mock-up, and the screens need an answer now. |
 | 14 | New screens go into the UI spec and the mock-up before they are built. | AGENTS.md, section 4. |
 
-Technical calls of this design, also Claude's: view-models in `koma-ui`, threads and shutdown order (ADR-0066), artwork option C with its limits, the permanent artwork store, credits in a table of their own instead of
+Technical calls of this design, also Claude's: view-models in `koma-ui` (since 2026-12-30 in `koma-ui-model`), threads and shutdown order (ADR-0066), artwork option C with its limits, the permanent artwork store, credits in a table of their own instead of
 JSON, a fingerprint before the first play so that the position has a key, numbered migrations from pull request 1 on.
 
 **Still only the owner's:** full-screen GPU tests on the desktop, the visual check of 5a and 5c, and the API keys for TMDB and Fanart.tv.
