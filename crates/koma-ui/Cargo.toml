@@ -1,6 +1,6 @@
 [package]
 name = "koma-ui"
-description = "Koma's interface: the Marquee theme tokens, components, focus, navigation, overlays and texts"
+description = "Koma's interface: the Marquee theme tokens, components, overlays and the bridge to koma-ui-model"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

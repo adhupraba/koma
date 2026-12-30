@@ -25,14 +25,18 @@ gate's test runner. The build time is the mean for each mutant:
 | `koma-ui`, as CI builds | 1 | 5.8 s |
 | A crate of its own, without Slint | 1 | 0.81 s |
 
-- With the split, a mutant of the code that stays beside Slint still took 6.2 s.
+- A mutant of the code that stays beside Slint (`bind`) took 6.9 s before the split and 6.2 s with it.
 - Linking was 0.7 s of a 5.5 s compile of the unit tests; most of the rest was the generated code.
-- All 1,252 mutants of the modules that would move, as they were on that branch, ran in 17 minutes in one run.
+- All 1,252 mutants of the modules that would move, as they were on that branch, ran in 17 minutes in one run. Ten
+  were missed, nine of them because only the tests of `bind` had caught them until then.
 - CI's job logs show 9.8 s for each `koma-ui` mutant on Windows (pull request #121), so Windows sets the limit.
   Estimated for 7f, not measured: 1,230 to 1,430 s for a Windows shard without the split, over the budget, and about
   700 s with it.
 
-The modules that decide what the shell does already named no Slint type.
+The modules that decide what the shell does already named no Slint type. The
+[step 11 design, section 4.1](../superpowers/specs/2026-12-28-step11-app-integration-design.md#41-where-the-code-goes)
+turned down a new crate for view-models, because it would share or copy the generated types and gain nothing. Neither
+holds: these modules use no generated type, and the gain is measured above.
 
 ## Decision
 

@@ -61,7 +61,7 @@
 - **Test data must not agree by accident.** Ids are not in the order of names, paths or times. Sources are used as 7, 3, 5. Folders do not come sorted. Two sources hold the same relative paths. The expected order is never the order of insertion.
 - **A test ends by itself when the code is broken**: `recv_timeout`, gates made of channels, no join without a limit, no sleep to order threads. Time is a parameter (`Instant` and `SystemTime`) in everything that decides.
 - At most 250 mutants per pull request. Count with `cargo mutants --list --in-diff` after **each** task; cut the pull request at the task before it passes 200.
-- Mutants in `koma-app` are slow because they link FFmpeg. What needs no thread goes to `koma-library` or `koma-ui`.
+- Mutants in `koma-app` are slow because they link FFmpeg. What needs no thread goes to `koma-library` or `koma-ui-model` ([ADR-0075](../../adr/0075-interface-logic-without-slint.md)).
 - Documents say what was measured, on which machine and with which data, and nothing more. New **[Verify]** rows take the next free number of the [register](../../verify-register.md) when they are written (V-127 was the last one seen on 2026-12-29).
 - Commits follow `AGENTS.md` section 6.
 
