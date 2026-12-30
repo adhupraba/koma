@@ -94,7 +94,7 @@ export component FolderScreen inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 Icon {
-                    size: Size.icon-caret;
+                    size: Size.icon-crumb;
                     source: Icons.caret-right;
                     color: Palette.text-secondary;
                 }
@@ -128,8 +128,8 @@ export component FolderScreen inherits VerticalLayout {
         padding-top: Space.note-top;
         padding-left: Space.page-inset;
         padding-right: Space.page-inset;
-        spacing: Space.status-gap;
         if root.folder.prohibited: HorizontalLayout {
+            padding-bottom: Space.note-sign-gap;
             alignment: start;
             Icon {
                 size: Size.icon-note;
@@ -137,11 +137,16 @@ export component FolderScreen inherits VerticalLayout {
                 color: Palette.text-tertiary;
             }
         }
-        if root.folder.note-title != "": Label {
-            style: Type.section;
-            text: root.folder.note-title;
-            color: Palette.text-primary;
-            wrap: word-wrap;
+        if root.folder.note-title != "": VerticalLayout {
+            padding-bottom: Space.status-gap;
+            Label {
+                min-height: Space.note-title-height;
+                style: Type.section;
+                text: root.folder.note-title;
+                color: Palette.text-primary;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
         }
         HorizontalLayout {
             alignment: start;
@@ -154,7 +159,7 @@ export component FolderScreen inherits VerticalLayout {
             }
         }
         if root.folder.actions: HorizontalLayout {
-            padding-top: Space.list-inset;
+            padding-top: Space.note-actions-top;
             alignment: start;
             spacing: Space.list-inset;
             Button {
@@ -162,7 +167,7 @@ export component FolderScreen inherits VerticalLayout {
                 scope: root.scope;
                 node: "try-again";
                 text: Strings.folder-try-again;
-                icon: Icons.arrow-clockwise;
+                icon: Icons.arrow-clockwise-bold;
                 clicked => {
                     FilesBridge.chosen(root.scope, self.node);
                 }
@@ -236,6 +241,7 @@ export component FolderScreen inherits VerticalLayout {
                 width: titles.cell-width;
                 height: titles.cell-height;
                 first: index == 0;
+                lights: false;
                 scope: root.scope;
                 node: titles.id(index);
                 icon: Icons.film-strip;
@@ -266,6 +272,7 @@ export component FolderScreen inherits VerticalLayout {
                 width: videos.cell-width;
                 height: videos.cell-height;
                 first: index == 0;
+                lights: false;
                 scope: root.scope;
                 node: videos.id(index);
                 icon: Icons.file-video;

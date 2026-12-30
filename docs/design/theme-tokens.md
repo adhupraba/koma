@@ -203,6 +203,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `page-bottom`, `folder-top` | 72, 96 | below the last of a page; above a folder page's title |
 | `section-top`, `section-gap`, `list-head-gap` | 28, 18, 8 | above a section of a folder page (and below a grid); between a heading and its grid, or its rows |
 | `note-top`, `note-width` | 56, 560 | what a page says in place of its content |
+| `note-sign-gap`, `note-title-height`, `note-actions-top` | 2, 36, 22 | there: below the sign, the line of the heading, above the buttons |
 | `tools-bottom` | 4 | below the buttons beside a page's title |
 | `tile-inset`, `status-gap`, `status-dot` | 18, 8, 8 | inside a source's tile |
 | `tile-name-height`, `tile-texts-height` | 31, 50 | the name, or name and line, below a tile |
@@ -230,7 +231,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |
 | `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
 | `tooltip-inset` | 10 × 6 | tooltips |
-| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16 (14 small), tick 15, check 14, caret 13, window buttons 15 flat and 12 round (drawn as the next odd number of display pixels, so that their thin lines are sharp) | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
+| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16 (14 small), tick 15, check 14, caret 13, breadcrumb caret 15 (`icon-crumb`), window buttons 15 flat and 12 round (drawn as the next odd number of display pixels, so that their thin lines are sharp) | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
 | `icon-source`, `icon-tile`, `icon-list-row`, `icon-note` | 30, 38, 20, 64 | on a source's tile, a folder's tile, in a list row, above an empty folder's words |
 
 ## 7. Radius and elevation
@@ -310,8 +311,8 @@ Bulbs are Koma's motif; a lit bulb always means something (progress, new, curren
 
 ## 10. Icons — Phosphor (MIT)
 
-Weights: **regular** for navigation, tools and settings; **bold** for check marks, carets and the skip
-buttons; **fill** for play/pause, transport and active states. Main glyphs: `magnifying-glass`, `dots-three`,
+Weights: **regular** for navigation, tools and settings; **bold** for check marks, carets, the skip
+buttons and the arrow of **Try again**; **fill** for play/pause, transport and active states. Main glyphs: `magnifying-glass`, `dots-three`,
 `caret-left`, `play`, `pause`, `skip-back`, `skip-forward`, `arrow-counter-clockwise`, `arrow-clockwise`,
 `speaker-high`, `subtitles`, `list-numbers`, `gear-six`, `picture-in-picture`, `corners-out`, `check-circle`,
 `heart`, `list-plus`, `film-strip`, `folder-simple`, `folder-star`, `books`, `film-slate`, `television-simple`.

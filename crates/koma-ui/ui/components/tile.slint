@@ -58,12 +58,14 @@ export component ListRow inherits Control {
     in property <string> title;
     in property <string> line;
     in property <bool> first;
+    // Whether the row lights up under the pointer: not while choosing it does nothing.
+    in property <bool> lights: true;
 
     accessible-role: list-item;
     accessible-label: root.title;
     accessible-description: root.line;
     ring-radius: Radius.field;
-    background: root.hovered ? Palette.surface-hover-row : Palette.surface-hover-row.with-alpha(0%);
+    background: root.lights && root.hovered ? Palette.surface-hover-row : Palette.surface-hover-row.with-alpha(0%);
 
     if !root.first: Hairline {
         y: 0px;

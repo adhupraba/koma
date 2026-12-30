@@ -115,7 +115,7 @@ export component FilesScreen inherits VerticalLayout {
                             border-radius: self.height / 2;
                             background: tile.source.lit ? Palette.accent : Palette.bulb-off;
                             drop-shadow-blur: tile.source.lit ? Elevation.glow-bulb.blur : 0px;
-                            drop-shadow-color: Elevation.glow-bulb.color;
+                            drop-shadow-color: tile.source.lit ? Elevation.glow-bulb.color : transparent;
                         }
                     }
                     Label {
