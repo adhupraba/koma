@@ -60,11 +60,15 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   most eight toasts, and one open wake-up until `take`.
 - `workers::{Workers, Times}` — what the worker threads share, and how often a watch thread looks (30 s) and scans
   (6 h, or 1 h for a source that cannot be watched). `databases_open` starts `koma-store`, unless
-  `stop` was called or the thread is there; `stop` ends the watch threads and the scans; `finish_store` returns when every waiting
+  `stop` was called or the thread is there; `koma-store` starts `koma-scan` and the watch threads after
+  `first_frame_drawn`; `stop` ends the watch threads and the scans; `finish_store` returns when every waiting
   change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
   `damaged`, from any worker thread, notes a damaged database for the next start and tells the user once;
   `first_frame_drawn(sound)` calls it when the check after the first frame found damage, and lets the threads that read
   the folders start.
+- `threads::ThreadGroup` — starts and joins a group of named worker threads under one shared limit.
+- `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
+  up after removed ones.
 - `source_root::{SourceRoot, SourceMaker, LocalRoot, local_roots}` — what the threads do with the folder of a source:
   look, list, watch and scan. A trait, so that the tests can put a folder in memory in its place, which can hang.
 - `damage::{is_sound, Marks, Note}` — the two marks in the data folder, and the log of what

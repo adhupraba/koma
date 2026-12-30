@@ -796,7 +796,6 @@ pub enum FilesIntent { AddFiles, OpenSource(SourceId), OpenFolder(VPath), Favour
 A `ScanDone` for a source that is no longer in the list is dropped: a removal can cross the end of its scan.
 
 **From 7d:** at most 8 messages wait, so with more sources "scan all" can lose a `ScanDone`: end a spinner by `SourceNow.scan`. `complete: false` is "could not read everything", not "nothing new". `available: false` can come while the state still says Connected; the words are then "cannot be read right now".
-
 **Tests:** `the_spinner_ends_when_the_last_scan_ends` (three sources, one is away), `the_spinner_ends_when_a_scan_is_stuck` (others wait behind it; also when the user asks only after that), `a_scan_with_an_error_ends_the_spinner`, `the_spinner_ends_when_the_source_is_removed`, `a_scan_of_a_missing_drive_is_not_nothing_new`, `a_left_out_folder_without_files_can_be_taken_in`, `a_failed_switch_goes_back`, `an_empty_name_is_not_accepted`, `without_a_picker_the_sheet_says_so`, `the_review_row_is_gone_at_zero`.
 
 **Commit:** `feat(ui): add library page and add files sheet`
