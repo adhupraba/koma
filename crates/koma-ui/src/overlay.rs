@@ -785,6 +785,29 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_or_a_menu_covers_the_page_until_it_is_gone() {
+        let mut toast = overlays();
+        assert!(!toast.covers(), "nothing open");
+        let _ = toast.show_toast(TOAST, "Done", None, ms(0));
+        assert!(!toast.covers(), "a toast covers nothing");
+
+        let mut sheet = overlays();
+        sheet.open_sheet(SHEET, ms(0));
+        assert!(sheet.covers());
+        sheet.close_sheet(SHEET, ms(10));
+        assert!(sheet.covers(), "while it goes");
+        sheet.advance(ms(270));
+        assert!(!sheet.covers());
+
+        let mut menu = with_menu();
+        assert!(menu.covers());
+        menu.close_menu(ms(10));
+        assert!(menu.covers(), "while it goes");
+        menu.advance(ms(110));
+        assert!(!menu.covers());
+    }
+
+    #[test]
     fn sheets_and_menus_are_leaving_from_close_to_removal() {
         let mut overlays = with_menu();
         overlays.open_sheet(SHEET, ms(0));
