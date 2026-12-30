@@ -62,8 +62,8 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - `watch::{WatchInbox, FolderWatcher, WatchWork, WatchAction, ListWish, WatchError}`: `FolderWatcher` watches a local
   source recursively via `notify` 9.0.1 and writes into a `WatchInbox`, which holds the plan and one slot for each wish
   (look, listing, left-out folders, stop). One thread waits on it with `wait(until)`. The inbox tells when the root itself
-  was moved or deleted (`rewatch`), when the system's watch limit left folders out (`incomplete`) and when the watcher
-  reports nothing any more (`ended`). Lost events (`Flag::Rescan`) set `rewatch` when the resulting `FullRescan` is
+  was moved or deleted (`rewatch`), when the system's watch limit left folders out (`incomplete`), when the watcher
+  reports nothing any more (`ended`) and when it reported an error (`error`: events may be lost). Lost events (`Flag::Rescan`) set `rewatch` when the resulting `FullRescan` is
   handed out (at most once per scan, and only for the newest watcher). Errors are mapped by `ErrorKind` without OS paths
   (ADR-0028). **[Verify]** On Windows (NTFS), whether `notify` reports a last-write change on a top-level folder when a
   file inside it changes (turning it into a `FullRescan`; V-128), and whether `notify` reports a renamed watched root
@@ -111,6 +111,14 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 
 What names it does not understand is listed in
 [section 4 of the design](../../docs/superpowers/specs/2026-12-24-file-name-parser-design.md#4-known-limits).
+
+## Facts about `notify` 9.0.1
+Read in its source on 2026-12-30, not reproduced.
+- Dropping the Linux watcher sends to its own thread and unwraps (`inotify.rs`, lines 1942 to 1946), so it panics when
+  that thread is dead. Whoever drops a `FolderWatcher` catches the panic.
+- On Windows, a read error that it does not handle is sent to the handler once and then ends the watch (`windows.rs`,
+  lines 967 to 972). Its thread and the handler live on, so no `ended` follows, only `error`. An error alone is no
+  reason for a new watcher at once, because a folder that cannot be read gives one from every new watcher.
 
 ## How to test
 `cargo test -p koma-library`. A new kind of name gets a row in `src/name/tests.rs`, with a made-up title. The fuzz

@@ -105,13 +105,21 @@ impl Watch {
 
     /// Does what `work` says and what is due by the clock. It does not look at `work.stop`.
     fn turn(&mut self, work: WatchWork) {
-        // First: both speak of the watcher there is now, not of one that this turn makes.
+        // `koma-scan` takes nothing of this source before the turn is over: a request that waits runs only once the
+        // watcher is there, and all that this turn asks for is one scan.
+        let workers = Arc::clone(&self.workers);
+        let _held = workers.scans.hold(self.id);
+        // First: these speak of the watcher there is now, not of one that this turn makes.
         if work.ended {
             self.let_go();
         }
         let failed = work.ended || work.incomplete;
         if failed {
             self.cannot_watch();
+        }
+        if work.error {
+            // Events are lost, and on Windows the watcher may be dead without saying so.
+            self.next_scan = self.next_scan.min(self.now() + self.times.hourly);
         }
         let mut seen = None;
         let now = self.now();
@@ -129,26 +137,26 @@ impl Watch {
                     || work.rewatch
                     || (self.watcher.is_none() && !self.hourly))
         });
-        if watch {
-            if self.new_watcher() {
-                self.workers.scans.ask_back(self.id);
-            }
-        } else {
-            let now = self.now();
-            if now >= self.next_scan {
-                // Before the calls, so that one that panics is not repeated at once.
-                self.next_scan = now
-                    + if self.hourly {
-                        self.times.hourly
-                    } else {
-                        self.times.scan
-                    };
-                if self.hourly && !failed && self.state() == SourceState::Connected {
-                    self.new_watcher();
-                }
-                // Not `ask_back`: else the waits of the jobs would be reset each time.
-                self.ask(WatchAction::FullRescan);
-            }
+        let now = self.now();
+        let due = now >= self.next_scan;
+        if due {
+            // Before the calls, so that one that panics is not repeated at once.
+            self.next_scan = now
+                + if self.hourly {
+                    self.times.hourly
+                } else {
+                    self.times.scan
+                };
+        }
+        // A scan by time comes with a new watcher: one can die without saying so.
+        let renew = due && !failed && self.state() == SourceState::Connected;
+        let scan_now = (watch || renew) && self.new_watcher();
+        if watch && scan_now {
+            self.workers.scans.ask_back(self.id);
+        }
+        if due {
+            // Not `ask_back`: else the waits of the jobs would be reset each time.
+            self.ask(WatchAction::FullRescan);
         }
         // After the watcher is there, so that nothing that changes during the scan is lost.
         if let Some(action) = work.scan {
@@ -161,8 +169,15 @@ impl Watch {
     fn look(&mut self, now: Instant) -> Seen {
         // Before the call, so that one that panics is not repeated at once.
         self.next_look = now + self.times.look;
+        let was = self.state();
         lock(&self.workers.states).look_begins(self.id, now);
         let look = self.root.look();
+        // Once, when it goes, and not at every look.
+        if let Err(error) = &look
+            && was != SourceState::Away
+        {
+            tracing::warn!(source = self.id.0, %error, "cannot reach a source");
+        }
         let now = self.now();
         let seen = lock(&self.workers.states).look_ended(self.id, look.ok(), now);
         self.publish();
@@ -177,8 +192,12 @@ impl Watch {
         self.call_begins(WatchCall::List);
         let listed = self.root.list(wish.folder.as_ref());
         lock(&self.workers.states).call_ended(self.id);
-        let Ok(entries) = listed else {
-            return;
+        let entries = match listed {
+            Ok(entries) => entries,
+            Err(error) => {
+                tracing::warn!(source = self.id.0, %error, "cannot list a folder");
+                return;
+            }
         };
         let folders = entries
             .into_iter()

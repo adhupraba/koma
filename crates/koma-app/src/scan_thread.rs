@@ -40,6 +40,8 @@ struct Slots {
     queue: ScanQueue,
     /// What runs, and how to end it. No source: the clean-up.
     running: Option<(Option<SourceId>, Interrupt)>,
+    /// The sources whose watch thread takes a turn.
+    held: Vec<SourceId>,
     /// The queue may hold something that was not there at the last wait.
     news: bool,
     stopped: bool,
@@ -68,6 +70,15 @@ impl ScanInbox {
     pub(crate) fn ask_clean_up(&self) {
         if let Some(mut slots) = self.open() {
             slots.queue.ask_clean_up();
+        }
+    }
+
+    /// Until the guard is dropped, [`ScanInbox::take`] gives no scan of `source`.
+    pub(crate) fn hold(&self, source: SourceId) -> Held<'_> {
+        lock(&self.state).held.push(source);
+        Held {
+            inbox: self,
+            source,
         }
     }
 
@@ -125,9 +136,10 @@ impl ScanInbox {
         if slots.stopped {
             return None;
         }
-        let task = slots
-            .queue
-            .next(playing, |source| usable.contains(&source))?;
+        let Slots { queue, held, .. } = &mut *slots;
+        let task = queue.next(playing, |source| {
+            usable.contains(&source) && !held.contains(&source)
+        })?;
         let source = match &task {
             ScanTask::CleanUp => None,
             ScanTask::Scan { source, .. } => Some(*source),
@@ -154,6 +166,25 @@ impl ScanInbox {
         // The thread cannot go on before the request is added: it needs the lock.
         self.news.notify_one();
         Some(slots)
+    }
+}
+
+/// What [`ScanInbox::hold`] gives.
+#[must_use]
+pub(crate) struct Held<'a> {
+    inbox: &'a ScanInbox,
+    source: SourceId,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut slots = lock(&self.inbox.state);
+        slots.held.retain(|&one| one != self.source);
+        // The wait that passed it over has taken its news.
+        if slots.queue.waits(self.source) {
+            slots.news = true;
+            self.inbox.news.notify_one();
+        }
     }
 }
 

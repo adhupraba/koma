@@ -121,12 +121,15 @@ Rules for callers:
 `koma-scan` takes one request at a time from a queue with at most one for each source: the clean-up after a removed
 source, then what the user asked for, then the oldest. Each request has its own interrupt, which a removal, the end of
 the program and damage trigger. While a video plays only what the user asked for runs. A scan of a source that cannot be
-used waits until it can.
+used waits until it can, and none is taken while the watch thread of its source takes a turn: a request that waited
+runs once the watcher is there, and what a turn asks for is one scan.
 
 `koma-watch-<n>` looks at the root of source `n` every 30 s and makes a new watcher when the source is back, when another
 device lies at the folder or when the folder was replaced; each new watcher is followed by a scan of the whole source.
-It also scans every 6 hours. A source that cannot be watched completely is scanned every hour, with a new try to watch
-it, and the user is told once. A call that hangs in a dead folder makes the source count as away (10 s for a look, 30 s
+Every 6 hours it scans and makes a new watcher too, because one can stop without saying so; after an error of the
+watcher it does so within an hour. A source that cannot be watched completely is scanned every hour, and the user is
+told once. A source that cannot be reached any more, and a listing that fails, are logged with the number of the source
+and the kind of the error. A call that hangs in a dead folder makes the source count as away (10 s for a look, 30 s
 for a listing, 60 s for making a watcher); no other source waits for it, and at the end of the program the thread is only
 logged.
 

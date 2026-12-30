@@ -767,7 +767,7 @@ pub enum FilesIntent { AddFiles, OpenSource(SourceId), OpenFolder(VPath), Favour
 - [ ] "Try again" asks for a look; when the state is the same after 3 s, the toast "Travel drive is still not connected" comes.
 - [ ] Data of an old visit is dropped. A newer list keeps the focus on the same entry, else on its neighbour. Lists are virtualised (ADR-0060).
 
-**From 7d:** a listing that fails, that hangs, or that is wished for a source that is Away sends nothing. The page shows "No answer from the disk" by itself after 10 s without a listing, and a listing that comes later takes its place. A wish that a newer one replaced before it was taken is never listed; one that was being read still arrives, with its old visit. **The UI spec changes.**
+**From 7d:** a listing that fails, that hangs, or that is wished for a source that is Away sends nothing. The page shows "No answer from the disk" by itself after 10 s without a listing, and a listing that comes later takes its place. A wish that a newer one replaced before it was taken is never listed; one that was being read still arrives, with its old visit. So a page whose source can be used again has to ask again. **The UI spec changes.**
 
 **Tests:** `either_half_can_come_first`, `a_half_of_an_old_visit_is_dropped`, `a_page_without_a_listing_shows_the_library`, `a_state_alone_changes_the_tile`, `focus_stays_on_the_entry_when_one_before_it_goes`, `focus_goes_to_the_neighbour`, `a_source_not_looked_at_is_not_called_away`, `an_empty_source_has_its_own_words`, `a_folder_with_ten_thousand_videos_makes_few_rows`, `names_that_look_like_markup_are_shown_as_they_are`.
 

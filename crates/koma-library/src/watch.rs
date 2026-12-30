@@ -89,6 +89,8 @@ pub struct WatchWork {
     pub incomplete: bool,
     /// The watcher reports nothing any more.
     pub ended: bool,
+    /// The watcher reported an error: events may be lost, and on Windows it may report nothing any more.
+    pub error: bool,
 }
 
 // One flag for each kind of message, as in `WatchWork`.
@@ -101,6 +103,8 @@ struct Slots {
     list: Option<ListWish>,
     incomplete: bool,
     ended: bool,
+    /// The newest watcher reported an error. It goes with the next work there is.
+    error: bool,
     /// The number of the newest watcher.
     newest: u64,
     /// Whether the newest watcher reported lost events since the last scan was handed out.
@@ -158,6 +162,7 @@ impl WatchInbox {
                 list: None,
                 incomplete: false,
                 ended: false,
+                error: false,
                 newest: 0,
                 lost_events: false,
                 sleeps_until: None,
@@ -206,6 +211,7 @@ impl WatchInbox {
                     scan,
                     incomplete: std::mem::take(&mut slots.incomplete),
                     ended: std::mem::take(&mut slots.ended),
+                    error: std::mem::take(&mut slots.error),
                 };
             }
             let wake = slots.plan.next_due().map_or(until, |due| due.min(until));
@@ -243,6 +249,7 @@ impl WatchInbox {
         slots.lost_events = false;
         slots.incomplete = false;
         slots.ended = false;
+        slots.error = false;
         slots.newest
     }
 
@@ -255,7 +262,10 @@ impl WatchInbox {
                 Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
                     slots.incomplete |= newest;
                 }
-                Err(_) => slots.plan.push_all(now),
+                Err(_) => {
+                    slots.error |= newest;
+                    slots.plan.push_all(now);
+                }
                 Ok(event) => {
                     if event.need_rescan() {
                         slots.lost_events |= newest;
@@ -749,6 +759,24 @@ mod tests {
         inbox.attach(PathBuf::from("/media"));
         inbox.deliver(number, limit_reached(), Instant::now());
         assert!(!now(&inbox).incomplete);
+    }
+
+    #[test]
+    fn an_error_is_told_once_and_only_of_the_newest_watcher() {
+        let error = || Err(notify::Error::generic("lost"));
+        let (inbox, number) = inbox();
+        inbox.deliver(number, error(), Instant::now());
+        assert!(now(&inbox).error);
+        assert!(!now(&inbox).error);
+        // Neither the limit nor lost events are errors.
+        inbox.deliver(number, limit_reached(), Instant::now());
+        inbox.deliver(number, lost(), Instant::now());
+        assert!(!now(&inbox).error);
+        // A new watcher has nothing to do with what the old one said, before or after.
+        inbox.deliver(number, error(), Instant::now());
+        inbox.attach(PathBuf::from("/media"));
+        inbox.deliver(number, error(), Instant::now());
+        assert!(!now(&inbox).error);
     }
 
     #[test]

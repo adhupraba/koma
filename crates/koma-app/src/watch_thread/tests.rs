@@ -33,6 +33,9 @@ use crate::workers::WatchedSource;
 const SEVEN: SourceId = SourceId(7);
 const THREE: SourceId = SourceId(3);
 
+/// For a thread that has nothing to wait for.
+const SOON: Duration = Duration::from_secs(5);
+
 const SECOND: Duration = Duration::from_secs(1);
 const LOOK: Duration = Duration::from_secs(30);
 const SCAN: Duration = Duration::from_hours(6);
@@ -599,8 +602,23 @@ fn nothing_is_sent_for_a_source_that_was_removed() {
     let updates = fixture.take();
     assert!(updates.listing.is_none());
     assert_eq!(updates.messages, []);
-    // Removed while the watcher is made: no toast about it.
+    // A source that is gone is not told about, whatever happens to its watcher.
     watch.turn(ended());
+    assert_eq!(fixture.messages(), []);
+
+    // Removed while the watcher is made: no toast about it.
+    let fixture = Fixture::seven();
+    fixture.root().watches([Err(WatchError::WatchLimitReached)]);
+    let workers = Arc::downgrade(&fixture.workers);
+    fixture.root().on_watch(move || {
+        workers
+            .upgrade()
+            .unwrap()
+            .set_sources(Vec::new(), Instant::now());
+    });
+    let mut watch = fixture.watch(SEVEN);
+    fixture.turn(&mut watch, Duration::ZERO, nothing());
+    assert_eq!(fixture.root().took(), ["look", "watch"]);
     assert_eq!(fixture.messages(), []);
 }
 
@@ -613,7 +631,13 @@ fn a_thread_that_ends_takes_back_what_it_asked_for() {
     fixture.root().took();
     // A look would be due.
     *lock(&fixture.passed) = LOOK;
-    watch.run();
+    // On a thread of its own: a loop that does not end must fail the test.
+    let (done, over) = mpsc::channel();
+    thread::spawn(move || {
+        watch.run();
+        done.send(()).ok();
+    });
+    over.recv_timeout(SOON).unwrap();
     // It was stopped before its first turn: the watcher goes, and nothing else happens.
     assert_eq!(fixture.root().took(), ["dropped"]);
     assert_eq!(fixture.asked(), []);
@@ -684,11 +708,130 @@ fn a_lost_change_is_found_after_six_hours() {
     for round in 1..3 {
         fixture.turn(&mut watch, before(SCAN * round), nothing());
         assert_eq!(fixture.asked(), [], "round {round}");
+        assert_eq!(fixture.root().took(), ["look"], "round {round}");
         fixture.turn(&mut watch, SCAN * round, nothing());
         assert_eq!(fixture.asked(), [whole(SEVEN)], "round {round}");
+        // A new watcher each time: one can die without saying so.
+        assert_eq!(fixture.root().took(), ["dropped", "watch"], "round {round}");
     }
-    // The watcher stays.
-    assert_eq!(fixture.root().took(), ["look"; 2]);
+}
+
+fn error() -> WatchWork {
+    WatchWork {
+        error: true,
+        ..nothing()
+    }
+}
+
+#[test]
+fn an_error_of_the_watcher_brings_the_scan_by_time_forward() {
+    let fixture = Fixture::seven();
+    let mut watch = fixture.watch(SEVEN);
+    fixture.turn(&mut watch, Duration::ZERO, nothing());
+    fixture.asked();
+    fixture.root().took();
+    fixture.turn(&mut watch, SECOND, error());
+    assert_eq!(fixture.root().took(), [""; 0]);
+    assert_eq!(fixture.asked(), []);
+    assert!(!fixture.shown().hourly);
+    assert_eq!(fixture.messages(), []);
+    fixture.turn(&mut watch, before(HOUR + SECOND), nothing());
+    assert_eq!(fixture.root().took(), ["look"]);
+    assert_eq!(fixture.asked(), []);
+    fixture.turn(&mut watch, HOUR + SECOND, nothing());
+    assert_eq!(fixture.root().took(), ["dropped", "watch"]);
+    assert_eq!(fixture.asked(), [whole(SEVEN)]);
+    // A scan that is due sooner than in an hour stays where it is.
+    let due = HOUR + SECOND + SCAN;
+    fixture.turn(&mut watch, before(due), error());
+    assert_eq!(fixture.asked(), []);
+    fixture.turn(&mut watch, due, nothing());
+    assert_eq!(fixture.asked(), [whole(SEVEN)]);
+}
+
+#[test]
+fn a_new_watcher_and_a_scan_by_time_in_one_turn_are_one() {
+    let fixture = Fixture::seven();
+    fixture
+        .root()
+        .watches([Ok(()), Err(WatchError::WatchLimitReached)]);
+    let mut watch = fixture.watch(SEVEN);
+    fixture.turn(&mut watch, Duration::ZERO, nothing());
+    fixture.asked();
+    fixture.root().took();
+    let rewatch = WatchWork {
+        rewatch: true,
+        ..nothing()
+    };
+    fixture.turn(&mut watch, SCAN, rewatch);
+    assert_eq!(fixture.root().took(), ["look", "dropped", "watch"]);
+    assert_eq!(fixture.asked(), [back(SEVEN)]);
+    // The scan by time is done, so nothing is left that is due at once.
+    fixture.turn(&mut watch, SCAN + SECOND, nothing());
+    assert_eq!(fixture.root().took(), [""; 0]);
+    assert_eq!(fixture.asked(), []);
+    fixture.turn(&mut watch, SCAN + HOUR, nothing());
+    assert_eq!(fixture.root().took(), ["look", "watch"]);
+    assert_eq!(fixture.asked(), [whole(SEVEN)]);
+}
+
+#[test]
+fn a_request_that_waits_runs_only_once_the_watcher_exists() {
+    let fixture = Fixture::seven();
+    // Asked for while the source was not looked at yet.
+    fixture
+        .workers
+        .scans
+        .ask(SEVEN, WatchAction::FullRescan, true);
+    let during = Arc::new(Mutex::new(Vec::new()));
+    let (workers, noted) = (Arc::downgrade(&fixture.workers), Arc::clone(&during));
+    let start = fixture.start;
+    // What `koma-scan` does when it wakes in the middle of the turn.
+    fixture.root().on_watch(move || {
+        let workers = workers.upgrade().unwrap();
+        let state = lock(&workers.states).state(SEVEN, start);
+        let taken = workers.scans.take(false, &[SEVEN]).is_some();
+        lock(&noted).push((state, taken));
+    });
+    let mut watch = fixture.watch(SEVEN);
+    fixture.turn(&mut watch, Duration::ZERO, nothing());
+    assert_eq!(*lock(&during), [(SourceState::Connected, false)]);
+    // One scan for the wish and for the return.
+    let task = ScanTask::Scan {
+        source: SEVEN,
+        action: WatchAction::FullRescan,
+        by_user: true,
+        back: true,
+    };
+    assert_eq!(fixture.asked(), [task]);
+}
+
+#[test]
+fn a_source_that_cannot_be_reached_is_logged_when_it_goes() {
+    let fixture = Fixture::new(&[SEVEN]);
+    fixture.root().looks([seen(5), gone(), gone()]);
+    let mut watch = fixture.watch(SEVEN);
+    let ((), written) = logged(|| fixture.turn(&mut watch, Duration::ZERO, nothing()));
+    assert!(!written.contains("cannot reach a source"), "{written}");
+    let ((), written) = logged(|| fixture.turn(&mut watch, LOOK, nothing()));
+    assert!(written.contains("cannot reach a source"), "{written}");
+    assert!(written.contains("source=7"), "{written}");
+    assert!(written.contains("not found"), "{written}");
+    // Not at every look.
+    let ((), written) = logged(|| fixture.turn(&mut watch, LOOK * 2, nothing()));
+    assert!(!written.contains("cannot reach a source"), "{written}");
+}
+
+#[test]
+fn a_listing_that_fails_is_logged_without_the_folder() {
+    let fixture = Fixture::seven();
+    let mut watch = fixture.watch(SEVEN);
+    fixture.turn(&mut watch, Duration::ZERO, nothing());
+    let ((), written) = logged(|| fixture.turn(&mut watch, SECOND, wish(4, Some("Hidden name"))));
+    assert!(written.contains("cannot list a folder"), "{written}");
+    assert!(written.contains("source=7"), "{written}");
+    assert!(written.contains("not found"), "{written}");
+    assert!(!written.contains("Hidden name"), "{written}");
 }
 
 #[test]
@@ -798,6 +941,12 @@ fn a_turn_that_panics_does_not_end_the_thread_and_is_not_repeated_at_once() {
     let ((), written) = logged(|| watch.turn_caught(nothing()));
     assert!(written.contains("gave up a turn"), "{written}");
     assert!(written.contains("source=7"), "{written}");
+    // The turn that panicked does not hold the scans of its source.
+    fixture
+        .workers
+        .scans
+        .ask(SEVEN, WatchAction::FullRescan, false);
+    assert_eq!(fixture.asked(), [whole(SEVEN)]);
     // The call that panicked does not count as one that hangs.
     let later = fixture.start + LONGEST_LOOK;
     assert_eq!(
@@ -810,6 +959,7 @@ fn a_turn_that_panics_does_not_end_the_thread_and_is_not_repeated_at_once() {
     fixture.turn(&mut watch, LOOK, nothing());
     assert_eq!(fixture.root().took(), ["look", "watch"]);
     assert_eq!(fixture.shown().scan, ScanNow::No);
+    assert_eq!(fixture.asked(), [back(SEVEN)]);
 }
 
 /// Source 7 with its threads. `koma-scan` is refused, so that the requests stay where the test can see them.
@@ -866,6 +1016,8 @@ fn only(root: &Arc<FakeRoot>) -> SourceMaker {
     Box::new(move |_| Arc::clone(&root) as Arc<dyn SourceRoot>)
 }
 
+/// The thread may still be in its first turn when the wish comes; that a wish wakes one that sleeps is tested with
+/// `WatchInbox` in `koma-library`.
 #[test]
 fn a_listing_comes_during_a_quiet_wait() {
     let (root, watching) = telling_root();

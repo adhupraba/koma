@@ -169,6 +169,41 @@ fn a_request_and_stop_wake_the_thread_that_waits() {
     assert_eq!(woken.recv_timeout(LIMIT), Ok(false));
 }
 
+#[test]
+fn a_source_that_is_held_is_given_once_it_is_let_go() {
+    let inbox = Arc::new(ScanInbox::default());
+    let held = inbox.hold(SEVEN);
+    inbox.ask(SEVEN, WatchAction::FullRescan, false);
+    inbox.ask(THREE, WatchAction::FullRescan, false);
+    // The one that is held is passed over, although it is older.
+    let source_of = |task| match task {
+        Some((ScanTask::Scan { source, .. }, _)) => Some(source),
+        _ => None,
+    };
+    assert_eq!(source_of(take(&inbox)), Some(THREE));
+    inbox.done();
+    assert_eq!(source_of(take(&inbox)), None);
+    // The news are taken, so that the thread sleeps.
+    assert!(inbox.wait(Instant::now()));
+    let woken = sleeper(&inbox);
+    drop(held);
+    assert_eq!(woken.recv_timeout(LIMIT), Ok(true));
+    assert_eq!(source_of(take(&inbox)), Some(SEVEN));
+}
+
+#[test]
+fn a_source_that_is_let_go_with_nothing_waiting_wakes_nobody() {
+    let inbox = ScanInbox::default();
+    let held = inbox.hold(FIVE);
+    inbox.ask(SEVEN, WatchAction::FullRescan, false);
+    assert!(inbox.wait(Instant::now()));
+    drop(held);
+    assert!(!lock(&inbox.state).news);
+    // Held no longer.
+    inbox.ask(FIVE, WatchAction::FullRescan, true);
+    assert!(take(&inbox).is_some());
+}
+
 pub(crate) fn file_entry(name: &str, size: u64) -> (Entry, Option<FileStat>) {
     let entry = Entry {
         name: name.to_owned(),
