@@ -14,8 +14,9 @@ for a picture yet.
 
 Pull request 7 ([plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)) adds the thread
 `koma-store`, which saves what the user changes and reads what the pages show. The program starts it once the databases
-are open and ends it at shutdown; the interface is not connected to it yet. It also repairs damaged databases at the
-next start ([below](#damaged-databases)).
+are open and ends it at shutdown. After the first frame it starts the thread `koma-scan`, which scans the sources, and
+one thread `koma-watch-<n>` for each source ([below](#scanning-and-watching)). The interface is not connected to any of
+them yet. Pull request 7 also repairs damaged databases at the next start ([below](#damaged-databases)).
 
 It also verifies that its bundled native libraries (`koma-ffmpeg`, `koma-subs`, and `koma-audio`) load at run time
 (`--check-runtime`), so that packaging, signing and releases can be built and verified
@@ -57,11 +58,15 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `outbox::{Outbox, Updates, Message}` — the one way from the worker threads to the interface: the latest snapshot of
   each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures again for, at
   most eight toasts, and one open wake-up until `take`.
-- `workers::Workers` — what the worker threads share. `databases_open` starts `koma-store`, unless
-  `stop` was called or the thread is there; `stop` ends the watch inboxes; `finish_store` returns when every waiting
+- `workers::{Workers, Times}` — what the worker threads share, and how often a watch thread looks (30 s) and scans
+  (6 h, or 1 h for a source that cannot be watched). `databases_open` starts `koma-store`, unless
+  `stop` was called or the thread is there; `stop` ends the watch threads and the scans; `finish_store` returns when every waiting
   change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
   `damaged`, from any worker thread, notes a damaged database for the next start and tells the user once;
-  `first_frame_drawn(sound)` calls it when the check after the first frame found damage.
+  `first_frame_drawn(sound)` calls it when the check after the first frame found damage, and lets the threads that read
+  the folders start.
+- `source_root::{SourceRoot, SourceMaker, LocalRoot, local_roots}` — what the threads do with the folder of a source:
+  look, list, watch and scan. A trait, so that the tests can put a folder in memory in its place, which can hang.
 - `damage::{is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
   `koma_db::check_files` found.
 - `store_thread::{StoreInbox, Change, View}` — what the interface asks of `koma-store`: changes are done in order and
@@ -112,6 +117,23 @@ Rules for callers:
 `cargo run --release -p koma-app --example artwork` times `want` and `before_frame` with a full cache, without a GPU
 ([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6b-2026-12-29)).
 
+## Scanning and watching
+`koma-scan` takes one request at a time from a queue with at most one for each source: the clean-up after a removed
+source, then what the user asked for, then the oldest. Each request has its own interrupt, which a removal, the end of
+the program and damage trigger. While a video plays only what the user asked for runs. A scan of a source that cannot be
+used waits until it can.
+
+`koma-watch-<n>` looks at the root of source `n` every 30 s and makes a new watcher when the source is back, when another
+device lies at the folder or when the folder was replaced; each new watcher is followed by a scan of the whole source.
+It also scans every 6 hours. A source that cannot be watched completely is scanned every hour, with a new try to watch
+it, and the user is told once. A call that hangs in a dead folder makes the source count as away (10 s for a look, 30 s
+for a listing, 60 s for making a watcher); no other source waits for it, and at the end of the program the thread is only
+logged.
+
+A listing of a folder, for the folder page, is sent with the number of its visit once it was read. One that fails, hangs
+or is wished for a source that is away sends nothing: the page shows "No answer from the disk" by itself after 10 s
+without one, and a late listing takes its place. Nothing is sent for a removed source.
+
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
 met in two places: the check of both files after the first frame, and any call of `koma-store` that fails with
@@ -153,10 +175,12 @@ set aside, written or removed is logged and does not stop the start.
 - `user.db` is never set aside or replaced without the user's answer.
 - A late artwork worker is logged by name and keeps nothing open: the databases close and the session marker goes
   (ADR-0072). A late `koma-startup` still keeps them (ADR-0066).
-- Only the result of the start and `koma-store` hold the databases, and later the scan and job threads; a watch thread
-  never does. At the end they are taken back from their `Arc`: a clone that is left keeps the databases open, with the
+- Only the result of the start, `koma-store` and `koma-scan` hold the databases, and later the job thread; a watch
+  thread never does. At the end they are taken back from their `Arc`: a clone that is left keeps the databases open, with the
   session marker and the lock
   ([ADR-0074](../../docs/adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)).
+- No two locks of the worker threads are held together, the ones of their inboxes included, and none is held over a call
+  to the databases, a source or the outbox.
 - The end goes in this order: `Workers::stop`, the restore question is answered with quit, `Workers::finish_store`, the
   joins (all in `lifecycle::end_workers`), `settle`. So a start-up that opens the databases late starts nothing, and
   what the user changed is saved.

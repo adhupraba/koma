@@ -15,6 +15,7 @@
 | Video presenter | Phase-2 option: the code (preferably a dedicated thread) that paces and presents a surface of Koma's own |
 | VideoFrame, AudioFrame / GpuFrame | The frame hand-off types: `koma-ffmpeg`'s decoded software frames (`VideoFrame` holds a picture, `AudioFrame` samples; each owns one reusable FFmpeg frame whose buffers return to the decoder's pool) and `koma-render`'s plain descriptor of a hardware frame; the hardware frame type of `koma-ffmpeg` is named in step 5 ([ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md)) |
 | Source | A configured location (local folder, SMB share, cloud drive…) exposed through the VFS |
+| Away | A source whose folder cannot be listed or does not answer; its titles stay in the library |
 | Media server | Plex/Emby/Jellyfin: a library provider with its own metadata and watch state ([ADR-0021](adr/0021-media-server-libraries.md)) |
 | Origin | Whether a library item comes from a scanned file or a media server |
 | Picture store | The pictures of titles on disk, in the folder `artwork` of the cache folder, each named by the SHA-256 of its address or of its bytes ([ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md)) |
