@@ -57,11 +57,16 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `outbox::{Outbox, Updates, Message}` — the one way from the worker threads to the interface: the latest snapshot of
   each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures again for, at
   most eight toasts, and one open wake-up until `take`.
-- `workers::Workers` — what the worker threads share. `databases_open` starts `koma-store`, unless
-  `stop` was called or the thread is there; `stop` ends the watch inboxes; `finish_store` returns when every waiting
+- `workers::Workers` — what the worker threads share. `databases_open` starts `koma-store` and `koma-scan`, unless
+  `stop` was called or they are there; `stop` ends the scan and watch inboxes; `finish_store` returns when every waiting
   change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
   `damaged`, from any worker thread, notes a damaged database for the next start and tells the user once;
   `first_frame_drawn(sound)` calls it when the check after the first frame found damage.
+- `threads::ThreadGroup` — starts and joins a group of named worker threads under one shared limit.
+- `scan_thread::{ScanInbox, ScanWork, ScanStep}` — the queue and loop of `koma-scan`, which scans sources and cleans
+  up after removed ones.
+- `source_root::{SourceRoot, local_roots}` — what the threads do with the folder of a source: scan it (and, with the
+  watch threads in 7d-2, look, list and watch). A trait, so that tests can put a folder in memory in its place.
 - `damage::{is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
   `koma_db::check_files` found.
 - `store_thread::{StoreInbox, Change, View}` — what the interface asks of `koma-store`: changes are done in order and
@@ -112,11 +117,17 @@ Rules for callers:
 `cargo run --release -p koma-app --example artwork` times `want` and `before_frame` with a full cache, without a GPU
 ([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6b-2026-12-29)).
 
+## Scanning
+`koma-scan` takes one request at a time from a queue with at most one for each source: the clean-up after a removed
+source, then what the user asked for, then the oldest. Each request has its own interrupt, which a removal, the end of
+the program and damage trigger. While a video plays only what the user asked for runs. A scan of a source that cannot be
+used waits until it can.
+
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
-met in two places: the check of both files after the first frame, and any call of `koma-store` that fails with
-`Damaged`, whichever file the error names. Both call `Workers::damaged`, which writes the file `check-databases` into
-the data folder and sends one toast. `koma-store` goes on.
+met in three places: the check of both files after the first frame, and any call of `koma-store` or `koma-scan` that
+fails with `Damaged`, whichever file the error names. All of them call `Workers::damaged`, which writes the file
+`check-databases` into the data folder and sends one toast. `koma-store` goes on; no scan starts any more in this run.
 
 The next start then reads both files completely before it opens them, in the windowed and the headless run:
 
@@ -153,10 +164,12 @@ set aside, written or removed is logged and does not stop the start.
 - `user.db` is never set aside or replaced without the user's answer.
 - A late artwork worker is logged by name and keeps nothing open: the databases close and the session marker goes
   (ADR-0072). A late `koma-startup` still keeps them (ADR-0066).
-- Only the result of the start and `koma-store` hold the databases, and later the scan and job threads; a watch thread
-  never does. At the end they are taken back from their `Arc`: a clone that is left keeps the databases open, with the
+- Only the result of the start, `koma-store` and `koma-scan` hold the databases, and later the job thread; a watch
+  thread never does. At the end they are taken back from their `Arc`: a clone that is left keeps the databases open, with the
   session marker and the lock
   ([ADR-0074](../../docs/adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)).
+- No two locks of the worker threads are held together, the ones of their inboxes included, and none is held over a call
+  to the databases, a source or the outbox.
 - The end goes in this order: `Workers::stop`, the restore question is answered with quit, `Workers::finish_store`, the
   joins (all in `lifecycle::end_workers`), `settle`. So a start-up that opens the databases late starts nothing, and
   what the user changed is saved.
