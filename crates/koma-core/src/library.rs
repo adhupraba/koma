@@ -19,7 +19,7 @@ pub struct FileStat {
 pub struct FileId(pub i64);
 
 /// The id of an item in `library.db`, as [`FileId`]. What the user did is stored under an [`ItemKey`](crate::ItemKey).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ItemId(pub i64);
 
 /// A file as the library knows it. Its `Debug` leaves the path out (ADR-0028).

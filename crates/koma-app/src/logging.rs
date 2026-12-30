@@ -118,4 +118,4 @@ pub fn subscribe(lines: LogLines, level: Level) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

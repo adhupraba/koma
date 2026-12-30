@@ -1,5 +1,6 @@
 use std::fs;
 use std::io;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use koma_db::{DbFile, UserFile};
@@ -7,6 +8,7 @@ use koma_platform::InstanceError;
 use tempfile::TempDir;
 
 use super::*;
+use crate::damage::{Marks, Note};
 
 const USER: DbError = DbError::Damaged(DbFile::User);
 const FULL: DbError = DbError::Io(io::ErrorKind::StorageFull);
@@ -24,12 +26,33 @@ fn newer() -> DbError {
 }
 
 fn steps(events: &[Event]) -> Vec<Step> {
-    let mut startup = Startup::new();
-    events
+    steps_with(Marks::default(), events).0
+}
+/// The steps with these marks, and the note that the last event left.
+fn steps_with(marks: Marks, events: &[Event]) -> (Vec<Step>, Note) {
+    let mut startup = Startup::new(marks);
+    let steps = events
         .iter()
         .map(|event| startup.next(event.clone()))
-        .collect()
+        .collect();
+    (steps, startup.note())
 }
+const CHECK: Marks = Marks {
+    check: true,
+    rebuilt: false,
+};
+const CHECK_AGAIN: Marks = Marks {
+    check: true,
+    rebuilt: true,
+};
+fn checked(library: Result<(), DbError>, user: Result<(), DbError>) -> Event {
+    Event::Checked { library, user }
+}
+const LIBRARY: DbError = DbError::Damaged(DbFile::Library);
+const CANNOT_OPEN: DbError = DbError::Sqlite {
+    file: DbFile::Library,
+    code: 14,
+};
 fn looked(missing: bool, backups: usize) -> Event {
     Event::Looked(Ok(UserFile { missing, backups }))
 }
@@ -227,6 +250,143 @@ fn other_errors_end_the_start() {
     assert_eq!(steps(&aside)[3], Step::Fail(FULL));
 }
 
+#[test]
+fn the_mark_has_the_files_checked_after_the_look() {
+    for start in [looked(false, 0), looked(false, 3), looked(true, 0)] {
+        assert_eq!(steps_with(CHECK, &[start]), (vec![Step::Check], Note::Keep));
+    }
+    // A lost file with backups is asked about as ever.
+    assert_eq!(
+        steps_with(CHECK, &[looked(true, 1)]).0,
+        [ask(Cause::Missing, true)]
+    );
+    let rebuilt = Marks {
+        check: false,
+        rebuilt: true,
+    };
+    assert_eq!(steps_with(rebuilt, &[looked(false, 0)]).0, [Step::Open]);
+}
+
+#[test]
+fn a_damaged_user_file_is_only_asked_about() {
+    let foreign = DbError::Foreign(DbFile::User);
+    for marks in [CHECK, CHECK_AGAIN] {
+        for user in [USER, foreign.clone()] {
+            for library in [Ok(()), Err(LIBRARY), Err(CANNOT_OPEN)] {
+                for backups in [0, 2] {
+                    let checked = checked(library.clone(), Err(user.clone()));
+                    let events = [looked(false, backups), checked];
+                    let (steps, note) = steps_with(marks, &events);
+                    let asked = ask(Cause::Damaged, backups > 0);
+                    assert_eq!(steps[1], asked, "{library:?} {user:?}");
+                    assert_eq!(note, Note::Remove);
+                }
+            }
+        }
+    }
+    let answers = [
+        (Answer::Restore, Step::Restore),
+        (Answer::StartEmpty, Step::SetAside),
+        (Answer::Quit, Step::Quit),
+    ];
+    for (answer, step) in answers {
+        let events = [
+            looked(false, 1),
+            checked(Ok(()), Err(USER)),
+            Event::Answered(answer),
+        ];
+        assert_eq!(steps_with(CHECK, &events).0[2], step);
+    }
+}
+
+#[test]
+fn a_damaged_library_alone_is_set_aside() {
+    for marks in [CHECK, CHECK_AGAIN] {
+        for user in [Ok(()), Err(FULL)] {
+            let events = [looked(false, 1), checked(Err(LIBRARY), user)];
+            assert_eq!(
+                steps_with(marks, &events),
+                (vec![Step::Check, Step::SetLibraryAside], Note::Remove)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sound_library_is_set_aside_only_without_the_note() {
+    let events = [looked(false, 0), checked(Ok(()), Ok(()))];
+    assert_eq!(
+        steps_with(CHECK, &events),
+        (vec![Step::Check, Step::SetLibraryAside], Note::Write)
+    );
+    assert_eq!(
+        steps_with(CHECK_AGAIN, &events),
+        (vec![Step::Check, Step::Open], Note::Keep)
+    );
+}
+
+#[test]
+fn an_error_of_the_check_that_is_no_damage_changes_nothing() {
+    // `open` sets a library of something else aside itself.
+    let foreign = DbError::Foreign(DbFile::Library);
+    for (library, user) in [
+        (Err(CANNOT_OPEN), Ok(())),
+        (Ok(()), Err(FULL)),
+        (Err(foreign), Ok(())),
+        (Err(FULL), Err(newer())),
+    ] {
+        let events = [looked(false, 2), checked(library, user)];
+        assert_eq!(
+            steps_with(CHECK, &events),
+            (vec![Step::Check, Step::Open], Note::Keep)
+        );
+    }
+}
+
+#[test]
+fn a_file_of_a_newer_koma_leaves_both_files_to_open() {
+    let library = DbError::Newer {
+        file: DbFile::Library,
+        schema: 9,
+        koma: "9.0.0".to_owned(),
+    };
+    for (library, user) in [
+        (Err(library.clone()), Ok(())),
+        (Ok(()), Err(newer())),
+        // Also beside a damaged one: nothing is set aside or asked before `open` has refused.
+        (Err(LIBRARY), Err(newer())),
+        (Err(library), Err(USER)),
+    ] {
+        for marks in [CHECK, CHECK_AGAIN] {
+            let events = [looked(false, 2), checked(library.clone(), user.clone())];
+            assert_eq!(
+                steps_with(marks, &events),
+                (vec![Step::Check, Step::Open], Note::Keep),
+                "{library:?} {user:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_start_goes_on_after_the_library_was_set_aside_or_not() {
+    let sound = (checked(Ok(()), Ok(())), Note::Write);
+    let damaged = (checked(Err(LIBRARY), Ok(())), Note::Remove);
+    for (check, note) in [sound, damaged] {
+        let done = [
+            looked(false, 0),
+            check.clone(),
+            Event::LibrarySetAside(Ok(())),
+        ];
+        let (steps, kept) = steps_with(CHECK, &done);
+        assert_eq!((&steps[2], kept), (&Step::Open, note));
+        // Nothing was rebuilt, so nothing is noted.
+        let failed = [looked(false, 0), check, Event::LibrarySetAside(Err(FULL))];
+        let (steps, kept) = steps_with(CHECK, &failed);
+        assert_eq!((&steps[2], kept), (&Step::Open, Note::Keep));
+    }
+}
+
 /// A data folder whose `user.db` is marked, with a backup of it.
 fn marked() -> (TempDir, DataFolder) {
     let dir = tempfile::tempdir().unwrap();
@@ -236,7 +396,7 @@ fn marked() -> (TempDir, DataFolder) {
         .unwrap()
         .databases;
     databases.user().set_first_start_notice_seen(true).unwrap();
-    databases.close().unwrap();
+    Arc::into_inner(databases).unwrap().close().unwrap();
     fs::create_dir_all(dir.path().join("backups")).unwrap();
     fs::copy(
         dir.path().join("user.db"),

@@ -24,7 +24,8 @@ pub enum Stage {
     Databases,
     /// The window and the GPU device go.
     Window,
-    /// The session marker, the log and the lock.
+    /// The last stage. No part adds a step to it: the session marker, the log and the lock go after the shutdown, in
+    /// `run::run`.
     End,
 }
 

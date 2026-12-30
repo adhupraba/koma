@@ -1,13 +1,18 @@
 //! Start-up: the data folder is taken, then the databases are opened, and the user is asked before a lost or damaged
-//! `user.db` is replaced. [`Startup`] decides; [`open_databases`] does what it says to the real files.
+//! `user.db` is replaced. After damage that showed while Koma ran, both files are checked first. [`Startup`] decides;
+//! [`open_databases`] does what it says to the real files.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use koma_db::{
-    Backup, Databases, DbError, DbFile, UserFile, look_at_user, restore_backup, set_aside,
+    Backup, Databases, DbError, DbFile, UserFile, check_files, look_at_user, restore_backup,
+    set_aside,
 };
 use koma_platform::{InstanceError, InstanceLock};
+
+use crate::damage::{self, Marks, Note, is_sound, marks};
 
 /// The data folder, held by this process alone. What opens a database takes it, so the lock always comes first.
 pub struct DataFolder {
@@ -76,6 +81,10 @@ pub enum Answer {
 pub enum Step {
     /// Look at `user.db`.
     Look,
+    /// Check both files, because damage was noted.
+    Check,
+    /// Set `library.db` aside.
+    SetLibraryAside,
     /// Open the databases.
     Open,
     /// Ask the user.
@@ -97,6 +106,15 @@ pub enum Step {
 pub enum Event {
     /// What [`Step::Look`] found.
     Looked(Result<UserFile, DbError>),
+    /// What [`Step::Check`] found in each file.
+    Checked {
+        /// In `library.db`.
+        library: Result<(), DbError>,
+        /// In `user.db`.
+        user: Result<(), DbError>,
+    },
+    /// Whether [`Step::SetLibraryAside`] worked.
+    LibrarySetAside(Result<(), DbError>),
     /// Whether [`Step::Open`] worked.
     Opened(Result<(), DbError>),
     /// The answer to [`Step::Ask`].
@@ -107,7 +125,8 @@ pub enum Event {
     SetAside(Result<(), DbError>),
 }
 
-/// Decides the start-up, one step for each event. It does nothing itself. The first step is [`Step::Look`].
+/// Decides the start-up, one step for each event. It does nothing to the files itself. The first step is
+/// [`Step::Look`].
 #[derive(Debug, Default)]
 pub struct Startup {
     /// How many backups there were when `user.db` was looked at.
@@ -118,13 +137,26 @@ pub struct Startup {
     restore_failed: bool,
     /// The backup that took the place of `user.db`.
     restored: Option<Backup>,
+    /// What the last sessions left.
+    marks: Marks,
+    /// What to do with the note of a rebuild once the databases are open.
+    note: Note,
 }
 
 impl Startup {
-    /// A start that has not looked at anything yet.
+    /// A start that has not looked at anything yet, in a data folder with these marks.
     #[must_use]
-    pub fn new() -> Startup {
-        Startup::default()
+    pub fn new(marks: Marks) -> Startup {
+        Startup {
+            marks,
+            ..Startup::default()
+        }
+    }
+
+    /// What to do with the note of a rebuild at [`Step::Run`].
+    #[must_use]
+    pub fn note(&self) -> Note {
+        self.note
     }
 
     /// The step after `event`. An event that the step before cannot have caused gives [`Step::Quit`].
@@ -134,9 +166,18 @@ impl Startup {
                 self.backups = user.backups;
                 if user.missing && user.backups > 0 {
                     self.ask(Cause::Missing, true)
+                } else if self.marks.check {
+                    Step::Check
                 } else {
                     Step::Open
                 }
+            }
+            Event::Checked { library, user } => self.checked(&library, &user),
+            Event::LibrarySetAside(Ok(())) => Step::Open,
+            // A repair that fails must not keep the user from the films. The damage shows again and is noted again.
+            Event::LibrarySetAside(Err(_)) => {
+                self.note = Note::Keep;
+                Step::Open
             }
             Event::Opened(Ok(())) => Step::Run(self.restored),
             Event::Opened(Err(DbError::Damaged(DbFile::User) | DbError::Foreign(DbFile::User))) => {
@@ -173,6 +214,33 @@ impl Startup {
         }
     }
 
+    /// What follows the check of both files. A `user.db` that is damaged or of something else is only asked about, as
+    /// after `open`: whatever the user answers, the new `user.db` gets a new library.
+    fn checked(&mut self, library: &Result<(), DbError>, user: &Result<(), DbError>) -> Step {
+        match (library, user) {
+            // `open` refuses a newer file, so what the check found in the other one leads to nothing here.
+            (Err(DbError::Newer { .. }), _) | (_, Err(DbError::Newer { .. })) => Step::Open,
+            (_, Err(DbError::Damaged(_) | DbError::Foreign(_))) => {
+                self.note = Note::Remove;
+                self.ask(Cause::Damaged, self.backups > 0)
+            }
+            (Err(DbError::Damaged(_)), _) => {
+                self.note = Note::Remove;
+                Step::SetLibraryAside
+            }
+            // Something could not be read all the same, so the library is rebuilt, once.
+            (Ok(()), Ok(())) if !self.marks.rebuilt => {
+                self.note = Note::Write;
+                Step::SetLibraryAside
+            }
+            (Ok(()), Ok(())) => {
+                tracing::warn!("the databases are sound, and the library was rebuilt before");
+                Step::Open
+            }
+            _ => Step::Open,
+        }
+    }
+
     fn ask(&mut self, cause: Cause, can_restore: bool) -> Step {
         let question = Question { cause, can_restore };
         self.question = Some(question);
@@ -198,8 +266,8 @@ impl Startup {
 
 /// The open databases, and which backup took the place of `user.db`: its number and date are to be told to the user.
 pub struct Opened {
-    /// Both databases.
-    pub databases: Databases,
+    /// Both databases. Only the threads that write to them may get a clone (ADR-0074).
+    pub databases: Arc<Databases>,
     /// The backup that was restored, if one was.
     pub restored: Option<Backup>,
 }
@@ -225,7 +293,7 @@ pub fn open_databases_in(
     folder: &Path,
     ask: &mut dyn FnMut(Question) -> Answer,
 ) -> Result<Option<Opened>, DbError> {
-    let mut startup = Startup::new();
+    let mut startup = Startup::new(marks(folder));
     let mut step = Step::Look;
     let mut opened = None;
     loop {
@@ -238,6 +306,18 @@ pub fn open_databases_in(
                 tracing::info!(?library_state, ?user_state, "databases open");
                 opened = Some(databases);
             })),
+            Step::Check => {
+                let checked = check_files(folder);
+                // Only for the log: the machine looks at each file.
+                let _ = is_sound(&checked);
+                let [(_, library), (_, user)] = checked;
+                Event::Checked { library, user }
+            }
+            Step::SetLibraryAside => {
+                Event::LibrarySetAside(set_aside(folder, DbFile::Library).inspect_err(|error| {
+                    tracing::warn!(%error, "cannot set library.db aside");
+                }))
+            }
             Step::Ask(question) => {
                 let answer = ask(question);
                 tracing::info!(?question, ?answer, "asked about user.db");
@@ -248,8 +328,9 @@ pub fn open_databases_in(
             })),
             Step::SetAside => Event::SetAside(set_aside(folder, DbFile::User)),
             Step::Run(restored) => {
+                damage::opened(folder, startup.note());
                 return Ok(opened.map(|databases| Opened {
-                    databases,
+                    databases: Arc::new(databases),
                     restored,
                 }));
             }

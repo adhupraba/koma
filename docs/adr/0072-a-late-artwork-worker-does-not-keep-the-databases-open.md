@@ -6,6 +6,8 @@
   owner made
 - **Supersedes in part:** [ADR-0066](0066-named-threads-instead-of-tokio.md) (only the rule that a worker that could not
   be joined keeps the databases and the lock, for the artwork workers)
+- **Extended by:** [ADR-0074](0074-late-watch-threads-do-not-keep-the-databases-open.md) (2026-12-30: the same for the
+  watch threads)
 - **Related:** [step 11 design](../superpowers/specs/2026-12-28-step11-app-integration-design.md),
   [plan of pull request 6](../superpowers/plans/2026-12-29-phase1-step11-6-artwork-service.md) (D18)
 

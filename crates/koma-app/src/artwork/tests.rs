@@ -1,7 +1,7 @@
 use std::cell::Cell;
-use std::io::{self, Cursor, Write};
+use std::io::{self, Cursor};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, Once, OnceLock, Weak};
+use std::sync::{Arc, Once, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -11,7 +11,7 @@ use koma_core::ItemId;
 use tempfile::TempDir;
 
 use super::*;
-use crate::logging::{self, LogThread};
+use crate::logging::tests::logged;
 
 fn png(width: u32, height: u32) -> Vec<u8> {
     let picture = ImageBuffer::from_pixel(width, height, Rgba([200u8, 10, 20, 255]));
@@ -635,20 +635,6 @@ fn dropping_the_service_stops_the_threads() {
     );
 }
 
-/// What the log of a test holds.
-#[derive(Clone, Default)]
-struct Text(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Text {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 #[test]
 fn join_reports_a_stuck_worker() {
     let mut h = Harness::new();
@@ -656,16 +642,9 @@ fn join_reports_a_stuck_worker() {
     h.service.stop();
     // The other one has ended.
     wait_until(|| h.service.handles.iter().any(JoinHandle::is_finished));
-    let text = Text::default();
-    let log = LogThread::start(Box::new(text.clone()), 16).unwrap();
-    let ended = tracing::subscriber::with_default(
-        logging::subscriber(log.lines(), tracing::Level::INFO),
-        || h.service.join_within(Duration::from_millis(50)),
-    );
-    log.finish();
+    let (ended, written) = logged(|| h.service.join_within(Duration::from_millis(50)));
     assert!(!ended);
     // The stuck one is named, and only it.
-    let written = String::from_utf8(text.0.lock().unwrap().clone()).unwrap();
     assert!(written.contains(&held.thread), "{written}");
     let other = if held.thread == "koma-art-1" {
         "koma-art-2"
@@ -853,19 +832,12 @@ fn a_worker_that_dies_no_longer_counts() {
 #[test]
 fn a_failure_that_repeats_is_logged_once() {
     let told = Once::new();
-    let text = Text::default();
-    let log = LogThread::start(Box::new(text.clone()), 16).unwrap();
-    tracing::subscriber::with_default(
-        logging::subscriber(log.lines(), tracing::Level::INFO),
-        || {
-            let step = |result| warn_first::<u32, _>(&told, "upload memory", result);
-            assert_eq!(step(Ok(1)), Some(1));
-            assert_eq!(step(Err(io::ErrorKind::OutOfMemory)), None);
-            assert_eq!(step(Err(io::ErrorKind::NotFound)), None);
-        },
-    );
-    log.finish();
-    let written = String::from_utf8(text.0.lock().unwrap().clone()).unwrap();
+    let ((), written) = logged(|| {
+        let step = |result| warn_first::<u32, _>(&told, "upload memory", result);
+        assert_eq!(step(Ok(1)), Some(1));
+        assert_eq!(step(Err(io::ErrorKind::OutOfMemory)), None);
+        assert_eq!(step(Err(io::ErrorKind::NotFound)), None);
+    });
     assert_eq!(written.matches("cannot be shown").count(), 1, "{written}");
     assert!(written.contains("upload memory"), "{written}");
     assert!(written.contains("OutOfMemory"), "{written}");
