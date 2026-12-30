@@ -222,14 +222,6 @@ impl Shown {
             _ => entry_of(&self.buttons, node).cloned(),
         }
     }
-
-    /// Whether nothing that can have the focus differs, told without reading the lists.
-    fn same(&self, other: &Self) -> bool {
-        self.buttons == other.buttons
-            && Rc::ptr_eq(&self.lists.folders, &other.lists.folders)
-            && Rc::ptr_eq(&self.lists.titles, &other.lists.titles)
-            && Rc::ptr_eq(&self.lists.videos, &other.lists.videos)
-    }
 }
 
 /// Something on a page that can have the focus, told apart from the others by what it stands for.
@@ -599,7 +591,8 @@ impl FolderPage {
             return (start != focused).then(|| (focused.to_owned(), start.to_owned()));
         }
         self.stand_in = None;
-        if self.shown.same(shown) {
+        // The lists are long: they are read only when the focused element stands for something else now.
+        if self.shown.entry(focused) == shown.entry(focused) {
             return None;
         }
         follow(&self.shown.entries(), &shown.entries(), focused)

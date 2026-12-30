@@ -684,6 +684,26 @@ fn focus_stays_on_the_entry_when_one_before_it_goes() {
 }
 
 #[test]
+fn focus_stays_on_a_title_and_a_folder_when_one_comes_before() {
+    let strings = Strings::english();
+    let mut page = noir();
+    assert!(page.data(data(4, &[(7, "Ember", None)], &[])));
+    page.show(&strings, None);
+    assert!(page.data(data(4, &[(3, "Atlas", None), (7, "Ember", None)], &[])));
+    assert_eq!(
+        page.show(&strings, Some("titles/0")).1,
+        moved("titles/0", "titles/1")
+    );
+    assert!(page.listing(listing(4, &["Noir/zoo"])));
+    page.show(&strings, Some("titles/1"));
+    assert!(page.listing(listing(4, &["Noir/zoo", "Noir/Art"])));
+    assert_eq!(
+        page.show(&strings, Some("folders/0")).1,
+        moved("folders/0", "folders/1")
+    );
+}
+
+#[test]
 fn focus_goes_to_the_neighbour() {
     let strings = Strings::english();
     let mut page = FilesPage::new(1);
