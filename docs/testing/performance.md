@@ -1323,10 +1323,11 @@ p50 and p95, longest of all. ms:
 Within the 200 ms that the plan gives it.
 
 ## `set_playing` lock contention (2026-12-30)
-Pre-7h measurement from `design-7e.md` §5.1 on the Linux development machine (AMD Ryzen 7 7840HS), release build,
-50,000-file library, alternating `set_playing(Some)` and `set_playing(None)` for 500 calls spaced 20 ms apart. Limits
-**[Call]**: p99 ≤ 100 ms, longest ≤ 250 ms. The temporary benchmark (`crates/koma-db/examples/set_playing.rs`) was
-removed after the runs.
+Pre-7h measurement from the [plan of pull request 7](../superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)
+(Task 25) and [ADR-0076](../adr/0076-fair-mutex-for-library-db-writer.md) on the Linux development machine (AMD Ryzen 7
+7840HS), release build, 50,000-file library, alternating `set_playing(Some)` and `set_playing(None)` for 500 calls
+spaced 20 ms apart. Limits **[Call]**: p99 ≤ 100 ms, longest ≤ 250 ms. The temporary benchmark
+(`crates/koma-db/examples/set_playing.rs`) was removed after the runs.
 
 | Load | `std::sync::Mutex` (1 run; p50 / p99 / max ms) | `parking_lot::FairMutex` (5 runs; median p50 / worst p99 / worst max ms) | Result |
 |---|---|---|---|
