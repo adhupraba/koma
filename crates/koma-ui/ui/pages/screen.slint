@@ -1,0 +1,21 @@
+// What a page shows below the top bar, for the kinds of pages that are built. Put it into a `Page`.
+import { PageKind, PageState } from "../shell/bridge.slint";
+import { FilesBridge, FolderState } from "bridge.slint";
+import { FilesScreen } from "files.slint";
+import { FolderScreen } from "folder.slint";
+
+export component Screen inherits VerticalLayout {
+    in property <PageState> page;
+    // The height of the page.
+    in property <length> viewport;
+    property <[FolderState]> folders: root.page.kind == PageKind.folder ? FilesBridge.folder(root.page.scope) : [];
+
+    if root.page.kind == PageKind.files: FilesScreen {
+        scope: root.page.scope;
+    }
+    for folder in root.folders: FolderScreen {
+        scope: root.page.scope;
+        viewport: root.viewport;
+        folder: folder;
+    }
+}

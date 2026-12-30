@@ -111,10 +111,18 @@ function episodes(show, season) {
 }
 
 const SOURCES = [
-  { id:'local', name:'This computer', kind:'Folder', icon:'ph-desktop', path:'Videos', items:31, state:'ok' },
+  { id:'local', name:'This computer', kind:'Folder', icon:'ph-desktop', path:'Videos', items:31, state:'ok', hourly:true },
   { id:'nas', name:'Living room NAS', kind:'SMB share', icon:'ph-hard-drives', path:'smb://nas.local/media', items:118, state:'ok' },
   { id:'server', name:'Home media server', kind:'Media server', icon:'ph-broadcast', path:'http://192.0.2.10:8096', items:64, state:'ok' },
   { id:'travel', name:'Travel drive', kind:'External drive', icon:'ph-usb', path:'/media/travel', items:0, state:'offline' },
+];
+// One source in each status, for the screens of the mock-up menu only.
+const STATE_SOURCES = [
+  { id:'new', name:'New folder', kind:'Folder', icon:'ph-desktop', items:0, state:'looking' },
+  { id:'shows', name:'Shows', kind:'Folder', icon:'ph-desktop', items:240, state:'ok' },
+  { id:'busy', name:'Concerts', kind:'Folder', icon:'ph-desktop', items:12, state:'scanning' },
+  { id:'away', name:'Travel drive', kind:'Folder', icon:'ph-desktop', items:58, state:'offline' },
+  { id:'films', name:'Films', kind:'Folder', icon:'ph-desktop', items:37, state:'empty' },
 ];
 const FOLDERS = {
   nas: { name:'Living room NAS', folders:['Films','Shows','Concert films','Animation','Home video'], media:['lantern','platform','copper','ember'], loose:['Holiday 2019 – beach.mp4','Recital rehearsal.mkv'] },

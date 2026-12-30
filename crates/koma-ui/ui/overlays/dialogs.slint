@@ -1,0 +1,19 @@
+// The sheet that a name stands for, among those that ask or tell something. The names are CONFIRM_SHEET and
+// NOTICE_SHEET in Rust.
+import { SheetState } from "bridge.slint";
+import { ConfirmSheet } from "confirm.slint";
+import { NoticeSheet } from "notice.slint";
+
+export component Dialogs inherits Rectangle {
+    in property <SheetState> sheet;
+    if root.sheet.name == "confirm": ConfirmSheet {
+        width: 100%;
+        height: 100%;
+        sheet: root.sheet;
+    }
+    if root.sheet.name == "notice": NoticeSheet {
+        width: 100%;
+        height: 100%;
+        sheet: root.sheet;
+    }
+}

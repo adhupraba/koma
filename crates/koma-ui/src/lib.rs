@@ -9,5 +9,6 @@ pub mod bind;
 pub mod ui;
 
 pub use koma_ui_model::{
-    chrome, data, focus, input, nav, overlay, pages, restore, scroll, shell, strings,
+    chrome, confirm, data, files, focus, input, nav, notice, overlay, pages, restore, scroll,
+    shell, strings,
 };

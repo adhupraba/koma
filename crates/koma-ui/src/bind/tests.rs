@@ -9,8 +9,12 @@ use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{LogicalPosition, SharedPixelBuffer};
 use std::cell::Cell;
 
+#[path = "tests/files.rs"]
+mod files;
 #[path = "tests/pointer.rs"]
 mod pointer;
+#[path = "tests/sheets.rs"]
+mod sheets;
 #[path = "tests/shelf.rs"]
 mod shelf;
 #[path = "tests/shell.rs"]

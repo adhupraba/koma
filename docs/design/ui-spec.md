@@ -92,17 +92,57 @@ Koma finds the films and shows in it and brings their artwork and details here."
   "No matches" with **Clear filters**.
 
 ### 2.3 Files
-- Header "FILES", count of sources, primary **Add files**.
-- **Sources** row: tiles (250 × 120) with the source icon in brass, a status dot (lit = connected) and item count
-  or "Not connected"; name and kind below.
-- **Favourite folders** row: shelf tiles with a starred folder glyph.
-- **Folder page** (pushed): folder title, breadcrumb (Files › source › folder), then up to three sections:
-  **Folders** (tiles 168 × 110, so they share the poster grid's columns), **Films and shows** (posters), and
-  **Other videos** (rows for files whose name gives no clear title, shown by file name). A file with a clear title in its name
-  is in Films or Shows as soon as it is scanned, with the title from its name and a placeholder poster; details and artwork
-  follow when it is found online. When a search finds nothing for it, it stays there and is also listed for review (§2.4) **[Call]**.
-- **Source not connected:** "Travel drive isn't connected. Connect the drive to this computer, then try again.
-  Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet).
+- Header "FILES", the count of sources ("1 source", "4 sources", "No sources"), primary small **Add files**. Without
+  a source, the text of an empty library (§1) is below the header **[Call]**.
+- **Sources** row: tiles (250 × 120) with the source icon in brass, a status dot and one status line; name and kind
+  ("Folder") below. The line, and the dot, **[Call]**:
+
+  | The source | Status line | Dot |
+  |---|---|---|
+  | has not been looked at yet | "Looking…" | unlit |
+  | can be used | "118 videos" ("1 video", "No videos"): the video files it has | lit |
+  | is being scanned | "Scanning…" | lit |
+  | cannot be reached | "Not connected", and the icon is dimmed | unlit |
+  | is an empty folder although Koma knows files of it | "No files found" | unlit |
+
+  A new status changes this line only; the tiles stay where they are.
+- **Favourite folders** row: shelf tiles with a starred folder glyph and the folder's name; not shown without one.
+- **Folder page** (pushed): the folder's name as the title (at the source's root, the source's name), a breadcrumb
+  (Files › source › folder) in which each entry but the last is a button, then up to three sections: **Folders** (tiles
+  168 × 110, so they share the poster grid's columns, by name), **Films and shows** (posters), and **Other videos**
+  (rows for files whose name gives no clear title, shown by file name, with "No clear title in the name"; by name).
+  Folders and other videos are sorted without regard to capitals, names that differ only there by their exact letters
+  **[Call]**. A file with a
+  clear title in its name is in Films or Shows as soon as it is scanned, with the title from its name and a placeholder
+  poster; details and artwork follow when it is found online. When a search finds nothing for it, it stays there and is
+  also listed for review (§2.4) **[Call]**.
+  - A folder below a source has a round star button at the right of the title, **Add to favourites** or **Remove from
+    favourites** **[Call]**.
+  - A breadcrumb more than three folders deep shows the source, "…" and the last two folders **[Call]**.
+  - When the source cannot be watched completely, the line "Koma checks this folder every hour." is below the
+    breadcrumb.
+  - Until anything about the folder is known, the page says "Looking…". If nothing is known to be in the folder and
+    the disk has not listed it after 10 s, the page says "No answer from the disk" and "Koma could not read this
+    folder. Go back and open it again to try once more." A list that arrives later takes the note's place. When a
+    source that was not connected or had no files can be used again, the 10 s count from then **[Call]**.
+  - A folder page opens with the focus on the first entry of its lists (folder, film or video). Without one it is on
+    **Try again**, else on **Files** in the breadcrumb; the star gets it only when the user goes there. Lists that
+    arrive while the focus is still where the page put it take it to their first entry **[Call]**.
+  - Rows of films and other videos take the focus, but do not light up under the pointer until choosing one does
+    something **[Call]**.
+  - Until the posters are built (roadmap, phase 1), **Films and shows** are rows with title and year, and the rows of
+    **Other videos** show no picture size **[Call]**.
+  - Names of sources, folders and files are shown as they are, on one line: a control character or a line break becomes
+    a space.
+  - When the lists change, the focus stays on the same entry, else it goes to the next one, else to the one before.
+- **Source not connected:** "Travel drive isn't connected" and "Connect the drive to this computer, then try again.
+  Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet). **Try again** looks
+  at the source again; if it is still the same 3 s later, the toast says "Travel drive is still not connected". Pressing
+  it again within those 3 s looks again, but starts no second wait **[Call]**. When the source is removed, Koma leaves its
+  folder pages and the toast says "Removed Travel drive" **[Call]**.
+- **No files found** (an empty folder where Koma knows files): "No files found" and "Koma finds no files in Films. If
+  it is on a drive, connect the drive and try again. Its titles stay in your library until you remove the source." with
+  the same two buttons; the toast says "Koma still finds no files in Films" **[Call]**.
 - **Empty folder:** a large prohibited glyph, "Empty folder", "Videos you put in this folder appear here after
   the next scan." Local images become artwork only when they have a recognised artwork name (design doc §8.4).
 
@@ -215,6 +255,7 @@ grouped rows (title, one-line explanation, control on the right).
 ## 3. Sheets
 All sheets: scrim `scrim-modal`, panel `velvet` (glass over the player), radius 18, title in `type-sheet-title`
 with a round close button, fade + scale from 0.92 (`motion-sheet`), and the same animation in reverse when closing.
+A long title wraps, and the close button stays beside its middle.
 Esc or a scrim click closes. Focus stays inside the open sheet. A sheet takes at most 86% of the window's height; what
 does not fit scrolls below the title, with a thin bar at the right, and the focused element scrolls into view.
 No sheet has a hairline around it, a glass one neither; menus, toasts and tooltips have one.
@@ -232,14 +273,21 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
    "None — use the details embedded in the file", candidates (poster, title, year, overview); the current match
    has a brass check, and a title that needs review has none.
 4. **Confirm** (480 wide): question as title, consequence in plain words, **Cancel** and the action named exactly
-   ("Refresh", "Remove").
+   ("Refresh", "Remove"). Closing it in any way is **Cancel**. The two questions, their words **[Call]**:
+   - **Remove source**, "Remove Travel drive?": "Its films and shows leave your library. The files on the drive are not
+     touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten."
+     **Remove**. A name of more than 80 characters is cut and ends in "…", so that the buttons stay on the sheet.
+   - **Refresh metadata**, "Refresh all metadata?": "Koma asks again for the details of the films and shows it found
+     online, and gets artwork that is missing or new. What you see now stays until the answers arrive, and your watch
+     history is kept." **Refresh**.
 5. **About**, **Third-party notices**, **Add your key** (masked field; stored in the system keychain).
 6. **Get more subtitles** (glass, over the player): search field, language select, results (language, release
    name, how it matches, rating, downloads, **Use**).
 7. **First start notice** (480 wide), shown once, over the empty Home after the splash: "Titles are looked up online", "Koma looks up
    your films and shows at TMDB and gets more artwork from Fanart.tv. It sends titles, years, catalogue ids and your language, never
    your files. To stop this, turn on Offline mode in Settings, Metadata.", ghost **Open Settings** (opens Settings at Metadata) and primary
-   **OK**. It informs and does not ask: closing it in any way changes nothing. The owner asked for one
+   **OK**. It informs and does not ask: closing it in any way counts as seen, and only then does Koma ask online. It does
+   not come back. While another sheet is open, such as database recovery, it waits and comes after that one. The owner asked for one
    notice that names the services and shows how to turn them off; the sheet, its wording and its buttons are a **[Call]**. What it says
    is sent has to match the [privacy statement](../privacy.md).
 8. **Database recovery** (480 wide), shown in place of the splash when `user.db` is damaged or missing and backups exist:
