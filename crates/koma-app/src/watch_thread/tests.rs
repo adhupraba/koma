@@ -11,7 +11,7 @@ use koma_core::fakes::MemorySource;
 use koma_core::{RootLook, ScanNow, Source, SourceError, SourceFolder, SourceNow};
 use koma_db::Databases;
 use koma_library::scan_queue::ScanTask;
-use koma_library::source_states::LONGEST_LOOK;
+use koma_library::source_states::{LONGEST_LISTING, LONGEST_LOOK, LONGEST_WATCH};
 use tempfile::TempDir;
 
 use super::*;
@@ -680,11 +680,65 @@ fn a_lost_change_is_found_after_six_hours() {
     let mut watch = fixture.watch(SEVEN);
     fixture.turn(&mut watch, Duration::ZERO, nothing());
     assert_eq!(fixture.asked(), [back(SEVEN)]);
+    fixture.root().took();
     for round in 1..3 {
         fixture.turn(&mut watch, before(SCAN * round), nothing());
         assert_eq!(fixture.asked(), [], "round {round}");
         fixture.turn(&mut watch, SCAN * round, nothing());
         assert_eq!(fixture.asked(), [whole(SEVEN)], "round {round}");
+    }
+    // The watcher stays.
+    assert_eq!(fixture.root().took(), ["look"; 2]);
+}
+
+#[test]
+fn a_look_that_is_asked_for_is_made_at_once() {
+    let fixture = Fixture::seven();
+    let mut watch = fixture.watch(SEVEN);
+    fixture.turn(&mut watch, Duration::ZERO, nothing());
+    fixture.root().took();
+    let look = WatchWork {
+        look: true,
+        ..nothing()
+    };
+    fixture.turn(&mut watch, SECOND, look);
+    assert_eq!(fixture.root().took(), ["look"]);
+}
+
+/// The state of source 7 just before and at `limit` after the start.
+fn around(fixture: &Fixture, limit: Duration) -> [SourceState; 2] {
+    let states = lock(&fixture.workers.states);
+    [
+        states.state(SEVEN, fixture.start + before(limit)),
+        states.state(SEVEN, fixture.start + limit),
+    ]
+}
+
+#[test]
+fn a_listing_or_a_watcher_that_hangs_makes_the_source_away() {
+    for (hangs_in_list, limit) in [(true, LONGEST_LISTING), (false, LONGEST_WATCH)] {
+        let fixture = Fixture::seven();
+        let (mut hang, inside, open_gate) = gate();
+        if hangs_in_list {
+            fixture.root().on_listing(move |_| hang());
+        } else {
+            fixture.root().on_watch(hang);
+        }
+        let mut watch = fixture.watch(SEVEN);
+        let (done, over) = mpsc::channel();
+        thread::spawn(move || {
+            watch.turn(wish(4, None));
+            done.send(watch).ok();
+        });
+        inside.recv_timeout(LIMIT).unwrap();
+        assert_eq!(
+            around(&fixture, limit),
+            [SourceState::Connected, SourceState::Away]
+        );
+        open_gate.send(()).unwrap();
+        over.recv_timeout(LIMIT).unwrap();
+        // Once the call has come back, the source is as the look found it.
+        assert_eq!(around(&fixture, limit), [SourceState::Connected; 2]);
     }
 }
 
