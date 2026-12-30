@@ -86,3 +86,4 @@ Claude with the owner's delegation.
 | [0073](0073-keep-user-history-until-removed.md) | Keep user history until the user removes it; supersedes 0027 and 0063 in part, refines 0062 | Accepted (2026-12-29, Claude under the owner's delegation) |
 | [0074](0074-late-watch-threads-do-not-keep-the-databases-open.md) | Late watch threads do not keep the databases open; supersedes 0066 in part, extends 0072 | Accepted (2026-12-30, Claude under the owner's delegation) |
 | [0075](0075-interface-logic-without-slint.md) | Interface logic without Slint in a crate of its own, `koma-ui-model`; supersedes 0019 in part | Accepted (2026-12-30, Claude under the owner's delegation) |
+| [0076](0076-fair-mutex-for-library-db-writer.md) | Fair mutex for the `library.db` writer; refines 0027 and 0066 | Accepted (2026-12-30, Claude under the owner's delegation) |

@@ -74,14 +74,14 @@ impl Library {
     }
 
     fn episodes(&self) -> Vec<ItemId> {
-        let library = sqlite::lock(&self.databases.library);
+        let library = self.databases.library.lock();
         let sql = "SELECT id FROM items WHERE kind = 'episode' ORDER BY id";
         let ids = all(&library, sql, [], |row| row.get(0)).unwrap();
         ids.into_iter().map(ItemId).collect()
     }
 
     fn jobs_count(&self) -> i64 {
-        let lib = sqlite::lock(&self.databases.library);
+        let lib = self.databases.library.lock();
         lib.query_one("SELECT count(*) FROM jobs", [], |row| row.get(0))
             .unwrap()
     }
@@ -104,9 +104,7 @@ fn fail_first(databases: &Databases, left: &Arc<AtomicUsize>) {
             _ => Authorization::Allow,
         }
     };
-    sqlite::lock(&databases.library)
-        .authorizer(Some(hook))
-        .unwrap();
+    databases.library.lock().authorizer(Some(hook)).unwrap();
 }
 
 #[test]
@@ -913,7 +911,9 @@ fn job_queue_orders_prioritizes_skips_and_retries() {
     );
 
     // Negative not_before in the database clamps to UNIX_EPOCH instead of flipping future.
-    sqlite::lock(&lib.databases.library)
+    lib.databases
+        .library
+        .lock()
         .execute(
             "UPDATE jobs SET not_before = -60000 WHERE id = ?1",
             [top.id.0],
@@ -930,7 +930,7 @@ fn job_queue_orders_prioritizes_skips_and_retries() {
 #[test]
 fn the_next_job_is_found_by_its_order() {
     let lib = Library::new();
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     let sql = format!("EXPLAIN QUERY PLAN {NEXT_JOB}");
     let mut statement = library.prepare(&sql).unwrap();
     // The plan is made before the values are known.
@@ -1072,10 +1072,14 @@ fn job_queue_delete_triggers_remove_only_matching_kind() {
     assert_eq!(file_a.0, item_a.0);
 
     // Deleting the file removes its fingerprint and probe jobs, leaving the match job with the same numeric id.
-    sqlite::lock(&lib.databases.library)
+    lib.databases
+        .library
+        .lock()
         .execute("DELETE FROM item_files WHERE file = ?1", [file_a.0])
         .unwrap();
-    sqlite::lock(&lib.databases.library)
+    lib.databases
+        .library
+        .lock()
         .execute("DELETE FROM files WHERE id = ?1", [file_a.0])
         .unwrap();
     assert_eq!(
@@ -1096,7 +1100,9 @@ fn job_queue_delete_triggers_remove_only_matching_kind() {
     lib.write(day(1), |batch| {
         batch.enqueue_job(JobTarget::Probe(file_a), job_priority::NORMAL)
     });
-    sqlite::lock(&lib.databases.library)
+    lib.databases
+        .library
+        .lock()
         .execute("DELETE FROM items WHERE id = ?1", [item_a.0])
         .unwrap();
     assert_eq!(
@@ -1275,7 +1281,7 @@ fn databases_work_through_the_job_store_trait() {
 
 /// The enrichment jobs, as `(target, priority, attempts, not_before)`, by target.
 fn detail_jobs(lib: &Library) -> Vec<(i64, i64, i64, i64)> {
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     let sql = "SELECT target, priority, attempts, not_before FROM jobs WHERE kind = 'enrich' ORDER BY target";
     all(&library, sql, [], |row| {
         <(i64, i64, i64, i64)>::try_from(row)
@@ -1290,7 +1296,7 @@ fn queued(lib: &Library) -> Vec<ItemId> {
 }
 
 fn forget_jobs(lib: &Library) {
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     library.execute("DELETE FROM jobs", []).unwrap();
 }
 
@@ -1299,7 +1305,7 @@ fn matched(lib: &Library, item: ItemId, key: &ItemKey, by_user: bool) {
 }
 
 fn item_of(lib: &Library, file: FileId) -> ItemId {
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     let sql = "SELECT item FROM item_files WHERE file = ?1";
     ItemId(library.query_one(sql, [file.0], |row| row.get(0)).unwrap())
 }
@@ -1369,7 +1375,7 @@ fn a_match_queues_the_details() {
     // Also for an item that has its match from the start, which no call makes today.
     let sql = "INSERT INTO items (kind, title, sort_title, added, state) VALUES ('film', 'b', 'b', 0, 'chosen')
         RETURNING id";
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     let born = ItemId(library.query_one(sql, [], |row| row.get(0)).unwrap());
     drop(library);
     assert_eq!(queued(&lib), [film, show, born]);
@@ -1378,7 +1384,7 @@ fn a_match_queues_the_details() {
 #[test]
 fn a_new_title_starts_a_job_that_was_left_behind_anew() {
     let lib = Library::new();
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     let sql = "INSERT INTO jobs (kind, target, priority, attempts, misses, not_before)
             VALUES ('enrich', 500, -10, 4, 3, 5000);
         INSERT INTO items (id, kind, title, sort_title, added, state)
@@ -1404,7 +1410,7 @@ fn an_episode_sent_to_review_keeps_the_wait_of_its_job() {
     let lib = Library::new();
     let show = add_show(&lib, "bloom");
     let (_, episode) = add_numbered(&lib, show, Some(1), 1, 1);
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     let sql = "UPDATE jobs SET attempts = 4, not_before = 5000 WHERE kind = 'enrich'";
     library.execute(sql, []).unwrap();
     drop(library);
@@ -1578,7 +1584,7 @@ fn a_waiting_job_starts_anew_with_another_match() {
     let (_, film) = lib.add_film("a", stat(1, day(1)));
     matched(&lib, film, &ItemKey::movie(7), false);
     let wait = |lib: &Library| {
-        let library = sqlite::lock(&lib.databases.library);
+        let library = lib.databases.library.lock();
         let sql =
             "UPDATE jobs SET attempts = 4, misses = 3, not_before = 5000 WHERE kind = 'enrich'";
         library.execute(sql, []).unwrap();
@@ -1676,7 +1682,7 @@ fn paths(lib: &Library, item: ItemId) -> Vec<String> {
 
 /// Makes `file` the given version and part of `item`.
 fn place(lib: &Library, file: FileId, item: ItemId, version: i64, part: i64) {
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     let sql =
         "INSERT OR REPLACE INTO item_files (item, file, version, part) VALUES (?1, ?2, ?3, ?4)";
     library
@@ -1974,7 +1980,7 @@ fn a_recent_or_coming_release_is_queued_after_a_week() {
     let lib = Library::new();
     let now = day(1000);
     let today = {
-        let library = sqlite::lock(&lib.databases.library);
+        let library = lib.databases.library.lock();
         let sql = "SELECT date(?1, 'unixepoch')";
         let seconds = now.duration_since(UNIX_EPOCH).unwrap().as_secs();
         library
@@ -2043,7 +2049,7 @@ fn a_waiting_refresh_keeps_its_backoff() {
     let now = day(1000);
     let film = matched_film(&lib, "a", 7);
     save(&lib, film, &complete(), now - KEEP_DETAILS_FOR);
-    let library = sqlite::lock(&lib.databases.library);
+    let library = lib.databases.library.lock();
     let sql = "UPDATE jobs SET attempts = 4, not_before = 5000, priority = 100";
     library.execute(sql, []).unwrap();
     drop(library);
@@ -2218,9 +2224,7 @@ fn details_of_files_that_cannot_be_read_are_an_error() {
     assert!(lib.databases.details_item(film).is_err());
     left.store(0, Ordering::SeqCst);
     let sql = "UPDATE files SET path = '../a.mkv'";
-    sqlite::lock(&lib.databases.library)
-        .execute(sql, [])
-        .unwrap();
+    lib.databases.library.lock().execute(sql, []).unwrap();
     assert!(matches!(
         lib.databases.details_item(film),
         Err(DbError::UnknownValue(DbFile::Library))
@@ -2378,7 +2382,7 @@ fn retry_source_wakes_every_kind() {
     }
     // `enrich_movie_a` has only `attempts > 0`; `enrich_show_a` has only `not_before > 0`.
     {
-        let conn = sqlite::lock(&lib.databases.library);
+        let conn = lib.databases.library.lock();
         conn.execute(
             "UPDATE jobs SET not_before = 0 WHERE id = ?1",
             [only_attempts.unwrap().0],

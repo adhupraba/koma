@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use koma_core::{ItemId, ItemKey};
+use parking_lot::FairMutex;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{DbError, DbFile};
@@ -123,7 +124,7 @@ pub struct Databases {
     /// Reads both files for the screens. The first to close, because the last connection to a file removes its log, and
     /// one that only reads cannot.
     pub(crate) reader: Mutex<queries::Reader>,
-    pub(crate) library: Mutex<LibraryConn>,
+    pub(crate) library: FairMutex<LibraryConn>,
     pub(crate) user: UserDb,
     library_state: LibraryState,
     user_state: UserState,
@@ -170,7 +171,7 @@ impl Databases {
         }?;
         queries::open(folder).map(|reader| Databases {
             reader: Mutex::new(reader),
-            library: Mutex::new(LibraryConn {
+            library: FairMutex::new(LibraryConn {
                 connection: library,
                 playing: None,
             }),
@@ -204,7 +205,7 @@ impl Databases {
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
     pub fn set_playing(&self, item: Option<ItemId>) -> Result<Option<ItemKey>, DbError> {
-        let mut library = sqlite::lock(&self.library);
+        let mut library = self.library.lock();
         let key = match item {
             Some(id) => DbFile::Library
                 .sqlite(
@@ -231,7 +232,7 @@ impl Databases {
     pub fn close(self) -> Result<(), DbError> {
         let user = sqlite::checkpoint(&self.user.connection(), DbFile::User);
         user.and(sqlite::checkpoint(
-            &sqlite::lock(&self.library).connection,
+            &self.library.lock().connection,
             DbFile::Library,
         ))
     }

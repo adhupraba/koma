@@ -133,7 +133,7 @@ impl Library {
 
     /// The rows of an answer, with `|` between the values.
     fn rows(&self, sql: &str) -> Vec<String> {
-        let library = sqlite::lock(&self.databases.library);
+        let library = self.databases.library.lock();
         let mut statement = library.prepare(sql).unwrap();
         let columns = statement.column_count();
         let row = |row: &Row<'_>| {
@@ -321,7 +321,7 @@ fn a_batch_that_fails_saves_nothing() {
 fn a_batch_that_cannot_be_committed_is_an_error() {
     let library = Library::new();
     // SQLite checks a deferred reference when it commits.
-    sqlite::lock(&library.databases.library)
+    library.databases.library.lock()
         .execute_batch(
             "CREATE TABLE late (file INTEGER REFERENCES files DEFERRABLE INITIALLY DEFERRED);
             CREATE TRIGGER break_commit AFTER INSERT ON files BEGIN INSERT INTO late VALUES (-1); END;",
@@ -621,7 +621,10 @@ fn a_moved_file_keeps_its_match() {
 fn a_renamed_show_folder_leaves_no_empty_show() {
     let library = Library::new();
     let (file, [first, _]) = double_episode(&library);
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute("UPDATE items SET added = 5 WHERE id = ?1", [first.0])
         .unwrap();
     library.gone(file, day(2));
@@ -1661,7 +1664,10 @@ fn a_rebuilt_library_forgets_nothing() {
 fn a_path_that_koma_does_not_write_is_an_unknown_value() {
     let library = Library::new();
     library.change("a", 1, day(1));
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute_batch("UPDATE files SET path = '../a';")
         .unwrap();
     let unknown = DbError::UnknownValue(DbFile::Library);
@@ -1672,7 +1678,10 @@ fn a_path_that_koma_does_not_write_is_an_unknown_value() {
 #[test]
 fn files_that_cannot_be_read_are_an_error() {
     let library = Library::new();
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute_batch("DROP TABLE files;")
         .unwrap();
     let files = library.databases.files(library.source);
@@ -1720,7 +1729,10 @@ fn the_name_of_an_item_is_that_of_its_first_file() {
     let file = library.change("c", 4, day(1));
     library.write(day(1), |batch| batch.add_part(item, file, 1));
     // The names are those of the parts as they would have been stored.
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute(
             "UPDATE files SET name_title = path WHERE path IN ('c', 'd')",
             [],
@@ -1730,7 +1742,10 @@ fn the_name_of_an_item_is_that_of_its_first_file() {
     let sql = format!("SELECT title FROM items WHERE id = {}", item.0);
     assert_eq!(library.rows(&sql), ["c"]);
     // A file without a name is passed over.
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute("UPDATE files SET name_title = NULL WHERE path = 'c'", [])
         .unwrap();
     library.write(day(1), |batch| batch.save_metadata(item, &blank));
@@ -1873,7 +1888,10 @@ fn an_episode_that_goes_to_another_show_takes_its_time_along() {
     episode_of(&library, second, 1, "a1", 3, day(2));
     assert_eq!(show_days(&library), ["3", "2"]);
     // Episodes move only with their whole show today, so this writes what the trigger is there for.
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute(
             "UPDATE items SET show = ?1 WHERE id = ?2",
             [second.0, moved.0],
@@ -1937,7 +1955,10 @@ fn an_episode_of_the_same_scan_writes_no_show() {
         batch.add_show(&show_key("bloom"), "Bloom", None)
     });
     episode_of(&library, show, 1, "e1", 1, day(1));
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute_batch(
             "CREATE TEMP TABLE written (show INTEGER);
             CREATE TEMP TRIGGER watch AFTER UPDATE ON items WHEN new.kind = 'show' BEGIN
@@ -1949,7 +1970,10 @@ fn an_episode_of_the_same_scan_writes_no_show() {
     episode_of(&library, show, 2, "e2", 2, day(1));
     // An episode of an earlier time, and one that is given the time that it has.
     episode_of(&library, show, 3, "e3", 3, day(0));
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute("UPDATE items SET added = added WHERE kind = 'episode'", [])
         .unwrap();
     assert_eq!(written(), "0");
@@ -2298,9 +2322,7 @@ fn a_path_that_koma_does_not_write_stops_none() {
     let (_, item) = library.film("a", 1, day(1));
     library.matched(item, &film(7), day(1));
     let sql = "UPDATE files SET path = '../up'";
-    sqlite::lock(&library.databases.library)
-        .execute(sql, [])
-        .unwrap();
+    library.databases.library.lock().execute(sql, []).unwrap();
     let kept = library
         .databases
         .write(day(2), |batch| batch.keep_name(item));
@@ -2749,7 +2771,7 @@ fn fail_at(databases: &Databases, left: &Arc<AtomicUsize>) {
         };
         connection.authorizer(Some(hook)).unwrap();
     };
-    install(&mut sqlite::lock(&databases.library));
+    install(&mut databases.library.lock());
     install(&mut sqlite::lock(&databases.user.0));
 }
 
@@ -3511,7 +3533,10 @@ fn two_huge_parts_do_not_overflow() {
     });
     let drop_part = |file: FileId| {
         let sql = "DELETE FROM item_files WHERE file = ?1";
-        sqlite::lock(&library.databases.library)
+        library
+            .databases
+            .library
+            .lock()
             .execute(sql, [file.0])
             .unwrap();
     };
@@ -3567,7 +3592,10 @@ fn a_part_that_moves_or_changes_takes_the_length_with_it() {
     }
     // `lengths` compares each column with the view.
     let change = |sql: &str, values: [i64; 2]| {
-        sqlite::lock(&library.databases.library)
+        library
+            .databases
+            .library
+            .lock()
             .execute(sql, values)
             .unwrap();
         lengths(&library)
@@ -3612,7 +3640,10 @@ fn a_change_recomputes_only_the_lengths_that_it_touches() {
     probe(other, 2);
     // Every other item keeps a mark that no recomputing would leave.
     let mark = || {
-        sqlite::lock(&library.databases.library)
+        library
+            .databases
+            .library
+            .lock()
             .execute_batch("UPDATE items SET length = 1 WHERE kind <> 'show';")
             .unwrap();
     };
@@ -3643,7 +3674,10 @@ fn a_change_recomputes_only_the_lengths_that_it_touches() {
         [&["1|100000000000".to_owned()][..], &untouched].concat()
     );
     mark();
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute("DELETE FROM item_files WHERE file = ?1", [part.0])
         .unwrap();
     assert_eq!(
@@ -3656,7 +3690,11 @@ fn a_change_recomputes_only_the_lengths_that_it_touches() {
 fn a_length_of_nothing_is_refused() {
     let library = Library::new();
     library.film("a", 1, day(1));
-    let set = sqlite::lock(&library.databases.library).execute("UPDATE items SET length = 0", []);
+    let set = library
+        .databases
+        .library
+        .lock()
+        .execute("UPDATE items SET length = 0", []);
     assert!(set.is_err());
 }
 
@@ -3667,7 +3705,10 @@ fn a_listing_without_changes_does_not_touch_the_length() {
     library.write(day(1), |batch| {
         batch.set_probe(file, stat(1), &probed(90)).map(drop)
     });
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute_batch("UPDATE items SET length = 1;")
         .unwrap();
     library.change("a", 1, day(2));

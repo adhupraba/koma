@@ -2853,6 +2853,7 @@ dependencies = [
  "icu_normalizer",
  "koma-core",
  "koma-features",
+ "parking_lot",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
