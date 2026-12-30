@@ -35,7 +35,7 @@ pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused> 
     }
     let canon = fs::canonicalize(chosen).map_err(|_| Refused::NotReadable)?;
     let stored = canon.to_str().ok_or(Refused::NotUnicode)?;
-    if !canon.is_dir() || fs::read_dir(&canon).is_err() {
+    if fs::read_dir(&canon).is_err() {
         return Err(Refused::NotReadable);
     }
     if canon.parent().is_none() {
