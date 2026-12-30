@@ -22,7 +22,7 @@ use koma_app::session::Session;
 use koma_app::shutdown::{SHUTDOWN_LIMIT, Shutdown, Stage, start_watchdog};
 use koma_app::source_root::local_roots;
 use koma_app::startup::{Answer, Cause, Question, open_databases_in};
-use koma_app::workers::Workers;
+use koma_app::workers::{Times, Workers};
 use koma_core::Redacted;
 use koma_net::DiskCache;
 use koma_platform::{Activation, ActivationServer};
@@ -102,6 +102,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         Arc::new(Online::new()),
         context.data_path.to_path_buf(),
         local_roots(),
+        Times::default(),
     ));
     let driver = start_startup(
         &window,

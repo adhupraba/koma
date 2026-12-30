@@ -56,6 +56,14 @@ impl ScanInbox {
         }
     }
 
+    /// Asks for a scan of a source that is back after it was away: the waits of its jobs are reset first. Nothing after
+    /// [`ScanInbox::stop`].
+    pub(crate) fn ask_back(&self, source: SourceId) {
+        if let Some(mut slots) = self.open() {
+            slots.queue.ask_back(source);
+        }
+    }
+
     /// Asks for the clean-up. Nothing after [`ScanInbox::stop`].
     pub(crate) fn ask_clean_up(&self) {
         if let Some(mut slots) = self.open() {
@@ -157,6 +165,17 @@ pub(crate) fn run(databases: Arc<Databases>, workers: Arc<Workers>) {
         rest: REST,
     };
     while scans.step_caught() {}
+}
+
+/// One step without a rest, for the tests of the watch threads.
+#[cfg(test)]
+pub(crate) fn step_once(databases: &Arc<Databases>, workers: &Arc<Workers>) -> bool {
+    let scans = Scans {
+        databases: Arc::clone(databases),
+        workers: Arc::clone(workers),
+        rest: Duration::ZERO,
+    };
+    scans.step_caught()
 }
 
 /// What the thread holds between two steps.
@@ -381,4 +400,4 @@ impl MediaSource for Timed<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -22,6 +22,7 @@ pub mod source_root;
 pub mod startup;
 pub mod store_thread;
 mod threads;
+mod watch_thread;
 pub mod workers;
 
 use anyhow::Context;

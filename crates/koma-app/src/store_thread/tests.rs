@@ -16,6 +16,7 @@ use crate::logging::tests::logged;
 use crate::outbox::Outbox;
 use crate::source_root::tests::fake_roots;
 use crate::startup::{Answer, Cause, Question, open_databases_in};
+use crate::workers::Times;
 
 /// Far more than anything here takes, and less than [`REST`], so that only broken code reaches it.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -60,6 +61,7 @@ impl Fixture {
             Arc::clone(&online),
             folder.path().to_path_buf(),
             fake_roots(),
+            Times::default(),
         ));
         let store = Store::new(Arc::clone(&databases), Arc::clone(&workers), Duration::ZERO);
         Fixture {
