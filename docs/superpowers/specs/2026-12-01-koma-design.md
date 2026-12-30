@@ -190,7 +190,8 @@ Notes:
 ```
 crates/
   koma-app        bin: composition root (wires adapters), startup, GPU/device setup, single instance
-  koma-ui         Slint UI: .slint files, theme tokens, view-models, navigation, focus/input, motion
+  koma-ui         Slint UI: .slint files, theme tokens, motion, the bridge to koma-ui-model
+  koma-ui-model   interface logic without Slint: view-models, navigation, focus/input, texts (ADR-0075)
   koma-core       domain types, commands/events, use-cases, traits ("ports") — no IO
   koma-db         SQLite (rusqlite), migrations, repositories, FTS5 search, settings storage
   koma-library    scanner, change detection, filename parser, matcher, job queue
@@ -217,7 +218,8 @@ Dependency rules:
   `koma-render`, `koma-audio`, `koma-subs`; `koma-metadata`/`koma-artwork` → `koma-net`. `koma-subs` stays off the
   network so the playback path does not link the HTTP stack.
   `koma-library` talks to the DB, metadata and sources **through core traits** wired by `koma-app`.
-- `koma-ui` depends on `koma-core` and `koma-render` (the video picture as a Slint image).
+- `koma-ui-model` depends on `koma-core` only, and has no Slint and no IO. `koma-ui` depends on `koma-ui-model` and may use
+  `koma-core` and `koma-render` (the video picture as a Slint image).
 - `koma-app` depends on everything and is the only place concrete adapters are constructed.
 - `unsafe`: allowed only in `koma-ffmpeg`, `koma-render` (interop module), `koma-audio` (passthrough module),
   `koma-subs` (libass module), `koma-platform` and `koma-app`'s GPU-setup module if Slint's API requires it.

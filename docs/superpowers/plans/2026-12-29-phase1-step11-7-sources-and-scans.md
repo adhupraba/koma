@@ -739,7 +739,7 @@ pub fn queue_all_details(&self) -> Result<u32, DbError>;
 Each text that differs from the UI spec, and each state it lacks, goes into the [UI spec](../../design/ui-spec.md) and the mock-up **first**, in the same pull request (`AGENTS.md` section 4). The texts below are **[Call]**. Strings go through Fluent. Sheets follow `restore.rs` and `show_restore`.
 
 ### Task 19: Confirm and Notice
-**Files:** new `crates/koma-ui/src/confirm.rs`, `notice.rs`, sheets in `ui/`, `.ftl` files
+**Files:** new `crates/koma-ui-model/src/confirm.rs`, `notice.rs`, sheets in `koma-ui`'s `ui/`, `.ftl` files
 
 - [ ] `ConfirmPrompt { title, consequence, action, kind }` with `ConfirmKind::{RemoveSource(SourceId), RefreshDetails}`. Closing in any way is Cancel. The answer carries the kind that was **shown**.
 - [ ] Remove: "Its films and shows leave your library. The files on the drive are not touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten." The last sentence, because `remove_source` deletes them (`user.rs:67`).
@@ -750,7 +750,7 @@ Each text that differs from the UI spec, and each state it lacks, goes into the 
 **Commit:** `feat(ui): add confirm and first start sheets`
 
 ### Task 20: Files and Folder Pages
-**Files:** new `crates/koma-ui/src/files.rs`, `ui/pages/files.slint`, `ui/pages/folder.slint`; tile and breadcrumb in `ui/components/`
+**Files:** new `crates/koma-ui-model/src/files.rs`; in `koma-ui`, `ui/pages/files.slint`, `ui/pages/folder.slint`, tile and breadcrumb in `ui/components/`
 
 ```rust
 pub enum FilesIntent { AddFiles, OpenSource(SourceId), OpenFolder(VPath), Favourite(VPath, bool), TryAgain(SourceId), RemoveSource(SourceId) }
@@ -772,7 +772,7 @@ pub enum FilesIntent { AddFiles, OpenSource(SourceId), OpenFolder(VPath), Favour
 # Pull Request 7g: Library, Add Files, Offline Mode (`koma-ui`)
 
 ### Task 21: Three Pages
-**Files:** new `crates/koma-ui/src/library.rs`, `add_files.rs`, `settings.rs` with their pages
+**Files:** new `crates/koma-ui-model/src/library.rs`, `add_files.rs`, `settings.rs`; their pages in `koma-ui`
 
 - [ ] Library page as in UI spec 2.4 without "Show Library on Home". Its folder rows come from `LibraryData::folders` (Task 4). The row "4 titles need review" is plain text until pull request 14.
 - [ ] "Scan for changes" shows the bulb spinner while a scan `Runs`, or while a Connected source that the user asked for has not had its `ScanDone`; the view-model remembers those. It never shows while a scan is `Stuck`, because the others wait behind it. Sources that are Away or Empty do not hold it; when no source is Connected, the toast says at once that none is. The toast: "Scan finished: 3 new files, 1 missing", "Scan finished: nothing new", or "Travel drive does not answer". The mock-up counts films; a scan knows only files. **The UI spec changes.**

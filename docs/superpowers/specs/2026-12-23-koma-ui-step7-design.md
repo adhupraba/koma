@@ -56,6 +56,10 @@ Outside Slint, checked 2026-12-23:
 
 ## 3. Crate layout
 
+Since 2026-12-30 ([ADR-0075](../../adr/0075-interface-logic-without-slint.md)) the modules without Slint types, from
+`focus.rs` to `shell.rs` below, and `i18n/` are in `crates/koma-ui-model`. `koma-ui` keeps the rest and re-exports the
+modules. The layout below is as step 7 built it.
+
 ```text
 crates/koma-ui/
   build.rs             compiles the Slint files (coverage exclusion, as in koma-viewer)
