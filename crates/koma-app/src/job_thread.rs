@@ -2,6 +2,8 @@
 //! matches items, fetches their details and pictures, and keeps the caches and the library in order.
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::mem;
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,10 +13,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use koma_artwork::store::Pictures;
 use koma_core::{
-    DetailsSource, Interrupt, ItemId, Job, JobTarget, MediaProbe, PictureStore, SourceId,
-    SourceState, StoreError, TitleSearch,
+    DetailsSource, Interrupt, ItemId, Job, JobStore, JobTarget, MediaProbe, PictureStore, SourceId,
+    SourceState, StoreError, TitleSearch, job_priority,
 };
-use koma_db::Databases;
+use koma_db::{Databases, DbError};
 use koma_ffmpeg::FfmpegProbe;
 use koma_library::jobs::{
     EnrichServices, JobServices, StepOutcome, backoff_delay, defer_job, pick_job, run_job,
@@ -24,7 +26,7 @@ use koma_metadata::catalogue::Catalogue;
 use koma_metadata::fanart::FanartClient;
 use koma_metadata::keys::{ApiKeys, BUILT_IN_FANART_PROJECT_KEY, BUILT_IN_TMDB_KEY};
 use koma_metadata::tmdb::TmdbClient;
-use koma_net::{DiskCache, HttpClient, NetClient};
+use koma_net::{CacheError, DiskCache, HttpClient, NetClient};
 
 use crate::crash::catch_non_fatal;
 use crate::online::Online;
@@ -35,6 +37,10 @@ use crate::workers::{Workers, lock};
 const REST: Duration = Duration::from_secs(30);
 /// Longest rest after repeated failures writing the library itself.
 const LONGEST_REST: Duration = Duration::from_mins(5);
+/// Time from thread start to the first upkeep pass.
+const FIRST_UPKEEP: Duration = Duration::from_mins(5);
+/// Interval between upkeep passes (monotonic).
+const UPKEEP: Duration = Duration::from_hours(24);
 /// How many consecutive library write failures trigger [`Message::LibraryNotSaved`].
 const TELL_AFTER: u32 = 3;
 
@@ -208,8 +214,14 @@ pub(crate) struct Jobs<'a> {
     providers: Option<Providers<'a>>,
     /// Whether requests were allowed in the last step, so coming back online resets waiting jobs once.
     asked: bool,
+    /// Items whose stored picture was reported missing, kept until queued.
+    missing: BTreeSet<ItemId>,
+    /// Whether a full metadata refresh was requested, kept until handled.
+    refresh: bool,
     /// When the provider pause expires, if a provider failed.
     closed_until: Option<Instant>,
+    /// Monotonic time of the next upkeep pass.
+    upkeep_at: Instant,
     failures: u32,
     quiet_until: Option<Instant>,
     told: bool,
@@ -231,15 +243,29 @@ impl Jobs<'_> {
         {
             return until.saturating_duration_since(now);
         }
-        // Take waiting wishes before running; Tasks 17 and 18 act on them.
-        let _ = self.workers.jobs.take();
+        let asked = self.workers.jobs.take();
+        self.missing.extend(asked.missing);
+        self.refresh |= asked.refresh;
         self.work(now, wall)
             .unwrap_or_else(|error| self.store_failed(&error))
     }
 
     fn work(&mut self, now: Instant, wall: SystemTime) -> Result<Duration, StoreError> {
-        let roots = self.workers.roots();
+        if !self.missing.is_empty() {
+            let missing = &self.missing;
+            self.databases.write_jobs(wall, &mut |batch| {
+                for &item in missing {
+                    batch.enqueue_job(JobTarget::Enrich(item), job_priority::VISIBLE)?;
+                }
+                Ok(())
+            })?;
+            self.missing.clear();
+        }
         let can_ask = self.can_ask();
+        if self.refresh {
+            self.handle_refresh(can_ask)?;
+        }
+        let roots = self.workers.roots();
         if can_ask && !self.asked {
             let connected: Vec<SourceId> = roots
                 .iter()
@@ -252,6 +278,10 @@ impl Jobs<'_> {
             self.asked = true;
         } else if !can_ask {
             self.asked = false;
+        }
+        if now >= self.upkeep_at && self.databases.playing_item().is_none() {
+            self.run_upkeep(now, wall);
+            return Ok(Duration::ZERO);
         }
         let closed = self.closed_until.is_some_and(|until| until > now);
         let pause = self
@@ -304,6 +334,45 @@ impl Jobs<'_> {
         self.providers.is_some()
             && self.workers.parts.keys.tmdb().as_str().is_some()
             && self.workers.store().online.may_ask()
+    }
+
+    fn handle_refresh(&mut self, can_ask: bool) -> Result<(), StoreError> {
+        if !can_ask {
+            self.workers
+                .outbox
+                .put(|updates| updates.messages.push(Message::CannotRefresh));
+            self.refresh = false;
+            return Ok(());
+        }
+        if let Some(answers) = &self.workers.parts.answers {
+            log_cache_error("answers", "clear", &answers.clear());
+        }
+        let count = self.databases.queue_all_details()?;
+        self.closed_until = None;
+        let count = u32::try_from(count).unwrap_or(u32::MAX);
+        self.workers
+            .outbox
+            .put(|updates| updates.messages.push(Message::Refreshing(count)));
+        self.refresh = false;
+        Ok(())
+    }
+
+    fn run_upkeep(&mut self, now: Instant, wall: SystemTime) {
+        // Move the next upkeep forward before running so a slow or failing part cannot trigger it again early.
+        self.upkeep_at = now + UPKEEP;
+        match self.databases.queue_old_details(wall) {
+            Ok(()) => {}
+            Err(DbError::Damaged(_)) => self.workers.damaged(),
+            Err(error) => tracing::warn!(%error, "koma-jobs could not queue old details"),
+        }
+        let interrupt = self.workers.jobs.interrupt();
+        if let Some(answers) = &self.workers.parts.answers {
+            log_cache_error("answers", "sweep", &answers.sweep(wall, interrupt));
+        }
+        if let Some(pictures) = &self.workers.parts.pictures {
+            log_cache_error("pictures", "sweep", &pictures.sweep(wall, interrupt));
+        }
+        self.workers.scans.ask_clean_up();
     }
 
     fn finish_job(
@@ -388,6 +457,14 @@ impl Jobs<'_> {
     }
 }
 
+fn log_cache_error(cache: &str, op: &str, result: &Result<(), CacheError>) {
+    if let Err(CacheError::Io(kind)) = result
+        && *kind != ErrorKind::NotFound
+    {
+        tracing::warn!(cache, op, ?kind, "koma-jobs cache upkeep failed");
+    }
+}
+
 fn job_label(target: JobTarget) -> (&'static str, i64) {
     match target {
         JobTarget::Fingerprint(id) => ("fingerprint", id.0),
@@ -427,7 +504,10 @@ pub(crate) fn with_jobs(
         clock,
         providers,
         asked: false,
+        missing: BTreeSet::new(),
+        refresh: false,
         closed_until: None,
+        upkeep_at: clock().0 + FIRST_UPKEEP,
         failures: 0,
         quiet_until: None,
         told: false,

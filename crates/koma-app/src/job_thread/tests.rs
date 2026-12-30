@@ -139,7 +139,8 @@ impl HttpClient for SharedHttp {
 /// Real fixture creating sources whose `SourceId` values are assigned by `SQLite`.
 struct TestEnv {
     folder: TempDir,
-    _pictures_dir: Option<TempDir>,
+    answers_dir: Option<TempDir>,
+    pictures_dir: Option<TempDir>,
     databases: Arc<Databases>,
     online: Arc<Online>,
     workers: Arc<Workers>,
@@ -168,7 +169,7 @@ impl TestEnv {
             answers: None,
             pictures: None,
         };
-        Self::with_parts(count, online, parts, probe, http, on_send, None)
+        Self::with_parts(count, online, parts, probe, http, on_send, None, None)
     }
 
     fn with_providers(count: usize, tmdb_key: Option<&str>) -> Self {
@@ -196,10 +197,44 @@ impl TestEnv {
             probe,
             http,
             on_send,
+            None,
             Some(pictures_dir),
         )
     }
 
+    fn with_caches(count: usize, tmdb_key: Option<&str>) -> Self {
+        let probe = Arc::new(HookProbe::ok());
+        let http = Arc::new(FakeHttpClient::new());
+        let on_send = Arc::new(Mutex::new(None));
+        let online = Arc::new(Online::new());
+        let answers_dir = tempfile::tempdir().unwrap();
+        let pictures_dir = tempfile::tempdir().unwrap();
+        let answers = DiskCache::open(answers_dir.path(), 16 * 1024 * 1024).unwrap();
+        let pictures = DiskCache::open(pictures_dir.path(), 16 * 1024 * 1024).unwrap();
+        let parts = JobParts {
+            probe: Box::new(SharedProbe(Arc::clone(&probe))),
+            http: Box::new(SharedHttp {
+                inner: Arc::clone(&http),
+                offline: online.flag(),
+                on_send: Arc::clone(&on_send),
+            }),
+            keys: ApiKeys::with_built_in(tmdb_key, None),
+            answers: Some(answers),
+            pictures: Some(pictures),
+        };
+        Self::with_parts(
+            count,
+            online,
+            parts,
+            probe,
+            http,
+            on_send,
+            Some(answers_dir),
+            Some(pictures_dir),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // Test fixture builder keeping optional cache temp dirs alive.
     fn with_parts(
         count: usize,
         online: Arc<Online>,
@@ -207,6 +242,7 @@ impl TestEnv {
         probe: Arc<HookProbe>,
         http: Arc<FakeHttpClient>,
         on_send: SendHook,
+        answers_dir: Option<TempDir>,
         pictures_dir: Option<TempDir>,
     ) -> Self {
         let folder = tempfile::tempdir().unwrap();
@@ -259,7 +295,8 @@ impl TestEnv {
         }
         Self {
             folder,
-            _pictures_dir: pictures_dir,
+            answers_dir,
+            pictures_dir,
             databases,
             online,
             workers,
@@ -484,7 +521,8 @@ fn a_job_that_cannot_be_saved_does_not_block_the_others() {
     // Corrupt the stored path of the first file so its job fails with DbError/StoreError.
     let TestEnv {
         folder,
-        _pictures_dir: _,
+        answers_dir: _,
+        pictures_dir: _,
         databases,
         online,
         workers,
@@ -572,6 +610,8 @@ fn a_full_disk_slows_down_and_tells_once() {
     let clock = move || *lock(&clock_ref);
     let mut rests = Vec::new();
     with_jobs(&env.databases, &env.workers, &clock, &mut |jobs| {
+        // Run the first upkeep before filling the disk so the 5-minute upkeep does not interrupt failure #7.
+        jobs.upkeep_at = lock(&env.now).0 + UPKEEP;
         for &secs in &expected {
             let rest = jobs.step_caught();
             rests.push(rest.as_secs());
@@ -689,7 +729,8 @@ fn damage_ends_the_jobs_and_the_scans() {
     env.scan_files(src, &[("Damaged Film (2020).mkv", b"damaged")]);
     let TestEnv {
         folder,
-        _pictures_dir: _,
+        answers_dir: _,
+        pictures_dir: _,
         databases,
         online,
         workers,
@@ -1160,6 +1201,8 @@ fn one_job_tries_after_the_pause() {
     );
     finish_fp_and_probe(&env, 2);
     env.in_session(&mut |jobs| {
+        // Keep the 5-minute upkeep out of the exact PROVIDER_PAUSE boundary check.
+        jobs.upkeep_at = lock(&env.now).0 + UPKEEP;
         env.http.push(Ok(HttpResponse {
             status: 500,
             headers: Vec::new(),
@@ -1197,6 +1240,7 @@ fn one_job_tries_after_the_pause() {
         clock.1 += Duration::from_secs(2);
     }));
     env.in_session(&mut |jobs| {
+        jobs.upkeep_at = lock(&env.now).0 + UPKEEP;
         env.http.push(Ok(HttpResponse {
             status: 500,
             headers: Vec::new(),
@@ -1258,6 +1302,8 @@ fn local_details_are_saved_during_the_pause() {
     let alpha = match_item_id(&env, "Alpha");
     set_item_matched(&env, alpha, 42);
     env.in_session(&mut |jobs| {
+        // Keep the 5-minute upkeep out of the exact PROVIDER_PAUSE boundary check.
+        jobs.upkeep_at = lock(&env.now).0 + UPKEEP;
         env.http.push(Ok(HttpResponse {
             status: 500,
             headers: Vec::new(),
@@ -1291,6 +1337,603 @@ fn without_a_store_of_pictures_nothing_is_matched() {
             .iter()
             .any(|(k, _, a)| *k == JobKind::Match && *a == 0)
     );
+}
+
+fn has_enrich_job(env: &TestEnv, item: ItemId) -> bool {
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM jobs WHERE kind = 'enrich' AND target = ?1",
+            [item.0],
+            |r| r.get(0),
+        )
+        .unwrap();
+    count == 1
+}
+
+fn delete_enrich_job(env: &TestEnv, item: ItemId) {
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    conn.execute(
+        "DELETE FROM jobs WHERE kind = 'enrich' AND target = ?1",
+        [item.0],
+    )
+    .unwrap();
+}
+
+fn take_clean_up(env: &TestEnv) -> bool {
+    matches!(
+        env.workers.scans.take(false, &env.ids),
+        Some((koma_library::scan_queue::ScanTask::CleanUp, _))
+    )
+}
+
+fn replace_dir_with_file(dir: &Path) {
+    fs::remove_dir_all(dir).unwrap();
+    fs::write(dir, b"not a directory").unwrap();
+}
+
+#[test]
+fn upkeep_comes_after_five_minutes_and_a_day() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let answers = env.workers.parts.answers.as_ref().unwrap();
+    let pictures = env.workers.parts.pictures.as_ref().unwrap();
+    let src = env.ids[0];
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    delete_enrich_job(&env, alpha);
+
+    env.in_session(&mut |jobs| {
+        let wall = lock(&env.now).1;
+        answers
+            .put("ans", 200, b"{}", Duration::from_secs(1), wall)
+            .unwrap();
+        pictures
+            .put("pic", 200, b"img", Duration::from_secs(1), wall)
+            .unwrap();
+
+        // One second before the first upkeep: nothing runs.
+        env.advance(FIRST_UPKEEP.checked_sub(Duration::from_secs(1)).unwrap());
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(answers.get("ans", wall).is_some());
+        assert!(!has_enrich_job(&env, alpha));
+        assert!(!take_clean_up(&env));
+
+        // At 5 minutes: upkeep queues old details, sweeps caches, and asks for clean-up.
+        env.advance(Duration::from_secs(1));
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(answers.get("ans", wall).is_none());
+        assert!(pictures.get("pic", wall).is_none());
+        assert!(has_enrich_job(&env, alpha));
+        assert!(take_clean_up(&env));
+        env.workers.scans.done();
+
+        // Seed again and verify the second upkeep waits a full day.
+        delete_enrich_job(&env, alpha);
+        let wall = lock(&env.now).1;
+        answers
+            .put("ans2", 200, b"{}", Duration::from_secs(1), wall)
+            .unwrap();
+        env.advance(UPKEEP.checked_sub(Duration::from_secs(1)).unwrap());
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(answers.get("ans2", wall).is_some());
+        assert!(!has_enrich_job(&env, alpha));
+        assert!(!take_clean_up(&env));
+
+        env.advance(Duration::from_secs(1));
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(answers.get("ans2", wall).is_none());
+        assert!(has_enrich_job(&env, alpha));
+        assert!(take_clean_up(&env));
+        env.workers.scans.done();
+    });
+}
+
+#[test]
+fn a_clock_that_jumps_does_not_move_upkeep() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let src = env.ids[0];
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    delete_enrich_job(&env, alpha);
+
+    env.in_session(&mut |jobs| {
+        // Wall clock jumps 10 years forward while monotonic `now` stays put.
+        lock(&env.now).1 += Duration::from_hours(24 * 365 * 10);
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(!has_enrich_job(&env, alpha));
+        assert!(!take_clean_up(&env));
+    });
+}
+
+#[test]
+fn one_failed_sweep_does_not_stop_the_other_parts() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let answers_dir = env.answers_dir.as_ref().unwrap().path().to_path_buf();
+    let pictures = env.workers.parts.pictures.as_ref().unwrap();
+    let src = env.ids[0];
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    delete_enrich_job(&env, alpha);
+
+    let ((), log) = crate::logging::tests::logged(|| {
+        env.in_session(&mut |jobs| {
+            let wall = lock(&env.now).1;
+            pictures
+                .put("pic", 200, b"img", Duration::from_secs(1), wall)
+                .unwrap();
+            replace_dir_with_file(&answers_dir);
+            env.advance(FIRST_UPKEEP);
+            assert_eq!(jobs.step_caught(), Duration::ZERO);
+            assert!(pictures.get("pic", wall).is_none());
+            assert!(has_enrich_job(&env, alpha));
+            assert!(take_clean_up(&env));
+            env.workers.scans.done();
+        });
+    });
+    assert!(log.contains("cache upkeep failed"));
+    assert!(log.contains("answers"));
+}
+
+#[test]
+fn a_cache_folder_that_is_gone_is_no_failure() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let answers_dir = env.answers_dir.as_ref().unwrap().path().to_path_buf();
+    let pictures_dir = env.pictures_dir.as_ref().unwrap().path().to_path_buf();
+    let ((), log) = crate::logging::tests::logged(|| {
+        env.in_session(&mut |jobs| {
+            fs::remove_dir_all(&answers_dir).unwrap();
+            fs::remove_dir_all(&pictures_dir).unwrap();
+            env.advance(FIRST_UPKEEP);
+            assert_eq!(jobs.step_caught(), Duration::ZERO);
+            assert!(take_clean_up(&env));
+            env.workers.scans.done();
+        });
+    });
+    assert!(log.is_empty(), "unexpected log output: {log}");
+}
+
+#[test]
+fn upkeep_comes_during_endless_work() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let src = env.ids[0];
+    let names: Vec<(String, &[u8])> = (0..10)
+        .map(|i| (format!("Film {i} (2020).mkv"), b"data" as &[u8]))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = names.iter().map(|(n, b)| (n.as_str(), *b)).collect();
+    env.scan_files(src, &refs);
+
+    env.in_session(&mut |jobs| {
+        // 20 jobs ready (10 fingerprints + 10 probes); upkeep becomes due after the 10th.
+        for _ in 0..10 {
+            assert_eq!(jobs.step_caught(), Duration::ZERO);
+        }
+        assert!(!take_clean_up(&env));
+        env.advance(FIRST_UPKEEP);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(take_clean_up(&env));
+        env.workers.scans.done();
+    });
+}
+
+#[test]
+fn upkeep_waits_for_playback() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let src = env.ids[0];
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    delete_enrich_job(&env, alpha);
+
+    env.in_session(&mut |jobs| {
+        env.databases.set_playing(Some(alpha)).unwrap();
+        env.advance(FIRST_UPKEEP);
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(!has_enrich_job(&env, alpha));
+        assert!(!take_clean_up(&env));
+
+        env.databases.set_playing(None).unwrap();
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(has_enrich_job(&env, alpha));
+        assert!(take_clean_up(&env));
+        env.workers.scans.done();
+    });
+}
+
+#[test]
+fn a_missing_picture_is_fetched_first() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    let names: Vec<(String, &[u8])> = (0..100)
+        .map(|i| (format!("Film {i:03} (2020).mkv"), b"data" as &[u8]))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = names.iter().map(|(n, b)| (n.as_str(), *b)).collect();
+    env.scan_files(src, &refs);
+    let target_item = match_item_id(&env, "Film 099");
+    set_item_matched(&env, target_item, 99);
+    delete_enrich_job(&env, target_item);
+
+    env.workers.picture_missing(target_item);
+    env.http
+        .push_ok("https://api.themoviedb.org/3/movie/99", MOVIE_42);
+    assert_eq!(env.run_steps(1), [Duration::ZERO]);
+    let requests = env.http.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].url.contains("/movie/99"));
+}
+
+#[test]
+fn an_item_reported_during_its_job_is_queued_after_it() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+
+    let workers = Arc::clone(&env.workers);
+    *lock(&env.on_send) = Some(Box::new(move || {
+        workers.picture_missing(alpha);
+    }));
+    env.in_session(&mut |jobs| {
+        env.http
+            .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        // The completed job did not drop the report that arrived during it; the next step queues it.
+        assert!(!has_enrich_job(&env, alpha));
+        env.http
+            .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert_eq!(env.http.requests().len(), 2);
+    });
+}
+
+#[test]
+fn every_end_of_an_enrichment_is_told() {
+    // Completed.
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    env.http
+        .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+    let _ = env.workers.outbox.take();
+    assert_eq!(env.run_steps(1), [Duration::ZERO]);
+    let updates = env.workers.outbox.take();
+    assert!(updates.library_changed);
+    assert!(updates.retry.contains(&alpha));
+
+    // Deferred (provider 500).
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    env.http.push(Ok(HttpResponse {
+        status: 500,
+        headers: Vec::new(),
+        body: Vec::new(),
+        final_url: "https://api.themoviedb.org/3/movie/42".to_owned(),
+    }));
+    let _ = env.workers.outbox.take();
+    assert_eq!(env.run_steps(1), [Duration::ZERO]);
+    let updates = env.workers.outbox.take();
+    assert!(updates.library_changed);
+    assert!(updates.retry.contains(&alpha));
+
+    // Panic inside provider call.
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    *lock(&env.on_send) = Some(Box::new(|| panic!("boom in enrich")));
+    let _ = env.workers.outbox.take();
+    assert_eq!(env.run_steps(1), [Duration::ZERO]);
+    let updates = env.workers.outbox.take();
+    assert!(updates.library_changed);
+    assert!(updates.retry.contains(&alpha));
+}
+
+#[test]
+fn a_missing_item_waits_for_the_disk() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    delete_enrich_job(&env, alpha);
+
+    env.in_session(&mut |jobs| {
+        with_jobs_triggers(env.folder.path(), true);
+        env.workers.picture_missing(alpha);
+        assert_eq!(jobs.step_caught(), Duration::from_secs(5));
+        assert!(!has_enrich_job(&env, alpha));
+
+        with_jobs_triggers(env.folder.path(), false);
+        env.advance(Duration::from_secs(5));
+        let _ = jobs.step_caught();
+        assert!(has_enrich_job(&env, alpha));
+    });
+}
+
+#[test]
+fn a_refresh_asks_the_provider_again() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let answers = env.workers.parts.answers.as_ref().unwrap();
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+
+    env.in_session(&mut |jobs| {
+        let wall = lock(&env.now).1;
+        env.http
+            .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        let first_count = env.http.requests().len();
+        assert!(first_count >= 1);
+        // Put a sentinel entry in the answers cache to verify refresh clears it before queueing.
+        answers
+            .put("cached", 200, b"{}", Duration::from_hours(1), wall)
+            .unwrap();
+        let _ = env.workers.outbox.take();
+        env.workers.refresh_details();
+        env.http
+            .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(answers.get("cached", wall).is_none());
+        assert!(env.http.requests().len() > first_count);
+        let updates = env.workers.outbox.take();
+        assert!(updates.messages.contains(&Message::Refreshing(1)));
+    });
+}
+
+#[test]
+fn a_refresh_lifts_the_pause() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+
+    env.in_session(&mut |jobs| {
+        jobs.upkeep_at = lock(&env.now).0 + UPKEEP;
+        env.http.push(Ok(HttpResponse {
+            status: 500,
+            headers: Vec::new(),
+            body: Vec::new(),
+            final_url: "https://api.themoviedb.org/3/movie/42".to_owned(),
+        }));
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        // Immediately paused: no request without refresh.
+        assert_eq!(jobs.step_caught(), REST);
+        assert_eq!(env.http.requests().len(), 1);
+
+        env.workers.refresh_details();
+        env.http
+            .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert_eq!(env.http.requests().len(), 2);
+    });
+}
+
+#[test]
+fn a_refresh_offline_changes_nothing() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let answers = env.workers.parts.answers.as_ref().unwrap();
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(true);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    delete_enrich_job(&env, alpha);
+
+    env.in_session(&mut |jobs| {
+        let wall = lock(&env.now).1;
+        answers
+            .put("keep", 200, b"{}", Duration::from_hours(1), wall)
+            .unwrap();
+        let _ = env.workers.outbox.take();
+        env.workers.refresh_details();
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(answers.get("keep", wall).is_some());
+        assert!(!has_enrich_job(&env, alpha));
+        assert!(env.http.requests().is_empty());
+        let updates = env.workers.outbox.take();
+        assert!(updates.messages.contains(&Message::CannotRefresh));
+    });
+}
+
+#[test]
+fn a_refresh_after_damage_says_so() {
+    let env = TestEnv::new(1);
+    env.workers.damaged();
+    let _ = env.workers.outbox.take();
+    env.workers.refresh_details();
+    let updates = env.workers.outbox.take();
+    assert!(updates.messages.contains(&Message::Damaged));
+}
+
+#[test]
+fn an_outer_panic_rests_and_tells_after_three() {
+    let env = TestEnv::new(1);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_ref = Arc::clone(&calls);
+    let now_ref = Arc::clone(&env.now);
+    let clock = move || {
+        let n = calls_ref.fetch_add(1, Ordering::Relaxed);
+        // Call 0 is `with_jobs` init, call 1 is `step()`, call 2 is `write_failed()`.
+        assert!(n != 1, "outer step panic");
+        *lock(&now_ref)
+    };
+    with_jobs(&env.databases, &env.workers, &clock, &mut |jobs| {
+        assert_eq!(jobs.step_caught(), Duration::from_secs(5));
+    });
+}
+
+#[test]
+fn a_pick_job_error_rests_and_retries() {
+    let env = TestEnv::new(1);
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    conn.execute_batch("ALTER TABLE jobs RENAME TO jobs_gone;")
+        .unwrap();
+    drop(conn);
+    assert_eq!(env.run_steps(1), [Duration::from_secs(5)]);
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    conn.execute_batch("ALTER TABLE jobs_gone RENAME TO jobs;")
+        .unwrap();
+    drop(conn);
+    env.advance(Duration::from_secs(5));
+    assert_eq!(env.run_steps(1), [REST]);
+}
+
+#[test]
+fn a_retry_source_error_keeps_asked_false() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    env.online.notice_closed();
+    env.online.stored(false);
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    conn.execute_batch("ALTER TABLE jobs RENAME TO jobs_gone;")
+        .unwrap();
+    drop(conn);
+    env.in_session(&mut |jobs| {
+        assert_eq!(jobs.step_caught(), Duration::from_secs(5));
+        assert!(!jobs.asked);
+    });
+}
+
+#[test]
+fn a_refresh_write_error_stays_queued_until_healed() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    delete_enrich_job(&env, alpha);
+
+    env.in_session(&mut |jobs| {
+        with_jobs_triggers(env.folder.path(), true);
+        env.workers.refresh_details();
+        assert_eq!(jobs.step_caught(), Duration::from_secs(5));
+        assert!(jobs.refresh);
+
+        with_jobs_triggers(env.folder.path(), false);
+        env.advance(Duration::from_secs(5));
+        let _ = env.workers.outbox.take();
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(!jobs.refresh);
+        assert!(has_enrich_job(&env, alpha));
+        let updates = env.workers.outbox.take();
+        assert!(updates.messages.contains(&Message::Refreshing(1)));
+    });
+}
+
+#[test]
+fn a_refresh_continues_when_clearing_answers_fails() {
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let answers_dir = env.answers_dir.as_ref().unwrap().path().to_path_buf();
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    let alpha = match_item_id(&env, "Alpha");
+    set_item_matched(&env, alpha, 42);
+    delete_enrich_job(&env, alpha);
+
+    let ((), log) = crate::logging::tests::logged(|| {
+        env.in_session(&mut |jobs| {
+            replace_dir_with_file(&answers_dir);
+            let _ = env.workers.outbox.take();
+            env.workers.refresh_details();
+            env.http
+                .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+            assert_eq!(jobs.step_caught(), Duration::ZERO);
+            assert!(
+                env.workers
+                    .outbox
+                    .take()
+                    .messages
+                    .contains(&Message::Refreshing(1))
+            );
+        });
+    });
+    assert!(log.contains("cache upkeep failed"));
+    assert!(log.contains("clear"));
+}
+
+#[test]
+fn upkeep_handles_old_details_errors_and_damage() {
+    // Non-damaged error is logged and other upkeep steps still run.
+    let env = TestEnv::with_caches(1, Some("test-key"));
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    conn.execute_batch("ALTER TABLE jobs RENAME TO jobs_gone;")
+        .unwrap();
+    drop(conn);
+    let ((), log) = crate::logging::tests::logged(|| {
+        env.in_session(&mut |jobs| {
+            env.advance(FIRST_UPKEEP);
+            assert_eq!(jobs.step_caught(), Duration::ZERO);
+            assert!(take_clean_up(&env));
+            env.workers.scans.done();
+        });
+    });
+    assert!(log.contains("could not queue old details"));
+
+    // Damaged error marks the databases damaged and stops workers.
+    let mut env = TestEnv::with_caches(1, Some("test-key"));
+    let src = env.ids[0];
+    env.scan_files(src, &[("Damaged Film (2020).mkv", b"damaged")]);
+    // Close Databases so SQLite checkpoints the WAL before corrupting the pages containing the row.
+    env.databases = Arc::new(Databases::open(tempfile::tempdir().unwrap().path()).unwrap());
+    break_pages(env.folder.path(), "library.db", "Damaged Film");
+    env.databases = Arc::new(Databases::open(env.folder.path()).unwrap());
+    env.in_session(&mut |jobs| {
+        let _ = env.workers.outbox.take();
+        env.advance(FIRST_UPKEEP);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(
+            env.workers
+                .outbox
+                .take()
+                .messages
+                .contains(&Message::Damaged)
+        );
+        assert!(!env.workers.jobs.wait(LIMIT));
+    });
 }
 
 #[test]
