@@ -12,6 +12,7 @@ pub mod job_thread;
 pub mod lifecycle;
 pub mod logfile;
 pub mod logging;
+pub mod new_source;
 pub mod notifier;
 pub mod online;
 pub mod outbox;
