@@ -521,6 +521,47 @@ impl Shell {
         });
     }
 
+    /// The items of a list that have an element, as the screen last told with [`list_shows`](Self::list_shows); none for
+    /// a list it has not told of. For the owner's tests: an element out of the window is not found by them.
+    #[must_use]
+    pub fn with_elements(&self, scope: Scope, id: &str) -> Range<usize> {
+        let mut lists = self.lists.iter();
+        let list = lists.find(|list| list.scope == scope && list.id == id);
+        list.map_or(0..0, |list| list.shown.clone())
+    }
+
+    /// Where a page that is opening puts its focus, when the focus has no place in it to go back to. Call it before the
+    /// page has the focus; later it changes nothing.
+    pub fn prefer(&mut self, scope: Scope, id: &str) {
+        self.focus.prefer(scope, id);
+    }
+
+    /// The element of `scope` that has the focus, or had it last, also in a page that is covered.
+    #[must_use]
+    pub fn focused_in(&self, scope: Scope) -> Option<&str> {
+        self.focus.held(scope)
+    }
+
+    /// The element of `scope` that was called `from` is now called `to`, as when the rows of a list move. The focus
+    /// stays with it, and nothing scrolls.
+    pub fn renamed(&mut self, scope: Scope, from: &str, to: &str) {
+        let focus = self.focus.focus();
+        let focused = focus.is_some_and(|focus| focus.scope == scope && focus.id == from);
+        self.focus.rename(scope, from, to);
+        if !focused {
+            return;
+        }
+        self.aim();
+        // An item without an element takes the focus when it has one; until then the window takes the keys.
+        let missing = list::cell_of(to).is_some_and(|(name, index)| {
+            let mut lists = self.lists.iter();
+            lists.any(|list| list.scope == scope && list.id == name && !list.shown.contains(&index))
+        });
+        if missing {
+            self.state.park += 1;
+        }
+    }
+
     /// A page or an overlay exists since the last turn, in its closed form: it opens, and its elements can take the
     /// focus.
     pub fn inserted(&mut self, scope: Scope, now: Duration) {
@@ -596,6 +637,13 @@ impl Shell {
         closes
             .then_some(sheet)
             .and_then(|scope| self.sheet_name(scope).map(Event::SheetClosed))
+    }
+
+    /// Whether this sheet is there and not on its way out, for an owner that may have missed that it closed.
+    #[must_use]
+    pub fn sheet_is_open(&self, sheet: Scope) -> bool {
+        let mut layers = self.overlays.sheets().iter();
+        layers.any(|layer| layer.scope == sheet && layer.phase != Phase::Leaving)
     }
 
     fn sheet_name(&self, scope: Scope) -> Option<String> {
@@ -1953,5 +2001,63 @@ mod tests {
         let menu = shell.open_menu(items(), anchor(), ms(0));
         let chosen = Event::Chosen { menu, token: 10 };
         assert_eq!(shell.choose_in_menu("0/0", ms(0)), Some(chosen));
+    }
+
+    #[test]
+    fn a_new_page_has_the_focus_where_the_owner_prefers_it() {
+        let mut shell = shell();
+        shell.set_base(&[BAR, Scope(3)]);
+        shell.prefer(Scope(3), "y");
+        shell.inserted(Scope(3), ms(0));
+        let page = [(Scope(3), "x", 0.0, 50.0), (Scope(3), "y", 0.0, 100.0)];
+        census(&mut shell, &page);
+        assert_eq!(shell.focus_state().target, Some(target(Scope(3), "y")));
+    }
+
+    #[test]
+    fn the_elements_of_a_list_are_those_the_screen_told_last() {
+        let mut shell = shell();
+        assert_eq!(shell.with_elements(PAGE, "films"), 0..0);
+        shell.list_shows(PAGE, "films", 2..5, 9);
+        shell.list_shows(PAGE, "shows", 1..4, 9);
+        shell.list_shows(Scope(3), "films", 6..8, 9);
+        assert_eq!(shell.with_elements(PAGE, "films"), 2..5);
+        assert_eq!(shell.with_elements(PAGE, "shows"), 1..4);
+        assert_eq!(shell.with_elements(Scope(3), "films"), 6..8);
+        shell.list_shows(PAGE, "films", 5..9, 9);
+        assert_eq!(shell.with_elements(PAGE, "films"), 5..9);
+    }
+
+    #[test]
+    fn a_renamed_element_takes_the_focus_without_a_scroll() {
+        let mut shell = shell();
+        let before = shell.focus_state();
+        assert_eq!(shell.focused_in(PAGE), Some("a"));
+        shell.renamed(PAGE, "a", "b");
+        let after = shell.focus_state();
+        assert_eq!(after.target, Some(target(PAGE, "b")));
+        assert_eq!(
+            (after.serial, after.show, after.park),
+            (before.serial + 1, 0, before.park)
+        );
+        // One that does not have the focus changes nothing, nor the same name in another scope.
+        shell.renamed(PAGE, "a", "x");
+        shell.renamed(BAR, "b", "x");
+        assert_eq!(shell.focus_state(), after);
+    }
+
+    #[test]
+    fn a_renamed_item_without_an_element_leaves_the_keys_to_the_window() {
+        let mut shell = shell();
+        shell.list_shows(PAGE, "rows", 0..3, 10);
+        shell.list_shows(PAGE, "other", 5..9, 10);
+        shell.gained(PAGE, "rows/1", KeyUse::Plain);
+        let park = shell.focus_state().park;
+        shell.renamed(PAGE, "rows/1", "rows/7");
+        assert_eq!(shell.focus_state().park, park + 1);
+        assert_eq!(shell.focus_state().target, Some(target(PAGE, "rows/7")));
+        // It has an element.
+        shell.renamed(PAGE, "rows/7", "rows/2");
+        assert_eq!(shell.focus_state().park, park + 1);
     }
 }

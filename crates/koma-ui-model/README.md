@@ -32,14 +32,35 @@ Times are passed in, so no module reads a clock.
   desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
   `koma-ui`'s
   `bind::show_window_buttons` shows them.
+- `files` — `FilesPage` and `FolderPage`: the view-models of the Files page and of one folder page. They take the
+  library's answers (`data`, `listing`, `files`) and the states of the sources in any order and drop what is older;
+  `show` gives what to draw and where the focus goes when entries moved, `chosen` what an element asks for
+  (`FilesIntent`). Time is passed in: at `next_wake` the owner calls `due`, which gives the toast that follows "Try
+  again" and ends the wait for a listing (10 s), and shows the page again. The lists of a folder page are made when an
+  answer arrives, not each time it is shown. A visit is one time the user opens the page or comes back to it; a change of
+  the library asks again with the same number, else the wait for the disk would start with each change. `states` takes
+  the time too: the wait starts anew when a source that was away or empty can be used again, and the owner then asks
+  for the listing again. `FolderView::start` is where the focus goes when the page opens. `Debug` of
+  `FilesIntent` has no paths (ADR-0028). Names are drawn as they are, on one line.
 - `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
+- `confirm` — `CONFIRM_SHEET`, `ConfirmKind`, `ConfirmPrompt` (`remove_source`, `refresh_details`) and `Confirm`, which
+  opens the confirm sheet and remembers what it asked: `acted` gives the kind that was shown if the action was chosen,
+  and every other way to close is Cancel (`closed`). While one question is open, no other replaces it; a sheet that
+  has closed does not count as open, also if `closed` was never called. Names are cut after 80 characters (UI spec §3).
+- `notice` — `NOTICE_SHEET`, `Notice` and `NoticeClosed`: the notice of the first start. `show_if_due` opens it when it
+  was not seen and no other sheet is open; the owner asks again after a sheet closed. `acted` and `closed` give
+  `NoticeClosed` once, with `open_settings` for the button that leads there; `look` gives it too when the sheet is gone
+  and nobody said so (UI spec §3).
 - `data` — what `koma-app` gives the Files, folder, Library and Settings pages: `SourceKind`, `SourceTile`, `FilesData`,
   `FolderData` (`TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary` (including
   `returned`), over types of `koma-core`. The data of a page carries the number of its `visit`. `Debug` leaves out names,
-  titles and paths (ADR-0028). No page shows them yet.
+  titles and paths (ADR-0028).
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
 - `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
-  what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing). `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
+  what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing; `sheet_is_open` tells an
+  owner that may have missed it). `focused_in` says which element of a page has or had the focus, and `renamed` moves
+  the focus with an item whose number in a list has changed. `prefer` names the element that a page which is opening gives
+  the focus to, in place of its first one. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
   open; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
   the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
 

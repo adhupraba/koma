@@ -1,0 +1,34 @@
+// The sheet that asks before something is done (UI spec §3).
+import { ButtonKind } from "../components/button.slint";
+import { Label } from "../components/label.slint";
+import { Palette, Size, Type } from "../theme/theme.slint";
+import { Strings } from "../strings.slint";
+import { Sheet } from "sheet.slint";
+
+// What Rust supplies for the question.
+export global ConfirmBridge {
+    in property <string> title;
+    in property <string> consequence;
+    // What the button that does it is called.
+    in property <string> action;
+    // 0 is Cancel, 1 the action.
+    callback acted(index: int);
+}
+
+export component ConfirmSheet inherits Sheet {
+    title: ConfirmBridge.title;
+    sheet-width: Size.sheet-dialog-width;
+    actions: [
+        { text: Strings.confirm-cancel, kind: ButtonKind.ghost },
+        { text: ConfirmBridge.action, kind: ButtonKind.primary },
+    ];
+    acted(index) => {
+        ConfirmBridge.acted(index);
+    }
+    Label {
+        style: Type.body;
+        text: ConfirmBridge.consequence;
+        color: Palette.text-body;
+        wrap: word-wrap;
+    }
+}

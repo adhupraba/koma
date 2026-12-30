@@ -95,16 +95,20 @@ export component Sheet inherits Rectangle {
                     color: Palette.text-primary;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
-                    overflow: elide;
+                    wrap: word-wrap;
                 }
-                RoundButton {
-                    kind: RoundKind.close;
-                    scope: root.sheet.scope;
-                    node: "close";
-                    label: Strings.sheet-close;
-                    icon: Icons.x-bold;
-                    clicked => {
-                        OverlayBridge.close-sheet(root.sheet.scope);
+                // Beside the middle of a title of more lines than one.
+                VerticalLayout {
+                    alignment: center;
+                    RoundButton {
+                        kind: RoundKind.close;
+                        scope: root.sheet.scope;
+                        node: "close";
+                        label: Strings.sheet-close;
+                        icon: Icons.x-bold;
+                        clicked => {
+                            OverlayBridge.close-sheet(root.sheet.scope);
+                        }
                     }
                 }
             }
