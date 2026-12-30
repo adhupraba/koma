@@ -699,6 +699,66 @@ fn a_newer_file_with_unknown_syntax_is_newer_and_not_damaged() {
     }
 }
 
+/// A file of a later Koma must not pass for a damaged one, which would be set aside or asked about.
+#[test]
+fn the_check_tells_a_newer_file_from_a_damaged_one() {
+    let newer = |file, koma: &str| {
+        let schema = match file {
+            DbFile::Library => 5,
+            DbFile::User => 2,
+        };
+        let koma = koma.to_owned();
+        (file, Err(DbError::Newer { file, schema, koma }))
+    };
+    let later_library = Schemas {
+        library: LATER.library,
+        user: CURRENT.user,
+    };
+    let later_user = Schemas {
+        library: CURRENT.library,
+        user: LATER.user,
+    };
+    let this = env!("CARGO_PKG_VERSION");
+    for (schemas, file, expected) in [
+        (
+            later_user,
+            DbFile::User,
+            [(DbFile::Library, Ok(())), newer(DbFile::User, this)],
+        ),
+        (
+            later_library,
+            DbFile::Library,
+            [newer(DbFile::Library, this), (DbFile::User, Ok(()))],
+        ),
+    ] {
+        let folder = Folder::new();
+        drop(Databases::open_with(&folder.data(), schemas).ok().unwrap());
+        assert_eq!(check_files(&folder.data()), expected);
+        // With syntax that this `SQLite` does not know, and so cannot read who wrote it.
+        write_unknown_schema(&folder.path(file.name()));
+        let [library, user] = check_files(&folder.data());
+        let unknown = if file == DbFile::Library {
+            library
+        } else {
+            user
+        };
+        assert_eq!(unknown, newer(file, "unknown"));
+    }
+}
+
+#[test]
+fn the_check_tells_a_foreign_file_from_a_sound_one() {
+    let folder = Folder::new();
+    drop(folder.open());
+    // Each is a sound database, in the place of the other one.
+    fs::rename(folder.path("user.db"), folder.path("kept")).unwrap();
+    fs::rename(folder.path("library.db"), folder.path("user.db")).unwrap();
+    fs::rename(folder.path("kept"), folder.path("library.db")).unwrap();
+    let foreign = |file| (file, Err(DbError::Foreign(file)));
+    let both = [foreign(DbFile::Library), foreign(DbFile::User)];
+    assert_eq!(check_files(&folder.data()), both);
+}
+
 #[test]
 fn an_unmarked_file_with_an_unreadable_schema_is_damaged() {
     let folder = Folder::new();
