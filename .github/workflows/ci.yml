@@ -129,6 +129,11 @@ jobs:
           CARGO_INCREMENTAL: "1"
           JOB: ${{ matrix.job }}
         run: |
+          # The tests write many small databases. On Windows the default temporary folder is on C:, which is much slower
+          # than the disk of the checkout.
+          if [ "$RUNNER_OS" = Windows ]; then
+            export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"
+          fi
           if [ "$JOB" = gate ]; then
             cargo xtask ci --base "$BASE" --shard 0/2 --in-place
           else
