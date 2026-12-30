@@ -33,9 +33,6 @@ use crate::workers::WatchedSource;
 const SEVEN: SourceId = SourceId(7);
 const THREE: SourceId = SourceId(3);
 
-/// For a thread that has nothing to wait for.
-const SOON: Duration = Duration::from_secs(5);
-
 const SECOND: Duration = Duration::from_secs(1);
 const LOOK: Duration = Duration::from_secs(30);
 const SCAN: Duration = Duration::from_hours(6);
@@ -637,7 +634,7 @@ fn a_thread_that_ends_takes_back_what_it_asked_for() {
         watch.run();
         done.send(()).ok();
     });
-    over.recv_timeout(SOON).unwrap();
+    over.recv_timeout(LIMIT).unwrap();
     // It was stopped before its first turn: the watcher goes, and nothing else happens.
     assert_eq!(fixture.root().took(), ["dropped"]);
     assert_eq!(fixture.asked(), []);
@@ -696,6 +693,19 @@ fn a_hanging_look_blocks_no_other_source() {
     assert_eq!(states, [SourceState::Away, SourceState::Connected]);
     open_gate.send(()).unwrap();
     over.recv_timeout(LIMIT).unwrap();
+}
+
+#[test]
+fn a_slow_look_leaves_time_for_the_scans_of_its_source() {
+    let fixture = Fixture::seven();
+    let passed = Arc::clone(&fixture.passed);
+    fixture
+        .root()
+        .on_look(move || *lock(&passed) += LOOK + SECOND);
+    let mut watch = fixture.watch(SEVEN);
+    fixture.turn(&mut watch, Duration::ZERO, nothing());
+    // The next one counts from the end of this one, so the source is not held again at once.
+    assert_eq!(watch.until(), fixture.start + LOOK + SECOND + LOOK);
 }
 
 #[test]

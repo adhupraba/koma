@@ -303,6 +303,13 @@ struct Callback {
 
 impl EventHandler for Callback {
     fn handle_event(&mut self, event: notify::Result<Event>) {
+        // While `watch` walks the tree, an error speaks of one folder that cannot be watched, and every new watcher
+        // would say it again. The scan that follows a new watcher reads the whole source.
+        if !self.running.load(Ordering::Acquire)
+            && matches!(&event, Err(error) if !matches!(error.kind, ErrorKind::MaxFilesWatch))
+        {
+            return;
+        }
         self.inbox.deliver(self.number, event, Instant::now());
     }
 }
@@ -777,6 +784,47 @@ mod tests {
         inbox.attach(PathBuf::from("/media"));
         inbox.deliver(number, error(), Instant::now());
         assert!(!now(&inbox).error);
+    }
+
+    fn denied() -> notify::Result<Event> {
+        let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        Err(notify::Error::io(error))
+    }
+
+    #[test]
+    fn an_error_counts_only_once_the_watcher_runs() {
+        let (inbox, number) = inbox();
+        // While `watch` walks the tree, an error speaks of one folder that cannot be watched.
+        callback(&inbox, number, false).handle_event(denied());
+        assert!(!now(&inbox).error);
+        assert_eq!(planned(&inbox), None);
+        // The limit counts also then.
+        callback(&inbox, number, false).handle_event(limit_reached());
+        assert!(now(&inbox).incomplete);
+        callback(&inbox, number, true).handle_event(denied());
+        assert!(now(&inbox).error);
+        assert_eq!(planned(&inbox), Some(WatchAction::FullRescan));
+    }
+
+    // What the test above takes as given of `notify`: the errors of the walk arrive before `watch` is back.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_cannot_be_read_says_nothing_of_the_watcher() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let locked = folder.path().join("lost+found");
+        std::fs::create_dir(&locked).unwrap();
+        let rights = |mode| {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        rights(0o000);
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let watcher = FolderWatcher::new(folder.path().to_path_buf(), &inbox);
+        rights(0o700);
+        assert!(watcher.is_ok());
+        let work = now(&inbox);
+        assert!(!work.error && !work.incomplete);
+        assert_eq!(planned(&inbox), None);
     }
 
     #[test]

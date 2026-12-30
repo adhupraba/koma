@@ -179,6 +179,9 @@ impl Watch {
             tracing::warn!(source = self.id.0, %error, "cannot reach a source");
         }
         let now = self.now();
+        // From the end: a look that takes longer than that would else be followed by the next at once, and the scans of
+        // this source, which wait while the turn runs, could starve.
+        self.next_look = now + self.times.look;
         let seen = lock(&self.workers.states).look_ended(self.id, look.ok(), now);
         self.publish();
         seen
