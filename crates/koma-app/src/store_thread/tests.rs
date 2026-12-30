@@ -1012,6 +1012,7 @@ fn a_folder_page_has_each_title_once_and_each_other_video() {
         fixture.take().folder,
         Some(FolderData {
             visit: 3,
+            folders: vec![vpath(films, "Mix/Sub")],
             titles: vec![
                 TitleRow {
                     item: show,
