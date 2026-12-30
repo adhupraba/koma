@@ -404,6 +404,10 @@ fn execute_request(
     if interrupt.is_triggered() {
         return Err(NetError::Interrupted);
     }
+    // Before any pacing: offline, the answer is at once and no slot is taken.
+    if request.is_third_party && offline.is_offline() {
+        return Err(NetError::Offline);
+    }
     if request.is_third_party && request.scheme_policy == SchemePolicy::AllowHttp {
         return Err(NetError::SchemeRejected);
     }
@@ -841,6 +845,30 @@ mod tests {
         .unwrap_err();
         assert_eq!(post_err, NetError::Timeout);
         assert_eq!(post_calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn offline_answers_before_any_pacing() {
+        let offline = OfflineFlag::new(true);
+        let limiter = RateLimiter::new();
+        // This provider is asked at most once a second, and a wait that begins ends the request as interrupted.
+        let request = HttpRequest::get(ProviderId::GitHubReleases, "https://api.example.test/rel");
+        let send = || {
+            execute_request(
+                &request,
+                &offline,
+                &limiter,
+                RetryConfig { max_retries: 0 },
+                &Interrupt::new(),
+                cancel_sleep,
+                &timeout_transport,
+            )
+        };
+        assert_eq!(send(), Err(NetError::Offline));
+        assert_eq!(send(), Err(NetError::Offline));
+        // Nor was a slot taken: the first request after offline mode waits for nothing.
+        offline.set_offline(false);
+        assert_eq!(send(), Err(NetError::Timeout));
     }
 
     #[test]
