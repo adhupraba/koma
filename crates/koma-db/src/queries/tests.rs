@@ -1888,7 +1888,7 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 21] = [
+const QUESTIONS: [Question; 22] = [
     |library| library.databases.titles(&ALL).map(drop),
     |library| library.databases.other_videos().map(drop),
     |library| library.databases.featured(5).map(drop),
@@ -1906,6 +1906,7 @@ const QUESTIONS: [Question; 21] = [
             .map(drop)
     },
     |library| library.databases.source_files().map(drop),
+    |library| library.databases.subfolders(library.source, None).map(drop),
     |library| library.databases.library_counts().map(drop),
     |library| library.databases.to_review().map(drop),
     |library| library.databases.search("a").map(drop),
@@ -2018,6 +2019,62 @@ fn a_path_that_koma_does_not_write_is_an_unknown_value() {
     assert_eq!(databases.to_review(), Err(error.clone()));
     let folder = databases.folder_items(library.source, None);
     assert_eq!(folder, Err(error));
+}
+
+#[test]
+fn the_folders_below_a_folder_are_those_with_a_file_further_down() {
+    let library = Library::new();
+    // `Shows.old` comes before `Shows/` in the order of the paths and after it in that of the names.
+    for path in [
+        "Zed/z.mkv",
+        "Shows/Top.mkv",
+        "Shows/Bloom/Season 1/a.mkv",
+        "Shows/Bloom/b.mkv",
+        "Shows/Alder/c.mkv",
+        "Shows.old/d.mkv",
+        "Shows0/e.mkv",
+        "Shows f.mkv",
+        "A/g.mkv",
+        "Gone/h.mkv",
+        "Noir/i.mkv",
+        "Noir/Old/j.mkv",
+        "Top.mkv",
+    ] {
+        library.file(path);
+    }
+    library.gone("Gone/h.mkv");
+    library.leave_out("Noir");
+    let other = library
+        .databases
+        .user()
+        .add_source("More", "/more")
+        .unwrap();
+    let databases = &library.databases;
+    let below = |folder: Option<&str>| -> Vec<String> {
+        let folder = folder.map(|path| library.path(path));
+        let found = databases.subfolders(library.source, folder.as_ref());
+        let found = found.unwrap();
+        assert!(found.iter().all(|one| one.source() == library.source));
+        found.iter().map(|one| one.path().to_owned()).collect()
+    };
+    assert_eq!(below(None), ["A", "Shows", "Shows.old", "Shows0", "Zed"]);
+    assert_eq!(below(Some("Shows")), ["Shows/Alder", "Shows/Bloom"]);
+    assert_eq!(below(Some("Shows/Bloom")), ["Shows/Bloom/Season 1"]);
+    assert_eq!(below(Some("Shows/Alder")), [""; 0]);
+    assert_eq!(below(Some("Noir")), [""; 0]);
+    assert_eq!(below(Some("Nowhere")), [""; 0]);
+    assert_eq!(databases.subfolders(other, None), Ok(vec![]));
+}
+
+#[test]
+fn the_folders_below_a_folder_are_sought_in_the_index_of_paths() {
+    let library = Library::new();
+    library.databases.subfolders(library.source, None).unwrap();
+    let plan = plan(&library, SUBFOLDERS);
+    let seek = "SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (source=? AND path>? AND path<?)";
+    // One seek for the first folder and one for each that follows.
+    assert_eq!(plan.matches(seek).count(), 2, "{plan}");
+    assert!(!plan.contains("SCAN files"), "{plan}");
 }
 
 #[test]

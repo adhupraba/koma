@@ -50,7 +50,9 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
     or length; `other_videos()`;
   - `continue_watching(limit)`, `featured(limit)` for the hero, `episodes(show)`;
   - `next_episode(episode)` for Up next, `episode_to_play(show)` for Play on a show;
-  - `search(text)`, `folder_items(source, folder)`, `to_review()`.
+  - `search(text)`, `folder_items(source, folder)`, `to_review()`;
+  - `subfolders(source, folder)` for the folders of a folder page that hold a file further down. It seeks from
+    folder to folder in the index of the paths and does not read their files one by one.
 - And what to show of them: `cards(ids)`, `genres(kind)` with a title for each, `item_details(item)`,
   `item_files(item)` with the id of each file, `source_files()`, `has_files(source)`, `library_folders()`, `library_counts()`. Of all these questions only
   `cards` and `item_details` answer for an item that is gone, left out or of a removed source, because they answer for
