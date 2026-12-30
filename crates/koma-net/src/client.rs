@@ -1658,19 +1658,24 @@ mod tests {
 
     #[test]
     fn run_interruptible_handles_pre_triggered_slow_ok_spawn_error_and_panic() {
-        fn panic_spawn(_: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
-            panic!("spawn must not be called when already interrupted");
-        }
         fn fail_spawn(_: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
             Err(std::io::Error::from(std::io::ErrorKind::WouldBlock))
         }
+        fn offline_work() -> Result<HttpResponse, NetError> {
+            Err(NetError::Offline)
+        }
 
+        // Returns Interrupted rather than fail_spawn's Transport error, proving spawn was not called.
         let triggered = Interrupt::new();
         triggered.trigger();
-        let res = run_interruptible(&triggered, panic_spawn, Box::new(|| Err(NetError::Offline)));
+        let res = run_interruptible(&triggered, fail_spawn, Box::new(offline_work));
         assert_eq!(res, Err(NetError::Interrupted));
 
         let clear = Interrupt::new();
+        assert_eq!(
+            run_interruptible(&clear, spawn_helper, Box::new(offline_work)),
+            Err(NetError::Offline)
+        );
         let res = run_interruptible(
             &clear,
             spawn_helper,
@@ -1686,7 +1691,7 @@ mod tests {
         );
         assert_eq!(res.unwrap().body, b"slow");
 
-        let res = run_interruptible(&clear, fail_spawn, Box::new(|| Err(NetError::Offline)));
+        let res = run_interruptible(&clear, fail_spawn, Box::new(offline_work));
         assert_eq!(
             res,
             Err(NetError::Transport("spawn: WouldBlock".to_owned()))

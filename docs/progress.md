@@ -138,7 +138,6 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
-
 Step 11, pull request 7f (`feat/files-pages-step11`, 2026-12-30):
 - Sheet text is 15 px in the mock-up and 16 px in the token (`type-body`); older than this pull request.
 - A listing that fails or hangs may send nothing: after 10 s the folder page says by itself that there is no answer from the disk. The watch threads of 7d send nothing then.
