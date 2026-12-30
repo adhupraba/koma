@@ -1888,7 +1888,7 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 21] = [
+const QUESTIONS: [Question; 22] = [
     |library| library.databases.titles(&ALL).map(drop),
     |library| library.databases.other_videos().map(drop),
     |library| library.databases.featured(5).map(drop),
@@ -1906,6 +1906,7 @@ const QUESTIONS: [Question; 21] = [
             .map(drop)
     },
     |library| library.databases.source_files().map(drop),
+    |library| library.databases.subfolders(library.source, None).map(drop),
     |library| library.databases.library_counts().map(drop),
     |library| library.databases.to_review().map(drop),
     |library| library.databases.search("a").map(drop),
