@@ -2004,6 +2004,31 @@ mod tests {
     }
 
     #[test]
+    fn a_new_page_has_the_focus_where_the_owner_prefers_it() {
+        let mut shell = shell();
+        shell.set_base(&[BAR, Scope(3)]);
+        shell.prefer(Scope(3), "y");
+        shell.inserted(Scope(3), ms(0));
+        let page = [(Scope(3), "x", 0.0, 50.0), (Scope(3), "y", 0.0, 100.0)];
+        census(&mut shell, &page);
+        assert_eq!(shell.focus_state().target, Some(target(Scope(3), "y")));
+    }
+
+    #[test]
+    fn the_elements_of_a_list_are_those_the_screen_told_last() {
+        let mut shell = shell();
+        assert_eq!(shell.with_elements(PAGE, "films"), 0..0);
+        shell.list_shows(PAGE, "films", 2..5, 9);
+        shell.list_shows(PAGE, "shows", 1..4, 9);
+        shell.list_shows(Scope(3), "films", 6..8, 9);
+        assert_eq!(shell.with_elements(PAGE, "films"), 2..5);
+        assert_eq!(shell.with_elements(PAGE, "shows"), 1..4);
+        assert_eq!(shell.with_elements(Scope(3), "films"), 6..8);
+        shell.list_shows(PAGE, "films", 5..9, 9);
+        assert_eq!(shell.with_elements(PAGE, "films"), 5..9);
+    }
+
+    #[test]
     fn a_renamed_element_takes_the_focus_without_a_scroll() {
         let mut shell = shell();
         let before = shell.focus_state();

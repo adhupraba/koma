@@ -567,8 +567,10 @@ fn a_deep_breadcrumb_leaves_the_middle_out() {
         let crumbs = crumbs.map(|crumb| (crumb.text.clone(), crumb.opens));
         (crumbs.collect::<Vec<_>>(), page)
     };
+    // As many folders as are shown: none is left out.
     let (three, _) = crumbs("a/b/c");
-    assert_eq!(three.len(), 4);
+    let three: Vec<&str> = three.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(three, ["Travel drive", "a", "b", "c"]);
     let (deep, mut page) = crumbs("a/b/c/d/e");
     let deep: Vec<(&str, bool)> = deep
         .iter()
