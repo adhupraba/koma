@@ -39,7 +39,7 @@ Still open from earlier steps:
 
 ## In flight
 - Step 11, a part of pull request 7d on its own (`feat/db-subfolders`, 2026-12-30, [plan](superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md), Task 15): [`koma-db`](../crates/koma-db/README.md) lists the folders below a folder that hold a file of the library (`subfolders`), so that a folder page can show them while the source is away. It seeks from folder to folder in the index of the paths. Nothing calls it before 7d. It is split off because one mutant of `koma-db` brings the tests of that crate into every mutation run.
-- Step 11, pull request 7e-1 (`feat/job-parts-step11`, on top of `feat/db-subfolders`, 2026-12-30, [plan](superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md), parts of Tasks 17 and 18): what the job thread needs from the libraries. [`koma-db`](../crates/koma-db/README.md) finds the next job along the order of the queue, which took 11 ms with 100,000 ready jobs and now takes 0.01 ms ([results](testing/performance.md#the-next-job-of-step-11-pull-request-7e-1-2026-12-30)), and queues the details of every matched and kept title for a refresh (`queue_all_details`). [`koma-net`](../crates/koma-net/README.md) stops a sweep between two files and looks at offline mode before each try, not only the first. [`koma-library`](../crates/koma-library/README.md) gets `ProviderPause`. Nothing calls the new parts before 7e-2, the job thread in `koma-app`.
+- Step 11, pull request 7e-1 (`feat/job-parts-step11`, on top of `feat/db-subfolders`, 2026-12-30, [plan](superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md), parts of Tasks 17 and 18): what the job thread needs from the libraries. [`koma-db`](../crates/koma-db/README.md) finds the next job along the order of the queue, which took 11 ms with 100,000 ready jobs and now takes 0.01 ms; with many jobs held back and few ready it got slower, up to 9 ms ([results](testing/performance.md#the-next-job-of-step-11-pull-request-7e-1-2026-12-30)), and queues the details of every matched and kept title for a refresh (`queue_all_details`). [`koma-net`](../crates/koma-net/README.md) stops a sweep between two files and looks at offline mode before each try and each redirect, not only once at the start. [`koma-library`](../crates/koma-library/README.md) gets `ProviderPause`. Nothing calls the new parts before 7e-2, the job thread in `koma-app`.
 
 The entries below record recent merged work.
 - Interface logic in a crate of its own (merged #173, 2026-12-30, [ADR-0075](adr/0075-interface-logic-without-slint.md)): the modules of `koma-ui` that name no Slint type, and the Fluent messages, moved to [`koma-ui-model`](../crates/koma-ui-model/README.md), unchanged except for one path in a test and one new test (`Overlays::covers`), so that their mutants no longer compile Slint's generated code. `koma-ui` re-exports them. A move has no lines in a diff, so the gate tests no mutant for it; instead all mutants of the new crate were run once: 1043 mutants, 922 caught, 121 unviable, none missed or timed out, in 13 minutes on Linux.
@@ -132,6 +132,10 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+- Settle before 7h (7e-1): an `Interrupt` ends the waits between two tries of `NetClient`, but not a call that is on the
+  way, which can last until its timeouts (10 s to connect, 30 s to read). Closing Koma then can end with
+  `koma-jobs` not joined, and the next start takes the session for a crash. Before the notice of the first start can be
+  closed, so before any request goes out, `NetClient` has to stop promptly on its `Interrupt` while a call runs.
 - Step 11, pull request 7c: one row of the chosen folders that cannot be read (a path Koma would not write) keeps every
   source unwatched and the Files page empty, with only a log line. Skipping the row could scan a folder that the user
   left out.

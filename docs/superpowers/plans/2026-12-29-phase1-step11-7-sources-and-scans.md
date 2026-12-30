@@ -830,7 +830,8 @@ pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused>;
 **From 7e:** `missing` and the refresh reach the job thread through `Workers::picture_missing` and
 `Workers::refresh_details`; the refresh answers with a message of its own when offline (`CannotRefresh`), and a disk
 that cannot be written with `LibraryNotSaved`. The number of a refresh counts films, shows and episodes, so its text
-must not say "films". Before the notice can be closed, `NetClient` must stop promptly when its `Interrupt` is
+must not say "films". It also counts titles whose files are missing or left out, so it can be larger than what the
+library shows. Before the notice can be closed, `NetClient` must stop promptly when its `Interrupt` is
 triggered while a call runs: today only the waits between tries do, so a call on the way can make the end `Unjoined`.
 
 **Commit:** `feat(app): connect files, scans and jobs`
@@ -849,9 +850,11 @@ waiting five minutes.
 ### Task 25: Measurements, Documents and Gate
 **From 7e:** measure how long `set_playing` waits for the lock of `library.db` while the clean-up of a removed source,
 50,000 matches of episodes and a scan write (500 calls 20 ms apart, five runs; limits **[Call]**: p99 100 ms, longest
-250 ms). `next_job` still steps over every job that is held back or waits, 4 ms with 50,000 matches held back
-([results](../../testing/performance.md#the-next-job-of-step-11-pull-request-7e-1-2026-12-30)). A read that hangs in a
-dead mount holds up all jobs, not only those of its source.
+250 ms). `next_job` steps over every job that is held back or waits, and with many held back and few ready it is slower than
+before pull request 7e-1: 9 ms with 100,000 matches held back and one enrichment ready, from 0.02 ms
+([results](../../testing/performance.md#the-next-job-of-step-11-pull-request-7e-1-2026-12-30)). To look at: an index that
+starts with `kind`, `(kind, priority DESC, id)`, with the next version of the schema, and one search for each kind that
+is asked for. A read that hangs in a dead mount holds up all jobs, not only those of its source.
 
 - [ ] Measurements below; by hand on the Linux machine in a normal window: add a folder, pull out a USB drive during a scan and put it back, close Koma during a scan, end it with `SIGTERM` during a scan and start again, start without a network. No fullscreen and no change of display mode.
 - [ ] Documents below. Remove the closed findings from the progress file.

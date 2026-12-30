@@ -25,7 +25,8 @@ platforms.
 ## Invariants
 - `#![forbid(unsafe_code)]`; blocking by design, no Tokio runtime (callers run requests off the UI thread, ADR-0031).
 - Third-party requests default to `SchemePolicy::HttpsOnly`, and none goes out while `OfflineFlag` is enabled: it is
-  looked at before each try, after the wait for it. A request that is on the way goes on.
+  looked at before any pacing, so that the answer is at once, and again before each try and each redirect. A request
+  that is on the way goes on.
 - Redirects are followed manually (at most `MAX_REDIRECTS`), `https` -> `http` downgrades are refused, and
   `Authorization`, `Cookie` and `Proxy-Authorization` are stripped on cross-origin redirects.
 - A cache lists its folder at its first write, after a read removed an entry or `clear` was called, and when the counted size
