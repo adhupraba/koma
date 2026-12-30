@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -24,10 +25,10 @@ use crate::source_root::tests::FakeRoot;
 use crate::source_root::{SourceRoot, local_roots};
 use crate::store_thread::tests::{break_pages, break_text};
 use crate::threads::ThreadGroup;
-use crate::workers::WatchedSource;
+use crate::workers::{Times, WatchedSource};
 
 /// Far more than anything here takes, so that only broken code reaches it.
-const LIMIT: Duration = Duration::from_secs(20);
+pub(crate) const LIMIT: Duration = Duration::from_secs(20);
 
 const SEVEN: SourceId = SourceId(7);
 const THREE: SourceId = SourceId(3);
@@ -105,6 +106,7 @@ fn nothing_is_taken_or_asked_after_stop() {
     inbox.stop();
     assert!(take(&inbox).is_none());
     inbox.ask(THREE, WatchAction::FullRescan, true);
+    inbox.ask_back(THREE);
     inbox.ask_clean_up();
     let mut slots = lock(&inbox.state);
     // Only what was asked before is there.
@@ -167,7 +169,42 @@ fn a_request_and_stop_wake_the_thread_that_waits() {
     assert_eq!(woken.recv_timeout(LIMIT), Ok(false));
 }
 
-fn file_entry(name: &str, size: u64) -> (Entry, Option<FileStat>) {
+#[test]
+fn a_source_that_is_held_is_given_once_it_is_let_go() {
+    let inbox = Arc::new(ScanInbox::default());
+    let held = inbox.hold(SEVEN);
+    inbox.ask(SEVEN, WatchAction::FullRescan, false);
+    inbox.ask(THREE, WatchAction::FullRescan, false);
+    // The one that is held is passed over, although it is older.
+    let source_of = |task| match task {
+        Some((ScanTask::Scan { source, .. }, _)) => Some(source),
+        _ => None,
+    };
+    assert_eq!(source_of(take(&inbox)), Some(THREE));
+    inbox.done();
+    assert_eq!(source_of(take(&inbox)), None);
+    // The news are taken, so that the thread sleeps.
+    assert!(inbox.wait(Instant::now()));
+    let woken = sleeper(&inbox);
+    drop(held);
+    assert_eq!(woken.recv_timeout(LIMIT), Ok(true));
+    assert_eq!(source_of(take(&inbox)), Some(SEVEN));
+}
+
+#[test]
+fn a_source_that_is_let_go_with_nothing_waiting_wakes_nobody() {
+    let inbox = ScanInbox::default();
+    let held = inbox.hold(FIVE);
+    inbox.ask(SEVEN, WatchAction::FullRescan, false);
+    assert!(inbox.wait(Instant::now()));
+    drop(held);
+    assert!(!lock(&inbox.state).news);
+    // Held no longer.
+    inbox.ask(FIVE, WatchAction::FullRescan, true);
+    assert!(take(&inbox).is_some());
+}
+
+pub(crate) fn file_entry(name: &str, size: u64) -> (Entry, Option<FileStat>) {
     let entry = Entry {
         name: name.to_owned(),
         kind: EntryKind::File,
@@ -179,7 +216,7 @@ fn file_entry(name: &str, size: u64) -> (Entry, Option<FileStat>) {
     (entry, Some(stat))
 }
 
-fn folder_entry(name: &str) -> (Entry, Option<FileStat>) {
+pub(crate) fn folder_entry(name: &str) -> (Entry, Option<FileStat>) {
     let entry = Entry {
         name: name.to_owned(),
         kind: EntryKind::Folder,
@@ -188,7 +225,7 @@ fn folder_entry(name: &str) -> (Entry, Option<FileStat>) {
 }
 
 /// A source with these files at its root, each with its size.
-fn holding(files: &[(&str, u64)]) -> MemorySource {
+pub(crate) fn holding(files: &[(&str, u64)]) -> MemorySource {
     let entries = files
         .iter()
         .map(|&(name, size)| file_entry(name, size))
@@ -196,8 +233,8 @@ fn holding(files: &[(&str, u64)]) -> MemorySource {
     MemorySource::new().with_dir(None, entries)
 }
 
-const HARBOUR: (&str, u64) = ("Glass Harbour (2001).mkv", 10);
-const SIGNAL: (&str, u64) = ("Night Signal (1999).mkv", 20);
+pub(crate) const HARBOUR: (&str, u64) = ("Glass Harbour (2001).mkv", 10);
+pub(crate) const SIGNAL: (&str, u64) = ("Night Signal (1999).mkv", 20);
 
 /// More files than one step of the clean-up takes.
 fn many() -> MemorySource {
@@ -225,7 +262,7 @@ fn folders(source: SourceId, paths: &[&str]) -> WatchAction {
 }
 
 /// Adds sources until the ids in `ids` exist, and removes the others.
-fn add_sources(databases: &Databases, ids: &[SourceId]) {
+pub(crate) fn add_sources(databases: &Databases, ids: &[SourceId]) {
     let most = ids.iter().map(|id| id.0).max().unwrap_or(0);
     for number in 1..=most {
         let user = databases.user();
@@ -240,7 +277,7 @@ fn add_sources(databases: &Databases, ids: &[SourceId]) {
 
 type Roots = BTreeMap<SourceId, Arc<FakeRoot>>;
 
-fn open(folder: &Path) -> Arc<Databases> {
+pub(crate) fn open(folder: &Path) -> Arc<Databases> {
     Arc::new(Databases::open(folder).ok().unwrap())
 }
 
@@ -275,6 +312,7 @@ impl Fixture {
             Arc::new(Online::new()),
             folder.path().to_path_buf(),
             Box::new(move |source| Arc::clone(&made[&source.id]) as Arc<dyn SourceRoot>),
+            Times::default(),
         ));
         let scans = Scans {
             databases: Arc::clone(&databases),
@@ -850,6 +888,12 @@ fn a_writer_that_hangs_keeps_the_databases() {
         })
     }));
     fixture.workers.set_writers(spawn);
+    // A watch thread would find no folder in the fake and could make the source away before it is scanned.
+    fixture
+        .workers
+        .set_watchers(ThreadGroup::new(Box::new(|_, _| {
+            Err(io::ErrorKind::WouldBlock.into())
+        })));
     let (entered, inside) = mpsc::channel();
     let (gate, shut) = mpsc::channel::<()>();
     fixture.root(SEVEN).on_listing(move |_| {
@@ -1129,6 +1173,7 @@ fn a_folder_on_the_disk_is_scanned() {
         Arc::new(Online::new()),
         folder.path().to_path_buf(),
         local_roots(),
+        Times::default(),
     ));
     let watched = databases.user().sources().unwrap().into_iter();
     let watched = watched.map(|source| WatchedSource {

@@ -13,7 +13,7 @@ use crate::outbox::Outbox;
 use crate::source_root::tests::fake_roots;
 use crate::startup::{Cause, open_databases_in};
 use crate::store_thread::Change;
-use crate::workers::Workers;
+use crate::workers::{Times, Workers};
 
 use super::*;
 
@@ -324,6 +324,7 @@ fn workers() -> Arc<Workers> {
         Arc::new(Online::new()),
         folder,
         fake_roots(),
+        Times::default(),
     ))
 }
 

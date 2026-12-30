@@ -37,7 +37,8 @@ Times are passed in, so no module reads a clock.
   `show` gives what to draw and where the focus goes when entries moved, `chosen` what an element asks for
   (`FilesIntent`). Time is passed in: at `next_wake` the owner calls `due`, which gives the toast that follows "Try
   again" and ends the wait for a listing (10 s), and shows the page again. The lists of a folder page are made when an
-  answer arrives, not each time it is shown. A visit is one time the user opens the page or comes back to it; a change of
+  answer arrives, not each time it is shown. Until the disk has listed a folder, its folders are those the library knows
+  (`FolderData::folders`). A visit is one time the user opens the page or comes back to it; a change of
   the library asks again with the same number, else the wait for the disk would start with each change. `states` takes
   the time too: the wait starts anew when a source that was away or empty can be used again, and the owner then asks
   for the listing again. `FolderView::start` is where the focus goes when the page opens. `Debug` of
@@ -52,7 +53,7 @@ Times are passed in, so no module reads a clock.
   `NoticeClosed` once, with `open_settings` for the button that leads there; `look` gives it too when the sheet is gone
   and nobody said so (UI spec §3).
 - `data` — what `koma-app` gives the Files, folder, Library and Settings pages: `SourceKind`, `SourceTile`, `FilesData`,
-  `FolderData` (`TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary` (including
+  `FolderData` (the folders below it that the library knows, `TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary` (including
   `returned`), over types of `koma-core`. The data of a page carries the number of its `visit`. `Debug` leaves out names,
   titles and paths (ADR-0028).
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.

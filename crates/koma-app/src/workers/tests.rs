@@ -36,6 +36,7 @@ fn workers_in(outbox: Outbox, folder: PathBuf) -> Arc<Workers> {
         Arc::new(Online::new()),
         folder,
         fake_roots(),
+        Times::default(),
     ))
 }
 
@@ -370,6 +371,7 @@ fn counted() -> (Arc<Workers>, Arc<AtomicUsize>) {
             count.fetch_add(1, Ordering::Relaxed);
             fake_roots()(&watched(SEVEN).source)
         }),
+        Times::default(),
     ));
     (workers, made)
 }

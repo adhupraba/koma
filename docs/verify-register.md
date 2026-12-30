@@ -111,6 +111,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-128 | On Windows (NTFS), whether `notify` reports a last-write change on a top-level folder (such as `Films`) when a file inside it (`Films/a.mkv`) changes, causing `WatchPlan` to turn a folder change into a `FullRescan` | [koma-library README](../crates/koma-library/README.md), [watch_plan.rs](../crates/koma-library/src/watch_plan.rs) | check on a Windows machine with real NTFS folder events | Claude | Open |
 | V-129 | Whether the Unix device number (`MetadataExt::dev`) stays stable across looks on FUSE, the Flatpak document portal and mounted network file systems (D14) | [koma-sources README](../crates/koma-sources/README.md), [source_states.rs](../crates/koma-library/src/source_states.rs) | check on real FUSE, Flatpak document portal and network mounts | Claude | Open |
 | V-130 | Whether `notify` reports a renamed watched root on Windows | [koma-library README](../crates/koma-library/README.md), [watch.rs](../crates/koma-library/src/watch.rs) | check on a Windows machine by renaming a watched root folder | Claude | Open |
+| V-131 | Whether a renewal of a watcher near `max_user_watches` on Linux can report the limit, because the old watches are removed while the new ones are added | [koma-library README](../crates/koma-library/README.md) | lower `max_user_watches` on a test machine and renew the watcher of a tree that uses most of it | Claude | Open |
 
 ## Closed on 2026-12-29
 Closed by the measurements of step 11, pull request 6a.

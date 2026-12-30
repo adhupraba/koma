@@ -3,7 +3,7 @@
 //! path (ADR-0028), so the types of what is shown have none.
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
@@ -716,24 +716,12 @@ impl FolderPage {
         self.lists.videos = Rc::new(videos);
     }
 
-    /// Makes the tiles of the folders: those the disk lists, without its list those of the known files.
+    /// Makes the tiles of the folders: those the disk lists, without its list those that the library knows.
     fn list_folders(&mut self) {
-        let mut folders: Vec<FolderEntry> = if let Some(listing) = &self.listing {
-            listing.folders.iter().map(folder_entry).collect()
-        } else {
-            let prefix = self.prefix();
-            let videos = self.data.iter().flat_map(|data| &data.videos);
-            let known: BTreeSet<String> = videos
-                .filter_map(|video| {
-                    let rest = video.path.path().strip_prefix(&prefix)?;
-                    let (folder, _) = rest.split_once('/')?;
-                    Some(format!("{prefix}{folder}"))
-                })
-                .collect();
-            let known = known.into_iter();
-            let known = known.filter_map(|path| VPath::new(self.source, path).ok());
-            known.map(|path| folder_entry(&path)).collect()
-        };
+        let listed = self.listing.as_ref().map(|listing| &listing.folders);
+        let known = self.data.as_ref().map(|data| &data.folders);
+        let folders = listed.or(known).into_iter().flatten();
+        let mut folders: Vec<FolderEntry> = folders.map(folder_entry).collect();
         folders.sort_by_cached_key(|folder| order(&folder.name));
         self.lists.folders = Rc::new(folders);
     }

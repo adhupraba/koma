@@ -61,6 +61,7 @@ fn files(visit: u64) -> FilesData {
 fn folder(visit: u64) -> FolderData {
     FolderData {
         visit,
+        folders: Vec::new(),
         titles: vec![TitleRow {
             item: ItemId(7),
             title: "Glass".to_owned(),

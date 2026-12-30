@@ -89,6 +89,8 @@ pub struct WatchWork {
     pub incomplete: bool,
     /// The watcher reports nothing any more.
     pub ended: bool,
+    /// The watcher reported an error: events may be lost, and on Windows it may report nothing any more.
+    pub error: bool,
 }
 
 // One flag for each kind of message, as in `WatchWork`.
@@ -101,6 +103,8 @@ struct Slots {
     list: Option<ListWish>,
     incomplete: bool,
     ended: bool,
+    /// The newest watcher reported an error. It goes with the next work there is.
+    error: bool,
     /// The number of the newest watcher.
     newest: u64,
     /// Whether the newest watcher reported lost events since the last scan was handed out.
@@ -158,6 +162,7 @@ impl WatchInbox {
                 list: None,
                 incomplete: false,
                 ended: false,
+                error: false,
                 newest: 0,
                 lost_events: false,
                 sleeps_until: None,
@@ -206,6 +211,7 @@ impl WatchInbox {
                     scan,
                     incomplete: std::mem::take(&mut slots.incomplete),
                     ended: std::mem::take(&mut slots.ended),
+                    error: std::mem::take(&mut slots.error),
                 };
             }
             let wake = slots.plan.next_due().map_or(until, |due| due.min(until));
@@ -243,6 +249,7 @@ impl WatchInbox {
         slots.lost_events = false;
         slots.incomplete = false;
         slots.ended = false;
+        slots.error = false;
         slots.newest
     }
 
@@ -255,7 +262,10 @@ impl WatchInbox {
                 Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
                     slots.incomplete |= newest;
                 }
-                Err(_) => slots.plan.push_all(now),
+                Err(_) => {
+                    slots.error |= newest;
+                    slots.plan.push_all(now);
+                }
                 Ok(event) => {
                     if event.need_rescan() {
                         slots.lost_events |= newest;
@@ -293,6 +303,13 @@ struct Callback {
 
 impl EventHandler for Callback {
     fn handle_event(&mut self, event: notify::Result<Event>) {
+        // While `watch` walks the tree, an error speaks of one folder that cannot be watched, and every new watcher
+        // would say it again. The scan that follows a new watcher reads the whole source.
+        if !self.running.load(Ordering::Acquire)
+            && matches!(&event, Err(error) if !matches!(error.kind, ErrorKind::MaxFilesWatch))
+        {
+            return;
+        }
         self.inbox.deliver(self.number, event, Instant::now());
     }
 }
@@ -749,6 +766,65 @@ mod tests {
         inbox.attach(PathBuf::from("/media"));
         inbox.deliver(number, limit_reached(), Instant::now());
         assert!(!now(&inbox).incomplete);
+    }
+
+    #[test]
+    fn an_error_is_told_once_and_only_of_the_newest_watcher() {
+        let error = || Err(notify::Error::generic("lost"));
+        let (inbox, number) = inbox();
+        inbox.deliver(number, error(), Instant::now());
+        assert!(now(&inbox).error);
+        assert!(!now(&inbox).error);
+        // Neither the limit nor lost events are errors.
+        inbox.deliver(number, limit_reached(), Instant::now());
+        inbox.deliver(number, lost(), Instant::now());
+        assert!(!now(&inbox).error);
+        // A new watcher has nothing to do with what the old one said, before or after.
+        inbox.deliver(number, error(), Instant::now());
+        inbox.attach(PathBuf::from("/media"));
+        inbox.deliver(number, error(), Instant::now());
+        assert!(!now(&inbox).error);
+    }
+
+    fn denied() -> notify::Result<Event> {
+        let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        Err(notify::Error::io(error))
+    }
+
+    #[test]
+    fn an_error_counts_only_once_the_watcher_runs() {
+        let (inbox, number) = inbox();
+        // While `watch` walks the tree, an error speaks of one folder that cannot be watched.
+        callback(&inbox, number, false).handle_event(denied());
+        assert!(!now(&inbox).error);
+        assert_eq!(planned(&inbox), None);
+        // The limit counts also then.
+        callback(&inbox, number, false).handle_event(limit_reached());
+        assert!(now(&inbox).incomplete);
+        callback(&inbox, number, true).handle_event(denied());
+        assert!(now(&inbox).error);
+        assert_eq!(planned(&inbox), Some(WatchAction::FullRescan));
+    }
+
+    // What the test above takes as given of `notify`: the errors of the walk arrive before `watch` is back.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_cannot_be_read_says_nothing_of_the_watcher() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let locked = folder.path().join("lost+found");
+        std::fs::create_dir(&locked).unwrap();
+        let rights = |mode| {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        rights(0o000);
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let watcher = FolderWatcher::new(folder.path().to_path_buf(), &inbox);
+        rights(0o700);
+        assert!(watcher.is_ok());
+        let work = now(&inbox);
+        assert!(!work.error && !work.incomplete);
+        assert_eq!(planned(&inbox), None);
     }
 
     #[test]

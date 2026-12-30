@@ -1,8 +1,7 @@
 //! What the worker threads of Koma share, and who starts and ends them.
 //!
-//! `koma-store` does what the user changed and reads the pages, and starts `koma-scan`, which scans the sources. The
-//! inboxes of the watch threads are here already, so that a wish for a listing has its place. The threads that wait on
-//! them are not there yet, so no source becomes Connected and nothing is scanned.
+//! `koma-store` does what the user changed and reads the pages. Once the first frame is drawn it starts `koma-scan`,
+//! which scans the sources, and one `koma-watch-<n>` for each source, which looks at its folder, watches and lists it.
 #![forbid(unsafe_code)]
 
 use std::io;
@@ -25,6 +24,28 @@ use crate::scan_thread::{self, ScanInbox};
 use crate::source_root::{SourceMaker, SourceRoot};
 use crate::store_thread::{self, StoreInbox};
 use crate::threads::ThreadGroup;
+use crate::watch_thread::Watch;
+
+/// How often a watch thread does what nobody asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Times {
+    /// From one look at the root to the next.
+    pub look: Duration,
+    /// From one full scan of a watched source to the next.
+    pub scan: Duration,
+    /// The same for a source that cannot be watched.
+    pub hourly: Duration,
+}
+
+impl Default for Times {
+    fn default() -> Self {
+        Self {
+            look: Duration::from_secs(30),
+            scan: Duration::from_hours(6),
+            hourly: Duration::from_hours(1),
+        }
+    }
+}
 
 /// A source with what its watch thread needs.
 pub(crate) struct WatchedSource {
@@ -46,6 +67,7 @@ pub struct Workers {
     state: Mutex<State>,
     /// Makes the root of a source.
     make_root: SourceMaker,
+    pub(crate) times: Times,
     /// The data folder, for the mark of damage.
     folder: PathBuf,
     /// The mark is written.
@@ -54,7 +76,7 @@ pub struct Workers {
     told: AtomicBool,
 }
 
-/// Whether `koma-scan` was started. It is not started again after it has ended.
+/// Whether a thread was started. It is not started again after it has ended.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Start {
     #[default]
@@ -62,6 +84,30 @@ enum Start {
     /// The system refused the last try, and that was logged.
     Refused,
     Started,
+}
+
+impl Start {
+    /// Starts `run` in `group` and notes how it went. Gives what is to be logged: the first refusal only, not each step
+    /// that tries again.
+    fn begin(
+        &mut self,
+        group: &mut Option<ThreadGroup>,
+        name: String,
+        run: Box<dyn FnOnce() + Send>,
+    ) -> Option<(String, io::ErrorKind)> {
+        let started = group
+            .get_or_insert_with(ThreadGroup::system)
+            .start(name.clone(), run);
+        match started {
+            Ok(()) => {
+                *self = Start::Started;
+                None
+            }
+            Err(error) => {
+                (mem::replace(self, Start::Refused) != Start::Refused).then(|| (name, error.kind()))
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -83,6 +129,8 @@ struct Watched {
     id: SourceId,
     inbox: Arc<WatchInbox>,
     root: Arc<dyn SourceRoot>,
+    /// Of its watch thread.
+    start: Start,
 }
 
 impl Workers {
@@ -93,6 +141,7 @@ impl Workers {
         online: Arc<Online>,
         folder: PathBuf,
         make_root: SourceMaker,
+        times: Times,
     ) -> Self {
         Self {
             outbox,
@@ -101,6 +150,7 @@ impl Workers {
             states: Mutex::default(),
             state: Mutex::default(),
             make_root,
+            times,
             folder,
             marked: AtomicBool::new(false),
             told: AtomicBool::new(false),
@@ -139,32 +189,45 @@ impl Workers {
         self.store.nudge();
     }
 
-    /// Starts `koma-scan` once the first frame was drawn, unless it was started or Koma ends. `koma-store` calls it in
-    /// each step, so that a thread the system refused is tried again.
+    /// Starts `koma-scan` and a watch thread for each source that has none, once the first frame was drawn and until
+    /// Koma ends. `koma-store` calls it in each step, so that a thread the system refused is tried again.
     pub(crate) fn start_threads(self: &Arc<Self>, databases: &Arc<Databases>) {
-        // One hold for the flags and the start, so that no thread starts after `stop`.
+        let mut refused = Vec::new();
+        // One hold for the flags and the starts, so that no thread starts after `stop`.
         let mut state = lock(&self.state);
-        if !state.may_run || state.stopping || state.scanning == Start::Started {
+        if !state.may_run || state.stopping {
             return;
         }
-        let (databases, workers) = (Arc::clone(databases), Arc::clone(self));
-        let started = state.writers.get_or_insert_with(ThreadGroup::system).start(
-            "koma-scan".to_owned(),
-            Box::new(move || scan_thread::run(databases, workers)),
-        );
-        let next = if started.is_ok() {
-            Start::Started
-        } else {
-            Start::Refused
-        };
-        // A refusal is logged once, not at each step that tries again.
-        let told = mem::replace(&mut state.scanning, next) == Start::Refused;
+        let State {
+            scanning,
+            writers,
+            watchers,
+            watched,
+            ..
+        } = &mut *state;
+        if *scanning != Start::Started {
+            let (databases, workers) = (Arc::clone(databases), Arc::clone(self));
+            refused.extend(scanning.begin(
+                writers,
+                "koma-scan".to_owned(),
+                Box::new(move || scan_thread::run(databases, workers)),
+            ));
+        }
+        for one in watched.iter_mut().filter(|one| one.start != Start::Started) {
+            let watch = Watch::new(
+                one.id,
+                Arc::clone(&one.root),
+                Arc::clone(&one.inbox),
+                Arc::clone(self),
+                Box::new(Instant::now),
+            );
+            let name = format!("koma-watch-{}", one.id.0);
+            let run = Box::new(move || watch.run());
+            refused.extend(one.start.begin(watchers, name, run));
+        }
         drop(state);
-        if let Err(error) = started
-            && !told
-        {
-            let kind = error.kind();
-            tracing::error!(?kind, thread = "koma-scan", "cannot start a thread");
+        for (thread, kind) in refused {
+            tracing::error!(?kind, thread, "cannot start a thread");
         }
     }
 
@@ -271,6 +334,12 @@ impl Workers {
         lock(&self.state).writers = Some(writers);
     }
 
+    /// The same for the threads of the sources.
+    #[cfg(test)]
+    pub(crate) fn set_watchers(&self, watchers: ThreadGroup) {
+        lock(&self.state).watchers = Some(watchers);
+    }
+
     /// The sources there are now: the states, the inboxes and the roots follow them. A choice of folders that changed
     /// counts from `now`. A removed source loses its scan, and the clean-up is asked for.
     pub(crate) fn set_sources(&self, sources: Vec<WatchedSource>, now: Instant) {
@@ -305,6 +374,7 @@ impl Workers {
                         id,
                         inbox: Arc::new(WatchInbox::new(id, one.folders)),
                         root,
+                        start: Start::Due,
                     }),
                 }
             }

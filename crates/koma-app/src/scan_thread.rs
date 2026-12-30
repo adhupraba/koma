@@ -40,6 +40,8 @@ struct Slots {
     queue: ScanQueue,
     /// What runs, and how to end it. No source: the clean-up.
     running: Option<(Option<SourceId>, Interrupt)>,
+    /// The sources whose watch thread takes a turn.
+    held: Vec<SourceId>,
     /// The queue may hold something that was not there at the last wait.
     news: bool,
     stopped: bool,
@@ -56,10 +58,27 @@ impl ScanInbox {
         }
     }
 
+    /// Asks for a scan of a source that is back after it was away: the waits of its jobs are reset first. Nothing after
+    /// [`ScanInbox::stop`].
+    pub(crate) fn ask_back(&self, source: SourceId) {
+        if let Some(mut slots) = self.open() {
+            slots.queue.ask_back(source);
+        }
+    }
+
     /// Asks for the clean-up. Nothing after [`ScanInbox::stop`].
     pub(crate) fn ask_clean_up(&self) {
         if let Some(mut slots) = self.open() {
             slots.queue.ask_clean_up();
+        }
+    }
+
+    /// Until the guard is dropped, [`ScanInbox::take`] gives no scan of `source`.
+    pub(crate) fn hold(&self, source: SourceId) -> Held<'_> {
+        lock(&self.state).held.push(source);
+        Held {
+            inbox: self,
+            source,
         }
     }
 
@@ -117,9 +136,10 @@ impl ScanInbox {
         if slots.stopped {
             return None;
         }
-        let task = slots
-            .queue
-            .next(playing, |source| usable.contains(&source))?;
+        let Slots { queue, held, .. } = &mut *slots;
+        let task = queue.next(playing, |source| {
+            usable.contains(&source) && !held.contains(&source)
+        })?;
         let source = match &task {
             ScanTask::CleanUp => None,
             ScanTask::Scan { source, .. } => Some(*source),
@@ -149,6 +169,25 @@ impl ScanInbox {
     }
 }
 
+/// What [`ScanInbox::hold`] gives.
+#[must_use]
+pub(crate) struct Held<'a> {
+    inbox: &'a ScanInbox,
+    source: SourceId,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut slots = lock(&self.inbox.state);
+        slots.held.retain(|&one| one != self.source);
+        // The wait that passed it over has taken its news.
+        if slots.queue.waits(self.source) {
+            slots.news = true;
+            self.inbox.news.notify_one();
+        }
+    }
+}
+
 /// Runs `koma-scan` until [`ScanInbox::stop`].
 pub(crate) fn run(databases: Arc<Databases>, workers: Arc<Workers>) {
     let scans = Scans {
@@ -157,6 +196,17 @@ pub(crate) fn run(databases: Arc<Databases>, workers: Arc<Workers>) {
         rest: REST,
     };
     while scans.step_caught() {}
+}
+
+/// One step without a rest, for the tests of the watch threads.
+#[cfg(test)]
+pub(crate) fn step_once(databases: &Arc<Databases>, workers: &Arc<Workers>) -> bool {
+    let scans = Scans {
+        databases: Arc::clone(databases),
+        workers: Arc::clone(workers),
+        rest: Duration::ZERO,
+    };
+    scans.step_caught()
 }
 
 /// What the thread holds between two steps.
@@ -381,4 +431,4 @@ impl MediaSource for Timed<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

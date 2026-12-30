@@ -56,6 +56,7 @@ fn content(titles: &[&str], videos: usize) -> FolderData {
     });
     FolderData {
         visit: 1,
+        folders: Vec::new(),
         titles: titles.collect(),
         videos: videos.collect(),
     }

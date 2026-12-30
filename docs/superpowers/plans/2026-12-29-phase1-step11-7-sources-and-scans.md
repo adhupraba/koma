@@ -637,6 +637,8 @@ Event::LibrarySetAside(Result<(), DbError>)
 
 **Tests:** `a_scan_wakes_the_jobs`, `a_stopped_scan_does_not_make_a_source_away`, `removing_a_source_ends_its_scan_and_cleans_up_after_it` (files of the other source with the same paths stay), `a_clean_up_stops_between_two_steps`, `stop_ends_a_scan_between_batches`, `a_scan_that_was_stopped_runs_at_the_next_start`, `an_empty_mount_point_is_not_nothing_new`, `a_scan_that_hangs_ends_the_spinner` (the listing waits at a gate, no message comes, the look hangs for 10 s), `a_scan_that_hangs_below_a_good_root_ends_the_spinner` (every look answers, the listing of one folder waits at a gate for 30 s), `a_folder_renamed_during_the_scan_keeps_its_state`, `a_folder_removed_during_the_scan_marks_nothing_else`, `a_source_that_is_back_resets_its_jobs_first`.
 
+**Note (7d, as built):** `a_scan_wakes_the_jobs` moved to Task 16, because the job thread comes there. The clean-up is one step of 200 files for each round of the thread, not a loop.
+
 **Commit:** `feat(app): scan sources on koma-scan`
 
 ### Task 15: `koma-watch-<n>` (`koma-app`)
@@ -651,6 +653,8 @@ Event::LibrarySetAside(Result<(), DbError>)
 - [ ] `Workers::set_sources` compares by id: a new source gets a thread, a removed one gets `stop` and its handle is kept for the end, one that stays gets the new left-out folders.
 
 **Tests** (looks, watchers and time are given by the test): `the_watcher_exists_before_the_first_scan`, `a_change_between_scan_and_watch_is_not_lost`, `a_drive_that_comes_back_is_scanned_once`, `a_drive_mounted_over_the_folder_is_noticed`, `a_new_folder_with_the_old_name_is_watched` (renamed and made again between two looks, the same device number; a later change in the new folder is seen, one in the old folder is not), `the_limit_leads_to_hourly_scans`, `a_dead_watcher_is_replaced`, `a_listing_comes_during_a_quiet_wait`, `the_interface_hears_that_a_source_went_away`, `a_hanging_look_blocks_no_other_source`, `a_removed_source_stops_its_thread`, `a_lost_change_is_found_after_six_hours`, `a_quiet_minute_has_few_wake_ups` (at most 5). One test with real folders and notify on each system.
+
+**Note (7d, as built):** the commit is `feat(app): watch sources and list folders`. The folders below a folder that the library knows (`Databases::subfolders`, `FolderData::folders`) came with this task. A watcher that could not be made is tried again after the next look, not after any turn. A source that is scanned every hour and comes back to a folder that cannot be found is scanned at once. Every scan by time (D16) makes a new watcher, and an error of a running watcher brings the next one forward to at most an hour. `koma-scan` takes nothing of a source while its watch thread takes a turn, so a request that waits runs once the watcher is there.
 
 **Commit:** `feat(app): watch the folders of each source`
 
@@ -685,6 +689,8 @@ impl JobInbox {
 - [ ] The lookup of a source gives `None` unless it is Connected. Its jobs wait with their backoff, and D18 resets it.
 - [ ] A panic: `defer_job` with that job. Errors of the store as written under D25; `Damaged` goes to `Workers::damaged()`.
 - [ ] `library_changed` after each completed job; how often a view is read again is decided in Task 23.
+
+**From 7d:** add the wake of the job thread beside `library_changed` in `scan_thread.rs`, with the test `a_scan_wakes_the_jobs`. Removal of a source asks for a clean-up (`ScanInbox::ask_clean_up`); upkeep is a second caller.
 
 **Tests:** `a_wake_between_idle_and_the_wait_is_not_lost`, `a_lost_wake_costs_thirty_seconds`, `a_job_that_panics_is_deferred_and_the_next_runs` (a scan queues one with a higher priority during the panic), `a_full_disk_slows_down_and_tells_once`, `a_success_resets_the_wait`, `jobs_of_a_drive_that_is_away_do_not_hold_up_others`, `stop_during_a_job_leaves_it_ready`.
 
@@ -767,6 +773,8 @@ pub enum FilesIntent { AddFiles, OpenSource(SourceId), OpenFolder(VPath), Favour
 - [x] "Try again" asks for a look; when the state is the same after 3 s, the toast "Travel drive is still not connected" comes.
 - [x] Data of an old visit is dropped. A newer list keeps the focus on the same entry, else on its neighbour. Lists are virtualised (ADR-0060).
 
+**From 7d:** a listing that fails, that hangs, or that is wished for a source that is Away sends nothing. The page shows "No answer from the disk" by itself after 10 s without a listing, and a listing that comes later takes its place. A wish that a newer one replaced before it was taken is never listed; one that was being read still arrives, with its old visit. So a page whose source can be used again has to ask again. **The UI spec changes.**
+
 **Tests:** `either_half_can_come_first`, `a_half_of_an_old_visit_is_dropped`, `a_page_without_a_listing_shows_the_library`, `a_state_alone_changes_the_tile`, `focus_stays_on_the_entry_when_one_before_it_goes`, `focus_goes_to_the_neighbour`, `a_source_not_looked_at_is_not_called_away`, `an_empty_source_has_its_own_words`, `a_folder_with_ten_thousand_videos_makes_few_rows`, `names_that_look_like_markup_are_shown_as_they_are`.
 
 **Commit:** `feat(ui): add the files and folder pages`
@@ -787,6 +795,7 @@ pub enum FilesIntent { AddFiles, OpenSource(SourceId), OpenFolder(VPath), Favour
 
 A `ScanDone` for a source that is no longer in the list is dropped: a removal can cross the end of its scan.
 
+**From 7d:** at most 8 messages wait, so with more sources "scan all" can lose a `ScanDone`: end a spinner by `SourceNow.scan`. `complete: false` is "could not read everything", not "nothing new". `available: false` can come while the state still says Connected; the words are then "cannot be read right now".
 **Tests:** `the_spinner_ends_when_the_last_scan_ends` (three sources, one is away), `the_spinner_ends_when_a_scan_is_stuck` (others wait behind it; also when the user asks only after that), `a_scan_with_an_error_ends_the_spinner`, `the_spinner_ends_when_the_source_is_removed`, `a_scan_of_a_missing_drive_is_not_nothing_new`, `a_left_out_folder_without_files_can_be_taken_in`, `a_failed_switch_goes_back`, `an_empty_name_is_not_accepted`, `without_a_picker_the_sheet_says_so`, `the_review_row_is_gone_at_zero`.
 
 **Commit:** `feat(ui): add library page and add files sheet`
@@ -827,6 +836,7 @@ pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused>;
 
 - [ ] `window.rs` connects intents to `Workers` and `Outbox::take` to the bridge. Which intent does what is a function in `actions.rs` with tests, and so is the rule that `library_changed` reads a view again at most once a second, the last change always included.
 - [ ] `missing` in `start_pictures` calls `JobInbox::missing`, which puts the item into the set and wakes the thread; so the `Workers` are made before the artwork service. `Updates::retry` goes to `Artwork::retry` from the event loop and never from the hook of the renderer, which has the service borrowed.
+- [ ] **From 7d:** `Workers::scan` and `Workers::look_again` wait for "Scan for changes" and "Try again".
 - [ ] The cache of answers is opened in `run.rs` after `create_private`, beside `artwork`, with a limit of 128 MiB **[Call]** (an answer counts for 24 hours, so a small one only asks again), and goes into `SessionContext`. It needs no rights of its own. A cache that cannot be opened is logged; Koma starts without it.
 
 **From 7e:** `missing` and the refresh reach the job thread through `Workers::picture_missing` and
@@ -852,6 +862,8 @@ What `koma-ui` of pull request 7f asks of this wiring:
 
 - [ ] Real files, databases, watcher and threads, the fake provider of `koma-net`, short `Times`. Two folders with equal relative paths. Order: nothing is asked before the notice; add both; wait for titles and pictures; mark a film as watched; copy a season in; rename a folder; take one root away and bring it back; empty a folder inside a source, clean up 40 days later, bring it back: the film is still watched; the provider fails and returns; a picture is deleted from the store and comes back; quit during a scan; open again: nothing is lost and no job is stuck.
 - [ ] Each wait has a limit and checks a condition.
+
+**From 7d:** `Times` holds the 30 s, 6 h and 1 h of a watch thread. The 10 s and 5 min of `watch_plan.rs` are constants; if this test cannot wait 10 s, `WatchPlan` has to change.
 
 **From 7e:** a refresh also lifts the provider pause, which the test of the failing provider can use instead of
 waiting five minutes.
@@ -924,6 +936,9 @@ CREATE TABLE beside_files (
 | Network folder mounted by the system | Watched, but changes from other computers appear only at the start, every 6 hours, or by hand |
 | **A scan hangs in a dead mount** | The spinner ends after at most about 70 s: 30 s until the next look, 10 s of D17, 30 s until `koma-store` sends the states. Then the source counts as away. If only a folder **below** the root hangs, the source stays connected, and the spinner ends after at most about 60 s: 30 s of the listing and 30 s of `koma-store`. **Scans of other sources wait** until the system gives the call back or Koma is started again; jobs of other sources go on |
 | Scan during playback | A running one goes on to its end; automatic ones wait; those the user asks for run. The key of what plays stays (D10) |
+| A wish to scan a source that is away | It waits until the source can be used, and is then answered |
+| A scan after damage was found | None starts in this session; a wish of the user is answered with the message about the damage |
+| A listing of a folder fails or hangs | Nothing is sent; the folder page keeps what the library knows. A listing that takes 30 s makes the source count as away |
 | Quit during a scan, clean-up or job | The batch that is being written is finished or rolled back. The rest is done at the next start |
 | Logout or `SIGTERM` during a scan (Koma handles no signals) | The process ends at once. The batch that is being written is rolled back, and the next start scans every source again, so nothing is lost but a change that still waits for `koma-store`. The user sees nothing of it: that the last run was cut short is only in the log. Not solved here, see the note for pull request 10 |
 | A call into a dead drive hangs at the end | Watch thread: logged, normal end. Scan or job thread: databases stay open, the watchdog ends the process after 3 s. Nothing saved is lost, but the next start takes the last session for a crash |

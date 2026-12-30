@@ -64,6 +64,12 @@ impl ScanQueue {
         self.clean_up = true;
     }
 
+    /// Whether a request for `source` waits.
+    #[must_use]
+    pub fn waits(&self, source: SourceId) -> bool {
+        self.waiting.iter().any(|request| request.source == source)
+    }
+
     /// Drops what waits for a source that was removed.
     pub fn forget(&mut self, source: SourceId) {
         self.waiting.retain(|request| request.source != source);
@@ -164,6 +170,17 @@ mod tests {
 
     fn all(_: SourceId) -> bool {
         true
+    }
+
+    #[test]
+    fn a_request_waits_until_it_is_taken() {
+        let mut queue = ScanQueue::default();
+        assert!(!queue.waits(SEVEN));
+        queue.ask(SEVEN, WatchAction::FullRescan, false);
+        assert!(queue.waits(SEVEN));
+        assert!(!queue.waits(THREE));
+        queue.next(false, all);
+        assert!(!queue.waits(SEVEN));
     }
 
     #[test]

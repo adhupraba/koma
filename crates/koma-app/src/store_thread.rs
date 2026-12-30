@@ -576,7 +576,7 @@ impl Store {
                     .map(|&(_, item)| item)
                     .filter(|&item| seen.insert(item))
                     .collect();
-                self.databases.cards(&ids).map(|cards| {
+                self.databases.cards(&ids).and_then(|cards| {
                     let mut titles = Vec::new();
                     let mut others = BTreeSet::new();
                     for card in cards {
@@ -595,11 +595,14 @@ impl Store {
                         .filter(|(_, item)| others.contains(item))
                         .map(|(path, item)| VideoRow { path, item })
                         .collect();
-                    FolderData {
-                        visit,
-                        titles,
-                        videos,
-                    }
+                    self.databases
+                        .subfolders(source, folder)
+                        .map(|folders| FolderData {
+                            visit,
+                            folders,
+                            titles,
+                            videos,
+                        })
                 })
             })
     }

@@ -64,6 +64,8 @@ impl fmt::Debug for FilesData {
 pub struct FolderData {
     /// The visit of the page that asked.
     pub visit: u64,
+    /// The folders directly in it that hold a file of the library somewhere below, by name.
+    pub folders: Vec<VPath>,
     /// The films and shows in it.
     pub titles: Vec<TitleRow>,
     /// The videos in it.
@@ -74,6 +76,7 @@ impl fmt::Debug for FolderData {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FolderData")
             .field("visit", &self.visit)
+            .field("folders", &self.folders.len())
             .field("titles", &self.titles.len())
             .field("videos", &self.videos.len())
             .finish_non_exhaustive()
@@ -237,6 +240,7 @@ mod tests {
             },
             FolderData {
                 visit: 2,
+                folders: vec![path("Secret subfolder"), path("Secret other")],
                 titles: vec![title.clone()],
                 videos: vec![video.clone()],
             },
@@ -270,6 +274,7 @@ mod tests {
             "ItemId(3)",
             "items: 4",
             "favourites: 1",
+            "folders: 2",
             "titles: 1",
             "videos: 1",
             "folders: 1",

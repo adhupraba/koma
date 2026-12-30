@@ -142,6 +142,7 @@ impl State {
         let titles = (0..titles).zip(names.iter().cycle()).zip(2018..);
         page.data(FolderData {
             visit: self.visit,
+            folders: Vec::new(),
             titles: titles
                 .map(|((index, title), year)| TitleRow {
                     item: ItemId(index.try_into().unwrap_or_default()),
