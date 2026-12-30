@@ -435,6 +435,9 @@ fn no_name_is_shown_for_debugging() {
             Message::CannotSave,
             Message::Damaged,
             Message::NotWatched(SourceId(3)),
+            Message::CannotPickFolder,
+            Message::FolderRefused(crate::new_source::Refused::WholeSystem),
+            Message::FolderRefused(crate::new_source::Refused::InsideSource(SourceId(4))),
         ]
     );
     assert!(!shown.contains("Secret"), "{shown}");
@@ -448,6 +451,9 @@ fn no_name_is_shown_for_debugging() {
         "CannotSave",
         "Damaged",
         "NotWatched(SourceId(3))",
+        "CannotPickFolder",
+        "FolderRefused(WholeSystem)",
+        "FolderRefused(InsideSource(SourceId(4)))",
     ] {
         assert!(shown.contains(part), "{shown}");
     }

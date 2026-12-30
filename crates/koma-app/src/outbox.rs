@@ -35,6 +35,10 @@ pub enum Message {
     Damaged,
     /// A source cannot be watched completely and is scanned every hour.
     NotWatched(SourceId),
+    /// The system folder dialog could not be opened or returned an unusable answer.
+    CannotPickFolder,
+    /// The chosen folder cannot be added as a source.
+    FolderRefused(crate::new_source::Refused),
 }
 
 impl Message {
@@ -61,6 +65,8 @@ impl fmt::Debug for Message {
             Self::CannotSave => f.write_str("CannotSave"),
             Self::Damaged => f.write_str("Damaged"),
             Self::NotWatched(id) => f.debug_tuple("NotWatched").field(id).finish(),
+            Self::CannotPickFolder => f.write_str("CannotPickFolder"),
+            Self::FolderRefused(reason) => f.debug_tuple("FolderRefused").field(reason).finish(),
         }
     }
 }

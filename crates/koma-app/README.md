@@ -58,9 +58,13 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   step.
 - `outbox::{Outbox, Updates, Message}` — the one way from the worker threads to the interface: the latest snapshot of
   each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures again for, at
-  most eight toasts (including `Message::CannotRefresh` when a refresh is requested offline or without a key and
-  `Message::LibraryNotSaved` after three consecutive library write failures on `koma-jobs`), and one open wake-up until
+  most eight toasts (including `Message::CannotRefresh` when a refresh is requested offline or without a key,
+  `Message::LibraryNotSaved` after three consecutive library write failures on `koma-jobs`,
+  `Message::CannotPickFolder`, and `Message::FolderRefused(Refused)`), and one open wake-up until
   `take`.
+- `new_source::{Refused, check_root}` — validates a chosen local folder off the UI thread (UTF-8, readable directory,
+  not the filesystem root, not inside or containing another source, allowing the same root to rename it) and returns
+  the canonical stored path.
 - `workers::{Workers, Times}` — what the worker threads share, and how often a watch thread looks (30 s) and scans
   (6 h, or 1 h for a source that cannot be watched). `databases_open` starts `koma-store`, unless
   `stop` was called or the thread is there; `koma-store` starts `koma-scan`, `koma-jobs` and the watch threads after
