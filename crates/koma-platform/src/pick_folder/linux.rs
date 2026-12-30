@@ -138,17 +138,14 @@ fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     };
     let mut bytes = Vec::with_capacity(encoded.len() + 1);
     bytes.push(b'/');
-    let raw = encoded.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        let byte = if raw[i] == b'%' {
-            let hi = hex_value(*raw.get(i + 1)?)?;
-            let lo = hex_value(*raw.get(i + 2)?)?;
-            i += 3;
-            (hi << 4) | lo
+    let mut iter = encoded.bytes();
+    while let Some(raw) = iter.next() {
+        let byte = if raw == b'%' {
+            let hi = hex_value(iter.next()?)?;
+            let lo = hex_value(iter.next()?)?;
+            hi * 16 + lo
         } else {
-            i += 1;
-            raw[i - 1]
+            raw
         };
         if byte == 0 {
             return None;
