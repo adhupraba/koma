@@ -792,7 +792,7 @@ document.addEventListener('contextmenu', e => {
 });
 function scanFeedback(btn) {
   const html = btn.innerHTML; btn.innerHTML = '<span class="spinner"><i></i><i></i><i></i><i></i><i></i></span>Scanning';
-  setTimeout(() => { btn.innerHTML = html; toast('Scan finished: 2 new films, nothing removed'); }, 2200);
+  setTimeout(() => { btn.innerHTML = html; toast('Scan finished: 3 new files, 1 missing'); }, 2200);
 }
 
 // ===================== sheet contents =====================
@@ -868,7 +868,11 @@ function addShareSheet(startAt) {
     ['Cloud services', [['ph-cloud','WebDAV cloud storage'],['ph-cloud','S3-compatible storage']]],
   ];
   const list = groups.map(([g, rows]) => '<div class="label" style="margin-top:14px">' + g + '</div><div class="group" style="margin:0">' + rows.map(([i, l]) => '<button class="opt" data-kind="' + esc(l) + '"><i class="ph ' + i + ' lead"></i><span class="ot"><b>' + esc(l) + '</b></span><i class="ph ph-caret-right chev"></i></button>').join('') + '</div>').join('');
-  const form = kind => '<button class="link" data-up style="display:inline-flex;align-items:center;gap:6px;margin-bottom:12px"><i class="ph-bold ph-caret-left"></i>All sources</button><h3 style="font:700 30px var(--display);margin-bottom:18px">' + esc(kind) + '</h3>' +
+  const folderForm = () => '<button class="link" data-up style="display:inline-flex;align-items:center;gap:6px;margin-bottom:12px"><i class="ph-bold ph-caret-left"></i>All sources</button><h3 style="font:700 30px var(--display);margin-bottom:18px">Folder</h3>' +
+    '<div class="label">Name</div><label class="field"><input id="folder-name" value="Films" aria-label="Name"></label>' +
+    '<div class="label" style="margin-top:14px">Path</div><div class="muted" style="font-size:14px;padding:6px 0">/media/Films</div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:22px"><button class="btn sm ghost" data-up>Cancel</button><button class="btn sm primary" id="add-folder">Add</button></div>';
+  const form = kind => kind === 'Folder' ? folderForm() : '<button class="link" data-up style="display:inline-flex;align-items:center;gap:6px;margin-bottom:12px"><i class="ph-bold ph-caret-left"></i>All sources</button><h3 style="font:700 30px var(--display);margin-bottom:18px">' + esc(kind) + '</h3>' +
     '<div class="label">Name</div><label class="field"><input value="Living room NAS" aria-label="Name"></label>' +
     '<div class="label" style="margin-top:14px">Address</div><label class="field"><i class="ph ph-link"></i><input value="smb://nas.local/media" aria-label="Address"></label>' +
     '<div style="display:flex;gap:12px;margin-top:14px"><div style="flex:1"><div class="label">User name</div><label class="field"><i class="ph ph-user"></i><input value="family" aria-label="User name"></label></div><div style="flex:1"><div class="label">Password</div><label class="field"><i class="ph ph-lock"></i><input type="password" value="password" aria-label="Password"></label></div></div>' +
@@ -889,9 +893,15 @@ function addShareSheet(startAt) {
       lvl.onclick = e => {
         const k = e.target.closest('[data-kind]'); if (k) return show(form(k.dataset.kind), 1);
         if (e.target.closest('[data-up]')) return show(home, -1);
+        if (e.target.closest('#add-folder')) {
+          const name = ($('#folder-name', el).value || '').trim();
+          if (!name) return;
+          s.close();
+          return toast(name + ' added. Looking for videos.');
+        }
         if (e.target.closest('#connect')) {
           $('#cbar', el).innerHTML = '<span class="spinner"><i></i><i></i><i></i><i></i><i></i></span><span class="muted">Connecting to nas.local…</span>';
-          setTimeout(() => { s.close(); toast('Living room NAS added. Scanning 118 items.'); }, Q.has('shot') ? 99999 : 1800);
+          setTimeout(() => { s.close(); toast('Living room NAS added. Looking for videos.'); }, Q.has('shot') ? 99999 : 1800);
         }
       };
       if (Q.get('screen') === 'sheet:add-smb-connecting') setTimeout(() => $('#connect', el).click(), 50);
