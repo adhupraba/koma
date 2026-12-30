@@ -2051,6 +2051,70 @@ fn a_waiting_refresh_keeps_its_backoff() {
     assert_eq!(detail_jobs(&lib), [(film.0, 100, 4, 5000)]);
 }
 
+#[test]
+fn every_matched_and_kept_title_is_queued() {
+    let lib = Library::new();
+    let film = |name| lib.add_film(name, stat(10, day(1))).1;
+    let [unmatched, found, review, chosen, kept] = [
+        "unmatched.mkv",
+        "found.mkv",
+        "review.mkv",
+        "chosen.mkv",
+        "kept.mkv",
+    ]
+    .map(film);
+    matched(&lib, found, &ItemKey::movie(7), false);
+    matched(&lib, chosen, &ItemKey::movie(3), true);
+    lib.write(day(1), |batch| {
+        batch.needs_review(review)?;
+        batch.keep_name(kept)
+    });
+    forget_jobs(&lib);
+    assert_eq!(lib.databases.queue_all_details(), Ok(3));
+    let queued = detail_jobs(&lib);
+    let details = i64::from(job_priority::DETAILS);
+    assert_eq!(
+        queued,
+        [found, chosen, kept].map(|item| (item.0, details, 0, 0))
+    );
+    assert!(!queued.iter().any(|job| job.0 == unmatched.0));
+    // A title that waits already is counted too.
+    assert_eq!(lib.databases.queue_all_details(), Ok(3));
+}
+
+#[test]
+fn a_refresh_resets_waits_and_misses_and_keeps_the_details() {
+    let lib = Library::new();
+    let (_, item) = lib.add_film("a.mkv", stat(10, day(1)));
+    matched(&lib, item, &ItemKey::movie(7), false);
+    lib.write(day(2), |batch| {
+        batch.save_details(item, &ItemMetadata::default(), Saved::Provider(day(2)))?;
+        batch.enqueue_job(JobTarget::Enrich(item), job_priority::VISIBLE)
+    });
+    let next = |now| {
+        lib.databases
+            .next_job(now, &[JobKind::Enrich], None)
+            .unwrap()
+    };
+    let job = next(day(2)).unwrap();
+    lib.write(day(2), |batch| {
+        batch.count_miss(job.id)?;
+        batch.count_miss(job.id)?;
+        batch.fail_job(job.id, 0, day(2) + LONGEST_WAIT)
+    });
+    assert_eq!(next(day(2)), None);
+
+    assert_eq!(lib.databases.queue_all_details(), Ok(1));
+    let waiting = next(day(2)).unwrap();
+    assert_eq!(
+        (waiting.attempts, waiting.misses, waiting.not_before),
+        (0, 0, UNIX_EPOCH)
+    );
+    assert_eq!(waiting.priority, job_priority::VISIBLE);
+    let details = lib.databases.details_item(item).unwrap().unwrap();
+    assert_eq!(details.saved, Saved::Provider(day(2)));
+}
+
 fn shared(lib: &Library, item: ItemId, folder: Option<&str>) -> bool {
     let folder = folder.map(|folder| lib.path(folder));
     lib.databases

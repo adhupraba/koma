@@ -258,6 +258,20 @@ impl Databases {
         self.write(at, |batch| batch.run(sql, params).map(drop))
     }
 
+    /// Queues the enrichment of every matched and kept title, as a refresh that the user asks for. A job that waits
+    /// already keeps its priority and is ready at once, with `attempts` and `misses` at 0. The saved details stay until
+    /// new ones replace them. Returns how many titles wait for their details because of this call.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be written.
+    pub fn queue_all_details(&self) -> Result<usize, DbError> {
+        let sql = "INSERT INTO jobs (kind, target, priority)
+            SELECT 'enrich', id, ?1 FROM items WHERE state IN ('found', 'chosen')
+            ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0, misses = 0";
+        let library = sqlite::lock(&self.library);
+        FILE.sqlite(library.connection.execute(sql, [job_priority::DETAILS]))
+    }
+
     /// Returns `(episode_id, season, episode)` for episodes of `show` with a known season whose match state is
     /// `none` or `review` and that have no live non-empty un-fingerprinted file, ordered by season, episode and id.
     ///

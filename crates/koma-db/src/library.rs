@@ -1202,9 +1202,16 @@ pub(crate) fn finish_batch(batch: LibraryBatch<'_>) -> Result<(), DbError> {
 }
 
 pub(crate) fn to_store_error(error: DbError) -> StoreError {
-    match error {
-        DbError::Damaged(_) => StoreError::Damaged,
-        other => StoreError::Failed(other.to_string()),
+    error.into()
+}
+
+/// So that one `?` serves the errors of the store and of the database.
+impl From<DbError> for StoreError {
+    fn from(error: DbError) -> StoreError {
+        match error {
+            DbError::Damaged(_) => StoreError::Damaged,
+            other => StoreError::Failed(other.to_string()),
+        }
     }
 }
 
