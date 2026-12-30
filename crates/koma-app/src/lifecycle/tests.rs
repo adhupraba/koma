@@ -10,6 +10,7 @@ use crate::artwork::{Artwork, Loaded};
 use crate::logging::tests::logged;
 use crate::online::Online;
 use crate::outbox::Outbox;
+use crate::source_root::tests::fake_roots;
 use crate::startup::{Cause, open_databases_in};
 use crate::store_thread::Change;
 use crate::workers::Workers;
@@ -214,42 +215,67 @@ fn startup_driver_reports_timeout_and_panic() {
 /// Longer than any test takes.
 const AMPLE: Duration = Duration::from_mins(1);
 
+fn quit(_: Duration) -> (bool, Option<StartupOutcome>) {
+    (true, Some(StartupOutcome::Quit))
+}
+
 #[test]
-fn late_artwork_keeps_the_outcome() {
-    let (joined, outcome) = join_workers(AMPLE, |_| (true, Some(StartupOutcome::Quit)), |_| false);
+fn late_artwork_and_late_watch_threads_keep_the_outcome() {
+    let (joined, outcome) = join_workers(AMPLE, quit, |_| true, |_| false, |_| {});
     assert!(joined);
     assert!(matches!(outcome, Some(StartupOutcome::Quit)));
 }
 
 #[test]
-fn a_late_start_up_worker_stays_late() {
-    let (joined, outcome) = join_workers(AMPLE, |_| (false, None), |_| true);
+fn a_late_start_up_worker_or_writer_is_told() {
+    let (joined, outcome) = join_workers(AMPLE, |_| (false, None), |_| true, |_| true, |_| {});
     assert!(!joined);
     assert!(outcome.is_none());
+    let (joined, outcome) = join_workers(AMPLE, quit, |_| false, |_| true, |_| {});
+    assert!(!joined);
+    // The outcome is still given.
+    assert!(matches!(outcome, Some(StartupOutcome::Quit)));
 }
 
 #[test]
-fn the_limit_is_shared() {
+fn each_worker_is_joined_in_the_order_of_adr_74_within_one_limit() {
     let taken = Duration::from_millis(20);
-    let mut left = None;
+    let order = Mutex::new(Vec::new());
+    let note = |name: &'static str, left: Duration| {
+        lock(&order).push((name, left));
+        thread::sleep(taken);
+    };
     let _ = join_workers(
         AMPLE,
-        |limit| {
-            assert_eq!(limit, AMPLE);
-            thread::sleep(taken);
+        |left| {
+            note("start-up", left);
             (true, None)
         },
-        |limit| {
-            left = Some(limit);
+        |left| {
+            note("writers", left);
             true
         },
+        |left| {
+            note("artwork", left);
+            true
+        },
+        |left| note("watchers", left),
     );
-    // What the start-up worker took is gone, and only that.
-    let left = left.unwrap();
-    let most = AMPLE.checked_sub(taken).unwrap();
-    assert!(left <= most && left > AMPLE / 2, "{left:?}");
+    let order = lock(&order).clone();
+    let names: Vec<&str> = order.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["start-up", "writers", "artwork", "watchers"]);
+    assert_eq!(order[0].1, AMPLE);
+    // What the ones before took is gone, and only that.
+    for (before, &(name, left)) in (1..).zip(&order[1..]) {
+        let most = AMPLE.checked_sub(taken * before).unwrap();
+        assert!(left <= most && left > AMPLE / 2, "{name}: {left:?}");
+    }
+}
 
-    let mut left = None;
+#[test]
+fn a_limit_that_is_used_up_leaves_nothing() {
+    let taken = Duration::from_millis(20);
+    let left = Mutex::new(Vec::new());
     let _ = join_workers(
         taken / 2,
         |_| {
@@ -257,11 +283,16 @@ fn the_limit_is_shared() {
             (false, None)
         },
         |limit| {
-            left = Some(limit);
+            lock(&left).push(limit);
             true
         },
+        |limit| {
+            lock(&left).push(limit);
+            true
+        },
+        |limit| lock(&left).push(limit),
     );
-    assert_eq!(left, Some(Duration::ZERO));
+    assert_eq!(*lock(&left), [Duration::ZERO; 3]);
 }
 
 /// Far more than anything below takes, so that only broken code reaches it.
@@ -288,7 +319,12 @@ fn workers() -> Arc<Workers> {
     let outbox = Arc::new(Outbox::new(|| {}));
     // Nothing here reports damage, so nothing is written there.
     let folder = "no such folder".into();
-    Arc::new(Workers::new(outbox, Arc::new(Online::new()), folder))
+    Arc::new(Workers::new(
+        outbox,
+        Arc::new(Online::new()),
+        folder,
+        fake_roots(),
+    ))
 }
 
 fn error_of(ended: anyhow::Result<Ended>) -> String {

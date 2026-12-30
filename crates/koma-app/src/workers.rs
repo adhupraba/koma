@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use koma_core::{Source, SourceFolder, SourceId};
 use koma_db::Databases;
@@ -19,7 +19,10 @@ use koma_library::watch::{ListWish, WatchInbox};
 use crate::damage::mark_damaged;
 use crate::online::Online;
 use crate::outbox::{Message, Outbox};
+use crate::scan_thread::ScanInbox;
+use crate::source_root::{SourceMaker, SourceRoot};
 use crate::store_thread::{self, StoreInbox};
+use crate::threads::ThreadGroup;
 
 /// A source with what its watch thread needs.
 pub(crate) struct WatchedSource {
@@ -31,13 +34,16 @@ pub(crate) struct WatchedSource {
     pub has_files: bool,
 }
 
-/// What the worker threads share. Its two locks are never held together, and neither is held over a call to the
-/// databases, an inbox of a watch thread or the outbox.
+/// What the worker threads share. No two of its locks are held together, those of the inboxes included, and none is
+/// held over a call to the databases, a source or the outbox.
 pub struct Workers {
     pub(crate) outbox: Arc<Outbox>,
     store: StoreInbox,
+    pub(crate) scans: ScanInbox,
     pub(crate) states: Mutex<SourceStates>,
     state: Mutex<State>,
+    /// Makes the root of a source.
+    make_root: SourceMaker,
     /// The data folder, for the mark of damage.
     folder: PathBuf,
     /// The mark is written.
@@ -51,23 +57,35 @@ struct State {
     /// Set once: no thread starts and no inbox is made after it.
     stopping: bool,
     store: Option<JoinHandle<()>>,
+    /// The threads that write to the databases, besides `koma-store`.
+    writers: Option<ThreadGroup>,
+    /// The threads of the sources. They write nothing.
+    watchers: Option<ThreadGroup>,
     watched: Vec<Watched>,
 }
 
 struct Watched {
     id: SourceId,
     inbox: Arc<WatchInbox>,
+    root: Arc<dyn SourceRoot>,
 }
 
 impl Workers {
     /// No thread runs yet. What is asked of `koma-store` waits until [`Workers::databases_open`].
     #[must_use]
-    pub fn new(outbox: Arc<Outbox>, online: Arc<Online>, folder: PathBuf) -> Self {
+    pub fn new(
+        outbox: Arc<Outbox>,
+        online: Arc<Online>,
+        folder: PathBuf,
+        make_root: SourceMaker,
+    ) -> Self {
         Self {
             outbox,
             store: StoreInbox::new(online),
+            scans: ScanInbox::default(),
             states: Mutex::default(),
             state: Mutex::default(),
+            make_root,
             folder,
             marked: AtomicBool::new(false),
             told: AtomicBool::new(false),
@@ -121,7 +139,8 @@ impl Workers {
             .map(|handle| state.store = Some(handle))
     }
 
-    /// Ends the watch threads and lets none begin. `koma-store` goes on until [`Workers::finish_store`].
+    /// Ends the watch threads and `koma-scan` and lets none begin. `koma-store` goes on until
+    /// [`Workers::finish_store`].
     pub fn stop(&self) {
         let watched = {
             let mut state = lock(&self.state);
@@ -131,6 +150,7 @@ impl Workers {
         for one in watched {
             one.inbox.stop();
         }
+        self.scans.stop();
     }
 
     /// Waits until `koma-store` has done every change that waits, and ends it. No view is read any more. Without a
@@ -150,9 +170,28 @@ impl Workers {
         self.store.clear();
     }
 
-    /// The sources there are now: the states and the inboxes follow them. A choice of folders that changed counts from
-    /// `now`.
+    /// Whether the threads that write to the databases ended within `limit`. Call it after [`Workers::stop`]. A late one
+    /// keeps the databases, so they must not be closed then (ADR-0066).
+    pub(crate) fn join_writers(&self, limit: Duration) -> bool {
+        // Taken out first: a thread that ends may want the lock.
+        let group = lock(&self.state).writers.take();
+        group.is_none_or(|group| group.join_within(limit))
+    }
+
+    /// Whether the threads of the sources ended within `limit`. A late one holds no databases, so it is only logged.
+    pub(crate) fn join_watchers(&self, limit: Duration) -> bool {
+        let group = lock(&self.state).watchers.take();
+        group.is_none_or(|group| group.join_within(limit))
+    }
+
+    /// The sources there are now: the states, the inboxes and the roots follow them. A choice of folders that changed
+    /// counts from `now`. A removed source loses its scan, and the clean-up is asked for.
     pub(crate) fn set_sources(&self, sources: Vec<WatchedSource>, now: Instant) {
+        // Before any lock. Making a root touches no disk, and a source that stays keeps the one it has.
+        let roots: Vec<Arc<dyn SourceRoot>> = sources
+            .iter()
+            .map(|one| (self.make_root)(&one.source))
+            .collect();
         {
             let ids: Vec<SourceId> = sources.iter().map(|one| one.source.id).collect();
             let mut states = lock(&self.states);
@@ -171,21 +210,27 @@ impl Workers {
                 .into_iter()
                 .partition(|old| sources.iter().any(|one| one.source.id == old.id));
             let mut stay = Vec::new();
-            for one in sources {
+            for (one, root) in sources.into_iter().zip(roots) {
                 let id = one.source.id;
                 match watched.iter().find(|old| old.id == id) {
                     Some(old) => stay.push((Arc::clone(&old.inbox), one.folders)),
                     None => watched.push(Watched {
                         id,
                         inbox: Arc::new(WatchInbox::new(id, one.folders)),
+                        root,
                     }),
                 }
             }
             state.watched = watched;
             (removed, stay)
         };
-        for one in removed {
+        for one in &removed {
             one.inbox.stop();
+            self.scans.forget(one.id);
+        }
+        // After the scans were ended: the clean-up runs on their thread, so it takes what they still wrote.
+        if !removed.is_empty() {
+            self.scans.ask_clean_up();
         }
         for (inbox, folders) in stay {
             inbox.set_left_out(folders, now);
@@ -206,6 +251,19 @@ impl Workers {
             .iter()
             .find(|one| one.id == source)
             .map(|one| Arc::clone(&one.inbox))
+    }
+
+    /// The root of `source`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "koma-scan, in the next commit, asks for it")
+    )]
+    pub(crate) fn root(&self, source: SourceId) -> Option<Arc<dyn SourceRoot>> {
+        lock(&self.state)
+            .watched
+            .iter()
+            .find(|one| one.id == source)
+            .map(|one| Arc::clone(&one.root))
     }
 
     /// Gives the states of the sources at `now` to the outbox, which drops what is equal or older.
