@@ -147,11 +147,18 @@ Koma finds the films and shows in it and brings their artwork and details here."
   the next scan." Local images become artwork only when they have a recognised artwork name (design doc §8.4).
 
 ### 2.4 Library (from ⋯ → Manage library, or the Library tile)
-"Last updated today at 09:12"; three stat panels (counts in `type-stat`, brass) for Films, Episodes, Other videos;
+"Last updated 2026-12-30 09:12 UTC" (omitted before the first scan); three stat panels (counts in `type-stat`, brass)
+for Films, Episodes, Other videos;
 when Koma is not sure about titles, a row "4 titles need review" ("Koma is not sure which titles these are") that opens the list
-(row wording and place **[Call]**);
-one group per source with a check row per folder (include in library); a "Show Library on Home" check row;
-primary **Scan for changes** (bulb spinner while scanning, then a toast) and ghost **Refresh metadata** (confirm sheet).
+(plain non-interactive text until the review page is built; hidden when the count is 0; row wording and place **[Call]**);
+one group per source with a check row per folder (include in library, including left-out folders with no files);
+a "Show Library on Home" check row (added with Home customisation);
+primary **Scan for changes** (bulb spinner while any scan runs or a requested connected source has not finished; never while
+a scan is stuck; away or empty sources do not hold it; when no source is connected a toast says so at once) and ghost
+**Refresh metadata** (confirm sheet). After a scan finishes, a toast reports files rather than films:
+"Scan finished: 3 new files, 1 missing", "Scan finished: nothing new", "Scan finished: could not read everything" when
+incomplete, "Travel drive does not answer" when away, or "Travel drive cannot be read right now" when unavailable while
+still connected.
 
 **Titles that need review** (a page of its own, pushed **[Call]**): the titles of which Koma is not sure, and those with a clear name for
 which a search found nothing **[Call]**; one that was not searched yet, as in offline mode, is not listed. Header "REVIEW" with the count, then a row per title: the title and year from the file name,
@@ -206,7 +213,8 @@ grouped rows (title, one-line explanation, control on the right).
 - **Library:** sources with status, scan schedule, local artwork names only, Add files, Manage library.
 - **Metadata:** language, provider keys (built-in TMDB and Fanart.tv keys unless the user adds one, MDBList with the user's own; keys stored in the
   system keychain), and an **Offline mode** switch:
-  "Stops every request to online services. Your own folders and servers keep working." (place and wording **[Call]**)
+  "Stops every request to online services. Your own folders and servers keep working." (place and wording **[Call]**;
+  the only category and row shown until later pull requests add the rest)
 - **Keyboard and gamepad:** the shortcut list (§6).
 - **About:** KOMA mark, version, MIT licence, "Koma never sends usage data anywhere…", Slint's **AboutSlint**
   widget, **Third-party notices** ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md), [ADR-0018](../adr/0018-no-telemetry.md)).
@@ -263,10 +271,13 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
 1. **Add files** (920 × 640, two panes). Left: "Add files", From a URL, Downloads, Saved shares (each source),
    **Add a source** (selected), storage bar "412 GB available on this computer". Right: "Add a source" — "Koma reads
    your videos where they are. Nothing is copied." — groups: On this computer (Folder, External drive), Network
-   shares (SMB, NFS, WebDAV, SFTP, FTP), Media servers (Jellyfin, Emby, Plex, UPnP/DLNA), Cloud services. Picking
-   one slides in its form (`motion-sheet-level`): name, address, user name, password, Remember password (system
-   keychain), **Cancel**/**Connect**; while connecting, a bulb spinner and "Connecting to nas.local…"; on success
-   the sheet closes and a toast says "Living room NAS added. Scanning 118 items."
+   shares (SMB, NFS, WebDAV, SFTP, FTP), Media servers (Jellyfin, Emby, Plex, UPnP/DLNA), Cloud services. Choosing
+   **Folder** opens the system folder dialog; then a form asks for a non-empty editable **Name** (pre-filled from the
+   folder name), shows the read-only path, and offers **Cancel** and **Add**. On success the sheet closes and a toast
+   says "Films added. Looking for videos." Where no folder dialog exists, "Koma can’t add folders on this system yet."
+   stands in place of **Folder**. Picking a network share slides in its form (`motion-sheet-level`): name, address,
+   user name, password, Remember password (system keychain), **Cancel**/**Connect**; while connecting, a bulb spinner
+   and "Connecting to nas.local…"; on success the sheet closes and a toast says "Living room NAS added. Looking for videos."
 2. **Edit Home** (560 wide): "On Home" rows with a red remove button, a show/hide switch and a drag handle
    (drag to reorder); "More rows" with green add buttons; full-width **Reset to default**. Home updates live.
 3. **Search metadata** (from the item menu, or from a title that needs review, §2.4): file path, search field with the title and a language select,

@@ -1,5 +1,6 @@
 import { Easing, Elevation, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
 import { Control } from "control.slint";
+import { Spinner } from "bulbs.slint";
 import { Icon } from "icon.slint";
 import { Label } from "label.slint";
 import { TooltipArea } from "tooltip-area.slint";
@@ -16,6 +17,7 @@ export component Button inherits Control {
     in property <string> text;
     in property <image> icon;
     in property <bool> small;
+    in property <bool> busy;
     property <color> ink: root.kind == ButtonKind.primary ? Palette.on-accent : root.kind == ButtonKind.danger ? Palette.on-negative : Palette.text-primary;
     property <color> fill: root.kind == ButtonKind.primary ? (root.hovered ? Palette.accent-hover : Palette.accent)
         : root.kind == ButtonKind.danger ? Palette.negative
@@ -43,7 +45,17 @@ export component Button inherits Control {
         padding-right: self.padding-left;
         spacing: root.small ? Space.button-gap-small : Space.button-gap;
         alignment: center;
-        if root.icon.width > 0: VerticalLayout {
+        if root.busy: VerticalLayout {
+            alignment: center;
+            Spinner {
+                label: root.text;
+                lit-color: root.ink;
+                off-color: root.kind == ButtonKind.primary ? Palette.bulb-off-on-accent
+                    : root.kind == ButtonKind.danger ? Palette.bulb-off-on-negative
+                    : Palette.bulb-off;
+            }
+        }
+        if !root.busy && root.icon.width > 0: VerticalLayout {
             alignment: center;
             Icon {
                 size: root.small ? Size.icon-button-label-small : Size.icon-button-label;

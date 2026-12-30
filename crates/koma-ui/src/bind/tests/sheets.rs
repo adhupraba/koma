@@ -312,3 +312,142 @@ fn every_way_to_close_the_notice_counts_as_seen() {
         assert_eq!(owner.stage.sheets(), [], "way {way}");
     }
 }
+
+fn find_role(stage: &Stage, label: &str, role: AccessibleRole) -> ElementHandle {
+    ElementHandle::find_by_accessible_label(&stage.window, label)
+        .find(|element| element.accessible_role() == Some(role))
+        .unwrap_or_else(|| panic!("no element {label} with role {role:?}"))
+}
+
+#[test]
+fn a_library_check_box_keeps_its_binding_across_a_failed_save() {
+    use crate::data::{LibraryData, SourceKind, SourceTile};
+    use crate::library::{LibraryIntent, LibraryPage};
+    use crate::nav::Route;
+    use koma_core::{SourceFolder, VPath};
+
+    let stage = Stage::new();
+    let strings = Rc::new(Strings::english());
+    show_strings(&stage.window, &strings);
+    let lib_page = Rc::new(RefCell::new(LibraryPage::new(1)));
+    let lib_data = LibraryData {
+        visit: 1,
+        films: 3,
+        episodes: 7,
+        others: 2,
+        review: 1,
+        updated: None,
+        sources: vec![SourceTile {
+            id: SourceId(1),
+            kind: SourceKind::Local,
+            name: "Films".to_owned(),
+            items: 3,
+        }],
+        folders: vec![SourceFolder {
+            path: VPath::new(SourceId(1), "Movies").unwrap(),
+            included: false,
+            favourite: false,
+        }],
+    };
+    lib_page.borrow_mut().data(lib_data.clone());
+    let (lib_view, _) = lib_page.borrow_mut().show(&strings, None);
+    show_library(&stage.window, &lib_view);
+    let page_cb = lib_page.clone();
+    let win_cb = stage.window.as_weak();
+    let strings_cb = strings.clone();
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let intents_cb = intents.clone();
+    ui::LibraryBridge::get(&stage.window).on_chosen(move |_, node| {
+        if let Some(intent) = page_cb.borrow_mut().chosen(&node) {
+            intents_cb.borrow_mut().push(intent);
+        }
+        if let Some(win) = win_cb.upgrade() {
+            let (view, _) = page_cb.borrow_mut().show(&strings_cb, None);
+            show_library(&win, &view);
+        }
+    });
+    stage.bridge.update(|shell, now| {
+        shell.open_tab(Tab::Files, now);
+        shell.open_page(Route::Library, now);
+    });
+    stage.settle();
+    stage.pass(300);
+
+    let check = find_role(&stage, "Movies", AccessibleRole::Checkbox);
+    assert_eq!(check.accessible_checked(), Some(false));
+    check.invoke_accessible_default_action();
+    stage.settle();
+    assert_eq!(
+        intents.take(),
+        [LibraryIntent::IncludeFolder {
+            folder: VPath::new(SourceId(1), "Movies").unwrap(),
+            included: true,
+        }]
+    );
+    // `show_library` replaces the list model, so re-query the rebuilt CheckBox element.
+    assert_eq!(
+        find_role(&stage, "Movies", AccessibleRole::Checkbox).accessible_checked(),
+        Some(true)
+    );
+
+    // Simulate failed save: koma-store re-sends `included: false`.
+    lib_page.borrow_mut().data(lib_data);
+    let (after_revert, _) = lib_page.borrow_mut().show(&strings, None);
+    show_library(&stage.window, &after_revert);
+    stage.settle();
+    assert_eq!(
+        find_role(&stage, "Movies", AccessibleRole::Checkbox).accessible_checked(),
+        Some(false)
+    );
+}
+
+#[test]
+fn the_settings_switch_keeps_its_binding_across_a_failed_save() {
+    use crate::data::SettingsData;
+    use crate::nav::Route;
+    use crate::settings::{SettingsIntent, SettingsPage};
+
+    let stage = Stage::new();
+    let strings = Strings::english();
+    show_strings(&stage.window, &strings);
+    let settings = Rc::new(RefCell::new(SettingsPage::new()));
+    settings.borrow_mut().data(SettingsData {
+        offline: false,
+        notice_seen: true,
+    });
+    show_settings(&stage.window, settings.borrow().view());
+    let settings_cb = settings.clone();
+    let win_cb = stage.window.as_weak();
+    let toggles = Rc::new(RefCell::new(Vec::new()));
+    let toggles_cb = toggles.clone();
+    ui::SettingsBridge::get(&stage.window).on_offline_toggled(move |offline| {
+        toggles_cb
+            .borrow_mut()
+            .push(settings_cb.borrow_mut().toggle_offline(offline));
+        if let Some(win) = win_cb.upgrade() {
+            show_settings(&win, settings_cb.borrow().view());
+        }
+    });
+    stage.bridge.update(|shell, now| {
+        shell.open_tab(Tab::Files, now);
+        shell.open_page(Route::Settings, now);
+    });
+    stage.settle();
+    stage.pass(300);
+
+    let switch = find_role(&stage, "Offline mode", AccessibleRole::Switch);
+    assert_eq!(switch.accessible_checked(), Some(false));
+    switch.invoke_accessible_default_action();
+    stage.settle();
+    assert_eq!(toggles.take(), [SettingsIntent::OfflineMode(true)]);
+    assert_eq!(switch.accessible_checked(), Some(true));
+
+    // Simulate failed save: koma-store re-sends `offline: false`.
+    settings.borrow_mut().data(SettingsData {
+        offline: false,
+        notice_seen: true,
+    });
+    show_settings(&stage.window, settings.borrow().view());
+    stage.settle();
+    assert_eq!(switch.accessible_checked(), Some(false));
+}

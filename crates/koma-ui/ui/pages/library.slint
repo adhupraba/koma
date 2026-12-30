@@ -1,0 +1,213 @@
+// The Library page (UI spec §2.4).
+import { Button, ButtonKind } from "../components/button.slint";
+import { CheckBox } from "../components/check-box.slint";
+import { Icon } from "../components/icon.slint";
+import { Label } from "../components/label.slint";
+import { Strings } from "../strings.slint";
+import { Hairline } from "../theme/hairline.slint";
+import { Icons, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { LibraryBridge } from "bridge.slint";
+
+component StatPanel inherits Rectangle {
+    in property <string> value;
+    in property <string> caption;
+    horizontal-stretch: 1;
+    max-width: Size.stat-width;
+    background: Palette.surface-group;
+    border-radius: Radius.panel;
+    border-width: Size.hairline;
+    border-color: Palette.line;
+
+    VerticalLayout {
+        padding-left: Space.stat-inset-x;
+        padding-right: Space.stat-inset-x;
+        padding-top: Space.stat-inset-y;
+        padding-bottom: Space.stat-inset-y;
+        spacing: Space.list-line-gap;
+        Label {
+            style: Type.stat;
+            text: root.value;
+            color: Palette.accent;
+        }
+        Label {
+            style: Type.label;
+            text: root.caption;
+            color: Palette.text-secondary;
+        }
+    }
+}
+
+export component LibraryScreen inherits VerticalLayout {
+    in property <int> scope;
+    alignment: start;
+    padding-top: Space.page-top;
+    padding-left: Space.page-inset;
+    padding-right: Space.page-inset;
+    padding-bottom: Space.page-bottom;
+    spacing: Space.page-head-gap;
+
+    HorizontalLayout {
+        spacing: Space.head-gap;
+        Label {
+            style: Type.page-title;
+            text: Strings.library-title.to-uppercase();
+            color: Palette.text-primary;
+        }
+        if LibraryBridge.library.updated != "": VerticalLayout {
+            alignment: end;
+            padding-bottom: Space.card-gap;
+            Label {
+                style: Type.meta;
+                text: LibraryBridge.library.updated;
+                color: Palette.text-secondary;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Space.stat-gap;
+        alignment: start;
+        StatPanel {
+            value: LibraryBridge.library.films;
+            caption: Strings.library-films;
+        }
+        StatPanel {
+            value: LibraryBridge.library.episodes;
+            caption: Strings.library-episodes;
+        }
+        StatPanel {
+            value: LibraryBridge.library.others;
+            caption: Strings.library-others;
+        }
+    }
+
+    if LibraryBridge.library.show-review: Rectangle {
+        max-width: Size.group-width;
+        background: Palette.surface-group;
+        border-radius: Radius.panel;
+        border-width: Size.hairline;
+        border-color: Palette.line;
+
+        HorizontalLayout {
+            min-height: Size.opt-height;
+            padding-left: Space.opt-inset-x;
+            padding-right: Space.opt-inset-x;
+            padding-top: Space.opt-inset-y;
+            padding-bottom: Space.opt-inset-y;
+            spacing: Space.opt-gap;
+            VerticalLayout {
+                width: Size.opt-icon-column;
+                alignment: center;
+                Icon {
+                    size: Size.icon-opt;
+                    source: Icons.info;
+                    color: Palette.accent;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: Space.list-line-gap;
+                Label {
+                    style: Type.card-title;
+                    text: LibraryBridge.library.review;
+                    color: Palette.text-primary;
+                }
+                Label {
+                    style: Type.card-subtitle;
+                    text: Strings.library-review-body;
+                    color: Palette.text-secondary;
+                }
+            }
+        }
+    }
+
+    for group in LibraryBridge.library.groups: Rectangle {
+        max-width: Size.group-width;
+        background: Palette.surface-group;
+        border-radius: Radius.panel;
+        border-width: Size.hairline;
+        border-color: Palette.line;
+
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: Space.opt-inset-x;
+                padding-right: Space.opt-inset-x;
+                padding-top: Space.opt-inset-y;
+                padding-bottom: Space.list-head-gap;
+                Label {
+                    style: Type.group-title;
+                    text: group.name;
+                    color: Palette.text-primary;
+                }
+            }
+            for folder in group.folders: VerticalLayout {
+                Hairline { }
+                HorizontalLayout {
+                    min-height: Size.opt-height;
+                    padding-left: Space.opt-inset-x;
+                    padding-right: Space.opt-inset-x;
+                    padding-top: Space.opt-inset-y;
+                    padding-bottom: Space.opt-inset-y;
+                    spacing: Space.opt-gap;
+                    VerticalLayout {
+                        width: Size.opt-icon-column;
+                        alignment: center;
+                        Icon {
+                            size: Size.icon-opt;
+                            source: Icons.folder-simple;
+                            color: Palette.text-secondary;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Label {
+                            style: Type.card-title;
+                            text: folder.name;
+                            color: Palette.text-primary;
+                            overflow: elide;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CheckBox {
+                            scope: root.scope;
+                            node: folder.node;
+                            label: folder.name;
+                            checked: folder.included;
+                            controlled: true;
+                            toggled(_) => {
+                                LibraryBridge.chosen(root.scope, folder.node);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Space.lib-actions-gap;
+        alignment: start;
+        Button {
+            kind: ButtonKind.primary;
+            scope: root.scope;
+            node: "library-scan";
+            text: LibraryBridge.library.scanning ? Strings.library-scanning : Strings.library-scan;
+            icon: Icons.arrow-clockwise-bold;
+            busy: LibraryBridge.library.scanning;
+            clicked => {
+                LibraryBridge.chosen(root.scope, self.node);
+            }
+        }
+        Button {
+            kind: ButtonKind.ghost;
+            scope: root.scope;
+            node: "library-refresh";
+            text: Strings.library-refresh;
+            clicked => {
+                LibraryBridge.chosen(root.scope, self.node);
+            }
+        }
+    }
+}

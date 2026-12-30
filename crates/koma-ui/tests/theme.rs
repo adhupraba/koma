@@ -1147,3 +1147,42 @@ fn the_added_timings_follow_reduced_motion() {
     assert_eq!(added_timings(&motion), [0; 9]);
     assert_eq!(kept(&motion), (4000, 600));
 }
+
+#[test]
+fn library_add_files_and_settings_tokens_match_spec() {
+    let probe = probe();
+    let palette = probe.global::<Palette>();
+    assert_eq!(palette.get_surface_group(), colour(0xF4_E9D8, 3.0));
+    assert_eq!(palette.get_accent_tint(), colour(0xE8_B04B, 12.0));
+    assert_eq!(palette.get_bulb_off_on_accent(), colour(0x2A_1408, 22.0));
+    assert_eq!(palette.get_bulb_off_on_negative(), colour(0x2A_0D08, 22.0));
+
+    let size = probe.global::<Size>();
+    assert!(close(size.get_sheet_add_files_width(), 560.0));
+    assert!(close(size.get_stat_width(), 300.0));
+    assert!(close(size.get_group_width(), 900.0));
+    assert!(close(size.get_opt_height(), 60.0));
+    assert!(close(size.get_opt_icon_column(), 28.0));
+    assert!(close(size.get_icon_opt(), 22.0));
+    assert!(close(size.get_settings_cats_width(), 240.0));
+    assert!(close(size.get_settings_cat_height(), 44.0));
+    assert!(close(size.get_settings_pane_width(), 880.0));
+
+    let space = probe.global::<Space>();
+    assert!(close(space.get_stat_inset_x(), 24.0));
+    assert!(close(space.get_stat_inset_y(), 22.0));
+    assert!(close(space.get_stat_gap(), 18.0));
+    assert!(close(space.get_opt_inset_x(), 20.0));
+    assert!(close(space.get_opt_inset_y(), 14.0));
+    assert!(close(space.get_opt_gap(), 16.0));
+    assert!(close(space.get_lib_actions_gap(), 12.0));
+    assert!(close(space.get_settings_top(), 88.0));
+    assert!(close(space.get_settings_gap(), 40.0));
+
+    let group_title = probe.global::<Type>().get_group_title();
+    assert_style(
+        "group-title",
+        &group_title,
+        (DISPLAY, 22.0, 700, 1.0, 0.0, false),
+    );
+}

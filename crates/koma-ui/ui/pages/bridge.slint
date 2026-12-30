@@ -58,3 +58,35 @@ export global FilesBridge {
     // An element of one of these pages was chosen.
     callback chosen(scope: int, node: string);
 }
+
+export struct LibraryFolderCell {
+    node: string,
+    name: string,
+    included: bool,
+}
+
+export struct LibraryGroupCell {
+    name: string,
+    folders: [LibraryFolderCell],
+}
+
+export struct LibraryState {
+    updated: string,
+    films: string,
+    episodes: string,
+    others: string,
+    review: string,
+    show-review: bool,
+    scanning: bool,
+    groups: [LibraryGroupCell],
+}
+
+export global LibraryBridge {
+    in property <LibraryState> library;
+    callback chosen(scope: int, node: string);
+}
+
+export global SettingsBridge {
+    in property <bool> offline;
+    callback offline-toggled(offline: bool);
+}

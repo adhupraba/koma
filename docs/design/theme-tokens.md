@@ -39,6 +39,8 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `on-negative` | #2A0D08 | — | text on `negative` fills |
 | `on-negative-caption` | #FFFFFF | — | the icon of the flat close button on its `negative` hover fill |
 | `bulb-off` | `accent` @ 18% | `--bulb-off` | unlit bulbs |
+| `bulb-off-on-accent` | `on-accent` @ 22% | — | unlit bulbs in a spinner on `accent` fills |
+| `bulb-off-on-negative` | `on-negative` @ 22% | — | unlit bulbs in a spinner on `negative` fills |
 | `positive` | #86BE84 | `--go` | add buttons (Edit Home) |
 | `negative` | #E2705F | `--stop` | remove, destructive actions, close caption hover |
 | `subtitle-white` | #FFFFFF | `--subtitle-white` | player subtitle text, White (spec §6.5) |
@@ -226,6 +228,11 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
 | `sheet-dialog-width` | 480 | confirmation, first-start notice and database recovery sheets |
+| `sheet-add-files-width` | 560 | local Add files sheet |
+| `stat-width`, `stat-inset`, `stat-gap` | 300 max, 24 × 22, 18 | Library stat panels |
+| `group-width`, `opt-height`, `opt-icon-column`, `icon-opt`, `opt-inset`, `opt-gap` | 900 max, 60 min, 28, 22, 20 × 14, 16 | grouped option rows on Library and Settings |
+| `lib-actions-gap` | 12 | between Scan for changes and Refresh metadata |
+| `settings-cats-width`, `settings-cat-height`, `settings-pane-width`, `settings-top`, `settings-gap` | 240, 44, 880 max, 88, 40 | Settings layout |
 | `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
 | `scroll-bar-reach`, `scroll-bar-length-min` | 14, 32 | how far from the edge the pointer gets the bar; the least length of its thumb |
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |

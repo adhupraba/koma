@@ -115,3 +115,53 @@ folder-no-answer-title = No answer from the disk
 folder-no-answer-body = Koma could not read this folder. Go back and open it again to try once more.
 toast-still-away = { $name } is still not connected
 toast-still-empty = Koma still finds no files in { $name }
+library-title = Library
+library-films = Films
+library-episodes = Episodes
+library-others = Other videos
+library-review-body = Koma is not sure which titles these are
+library-scan = Scan for changes
+library-scanning = Scanning
+library-refresh = Refresh metadata
+library-updated = Last updated { $time }
+library-review-count =
+    { $count ->
+        [one] { $count } title needs review
+       *[other] { $count } titles need review
+    }
+library-no-connected = No source is connected
+toast-scan-nothing-new = Scan finished: nothing new
+toast-scan-incomplete = Scan finished: could not read everything
+toast-scan-new =
+    { $count ->
+        [one] Scan finished: { $count } new file
+       *[other] Scan finished: { $count } new files
+    }
+toast-scan-missing =
+    { $count ->
+        [one] Scan finished: { $count } missing
+       *[other] Scan finished: { $count } missing
+    }
+toast-scan-new-missing =
+    { $added ->
+        [one] Scan finished: { $added } new file, { $missing } missing
+       *[other] Scan finished: { $added } new files, { $missing } missing
+    }
+toast-scan-away = { $name } does not answer
+toast-scan-unreadable = { $name } cannot be read right now
+add-files-title = Add files
+add-files-heading = Add a source
+add-files-body = Koma reads your videos where they are. Nothing is copied.
+add-files-local-group = On this computer
+add-files-folder = Folder
+add-files-unavailable = Koma can’t add folders on this system yet.
+add-files-name = Name
+add-files-path = Path
+add-files-name-required = Enter a name for this source.
+add-files-cancel = Cancel
+add-files-add = Add
+toast-source-added = { $name } added. Looking for videos.
+settings-title = Settings
+settings-metadata = Metadata
+settings-offline = Offline mode
+settings-offline-body = Stops every request to online services. Your own folders and servers keep working.

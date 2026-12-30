@@ -1,0 +1,159 @@
+// The Add files sheet (UI spec §3.1).
+import { ButtonKind } from "../components/button.slint";
+import { Control } from "../components/control.slint";
+import { Field } from "../components/field.slint";
+import { Icon } from "../components/icon.slint";
+import { Label } from "../components/label.slint";
+import { Strings } from "../strings.slint";
+import { Icons, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { SheetState } from "bridge.slint";
+import { Sheet } from "sheet.slint";
+
+export global AddFilesBridge {
+    // 0 is Choose, 1 is Name.
+    in property <int> step;
+    in property <bool> can-pick;
+    in property <bool> picking;
+    in property <string> name;
+    in property <string> path;
+    in property <bool> invalid-name;
+    callback choose-folder();
+    callback name-edited(name: string);
+    // 0 is Cancel, 1 is Add (also emitted on Field.accepted).
+    callback acted(index: int);
+}
+
+export component AddFilesSheet inherits Sheet {
+    title: Strings.add-files-title;
+    sheet-width: Size.sheet-add-files-width;
+    actions: AddFilesBridge.step == 1 ? [
+        { text: Strings.add-files-cancel, kind: ButtonKind.ghost },
+        { text: Strings.add-files-add, kind: ButtonKind.primary },
+    ] : [];
+    acted(index) => {
+        AddFilesBridge.acted(index);
+    }
+
+    if AddFilesBridge.step == 0: VerticalLayout {
+        spacing: Space.section-gap;
+        VerticalLayout {
+            spacing: Space.list-line-gap;
+            Label {
+                style: Type.pane-title;
+                text: Strings.add-files-heading;
+                color: Palette.text-primary;
+            }
+            Label {
+                style: Type.body;
+                text: Strings.add-files-body;
+                color: Palette.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            spacing: Space.list-head-gap;
+            Label {
+                style: Type.label;
+                text: Strings.add-files-local-group;
+                color: Palette.text-secondary;
+            }
+            if AddFilesBridge.can-pick: Control {
+                scope: root.sheet.scope;
+                node: "add-files-folder";
+                enabled: !AddFilesBridge.picking;
+                accessible-role: button;
+                accessible-label: Strings.add-files-folder;
+                min-height: Size.opt-height;
+                border-radius: Radius.panel;
+                ring-radius: Radius.panel;
+                border-width: Size.hairline;
+                border-color: Palette.line;
+                background: self.hovered ? Palette.surface-hover-row : Palette.surface-group;
+                clicked => {
+                    AddFilesBridge.choose-folder();
+                }
+                HorizontalLayout {
+                    padding-left: Space.opt-inset-x;
+                    padding-right: Space.opt-inset-x;
+                    padding-top: Space.opt-inset-y;
+                    padding-bottom: Space.opt-inset-y;
+                    spacing: Space.opt-gap;
+                    VerticalLayout {
+                        width: Size.opt-icon-column;
+                        alignment: center;
+                        Icon {
+                            size: Size.icon-opt;
+                            source: Icons.folder-simple;
+                            color: Palette.text-primary;
+                        }
+                    }
+                    Label {
+                        horizontal-stretch: 1;
+                        style: Type.card-title;
+                        text: Strings.add-files-folder;
+                        color: Palette.text-primary;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            size: Size.icon-caret;
+                            source: Icons.caret-right;
+                            color: Palette.text-secondary;
+                        }
+                    }
+                }
+            }
+            if !AddFilesBridge.can-pick: Label {
+                style: Type.body;
+                text: Strings.add-files-unavailable;
+                color: Palette.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if AddFilesBridge.step == 1: VerticalLayout {
+        spacing: Space.section-gap;
+        VerticalLayout {
+            spacing: Space.list-head-gap;
+            Label {
+                style: Type.label;
+                text: Strings.add-files-name;
+                color: Palette.text-secondary;
+            }
+            Field {
+                scope: root.sheet.scope;
+                node: "add-files-name";
+                label: Strings.add-files-name;
+                text: AddFilesBridge.name;
+                edited(text) => {
+                    AddFilesBridge.name-edited(text);
+                }
+                accepted(_) => {
+                    AddFilesBridge.acted(1);
+                }
+            }
+            if AddFilesBridge.invalid-name: Label {
+                style: Type.card-subtitle;
+                text: Strings.add-files-name-required;
+                color: Palette.negative;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            spacing: Space.list-head-gap;
+            Label {
+                style: Type.label;
+                text: Strings.add-files-path;
+                color: Palette.text-secondary;
+            }
+            Label {
+                style: Type.body;
+                text: AddFilesBridge.path;
+                color: Palette.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

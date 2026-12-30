@@ -117,6 +117,19 @@ pub fn format_utc_date(time: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// Formats `time` as a UTC timestamp `YYYY-MM-DD HH:MM UTC`, clamping pre-epoch times to `1970-01-01 00:00 UTC`.
+#[must_use]
+pub fn format_utc_datetime(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let days = i64::try_from(seconds / 86_400).unwrap_or(i64::MAX);
+    let (year, month, day) = civil_from_days(days);
+    let hour = (seconds % 86_400) / 3_600;
+    let minute = (seconds % 3_600) / 60;
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
 /// Formats the toast shown after restoring backup `number` made at `made`.
 #[must_use]
 pub fn format_restored_toast(strings: &Strings, number: u32, made: SystemTime) -> String {

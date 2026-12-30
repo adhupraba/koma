@@ -1,6 +1,7 @@
-// The sheet that a name stands for, among those that ask or tell something. The names are CONFIRM_SHEET and
-// NOTICE_SHEET in Rust.
+// The sheet that a name stands for, among those that ask, tell or add something. The names are CONFIRM_SHEET,
+// NOTICE_SHEET and ADD_FILES_SHEET in Rust.
 import { SheetState } from "bridge.slint";
+import { AddFilesSheet } from "add-files.slint";
 import { ConfirmSheet } from "confirm.slint";
 import { NoticeSheet } from "notice.slint";
 
@@ -12,6 +13,11 @@ export component Dialogs inherits Rectangle {
         sheet: root.sheet;
     }
     if root.sheet.name == "notice": NoticeSheet {
+        width: 100%;
+        height: 100%;
+        sheet: root.sheet;
+    }
+    if root.sheet.name == "add-files": AddFilesSheet {
         width: 100%;
         height: 100%;
         sheet: root.sheet;

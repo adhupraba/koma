@@ -11,6 +11,7 @@ export global Palette {
     // Of a tile without a picture, as of a source or folder.
     out property <brush> tile-fill: @linear-gradient(160deg, root.velvet-raised 0%, root.velvet 100%);
     out property <color> surface-control: root.text-primary.with-alpha(6%);
+    out property <color> surface-group: root.text-primary.with-alpha(3%);
     out property <color> surface-ghost: root.text-primary.with-alpha(8%);
     // Hover fills, 5 to 14 % by element as in the mock-up.
     out property <color> surface-hover-row: root.text-primary.with-alpha(5%);
@@ -40,10 +41,13 @@ export global Palette {
 
     // Accent and states
     out property <color> accent: #E8B04B;
+    out property <color> accent-tint: root.accent.with-alpha(12%);
     out property <color> accent-hover: #F0BE60;
     out property <color> accent-deep: #B9852C;
     out property <color> on-accent: #2A1408;
     out property <color> bulb-off: root.accent.with-alpha(18%);
+    out property <color> bulb-off-on-accent: root.on-accent.with-alpha(22%);
+    out property <color> bulb-off-on-negative: root.on-negative.with-alpha(22%);
     out property <color> positive: #86BE84;
     out property <color> negative: #E2705F;
     out property <color> on-negative: #2A0D08;

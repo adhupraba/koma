@@ -11,7 +11,7 @@
 #![deny(unsafe_code)]
 
 #[path = "../src/bind.rs"]
-#[allow(dead_code)] // gallery uses a subset of bind's public helpers
+#[allow(dead_code, unused_imports)] // gallery uses a subset of bind's public helpers
 mod bind;
 #[path = "gallery/files.rs"]
 mod demo;
@@ -20,8 +20,8 @@ mod measure;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
 use koma_ui::{
-    chrome, confirm, files, focus, input, nav, notice, overlay, pages, restore, scroll, shell,
-    strings,
+    add_files, chrome, confirm, files, focus, input, library, nav, notice, overlay, pages, restore,
+    scroll, settings, shell, strings,
 };
 
 use bind::{Bridge, show_confirm, show_strings, show_window_buttons};
