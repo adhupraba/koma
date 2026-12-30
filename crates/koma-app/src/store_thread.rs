@@ -93,6 +93,8 @@ pub struct StoreInbox {
 }
 
 #[derive(Default)]
+// Each flag is a message of its own, and any number of them can be set at once.
+#[allow(clippy::struct_excessive_bools)]
 struct Slots {
     /// At most [`MOST_CHANGES`].
     changes: VecDeque<Change>,
@@ -103,6 +105,8 @@ struct Slots {
     /// A change was refused.
     lost: bool,
     finishing: bool,
+    /// A step is asked for although nothing came.
+    nudged: bool,
     /// Lets a test tell that the thread waits for news.
     #[cfg(test)]
     asleep: bool,
@@ -149,6 +153,12 @@ impl StoreInbox {
         self.news.notify_one();
     }
 
+    /// Lets the thread take a step although nothing came.
+    pub(crate) fn nudge(&self) {
+        self.lock().nudged = true;
+        self.news.notify_one();
+    }
+
     /// The view that is on the screen, with the number of the visit. A newer one of the same kind replaces it.
     pub fn show(&self, view: View, visit: u64) {
         replace_or_push(&mut self.lock().due, view, visit);
@@ -173,6 +183,9 @@ impl StoreInbox {
                 let (view, visit) = slots.due.remove(0);
                 replace_or_push(&mut slots.shown, view.clone(), visit);
                 return Work::View(view, visit);
+            }
+            if mem::take(&mut slots.nudged) {
+                return Work::Idle;
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -275,6 +288,8 @@ struct Store {
     rest: Duration,
     /// Of the last read, for the name of a removed one.
     sources: Vec<Source>,
+    /// Sources that were added and are not watched yet: each is scanned once it is.
+    added: Vec<SourceId>,
     settings_due: bool,
     sources_due: bool,
     /// Read everything again after a rest without news: a view could not be read, or a step panicked.
@@ -292,6 +307,7 @@ impl Store {
             workers,
             rest,
             sources: Vec::new(),
+            added: Vec::new(),
             settings_due: true,
             sources_due: true,
             read_again: false,
@@ -328,6 +344,8 @@ impl Store {
         if mem::take(&mut self.sources_due) {
             self.read_sources();
         }
+        // Here, because this thread has the databases.
+        self.workers.start_threads(&self.databases);
         // A look that hangs shows here, without anyone telling it. Publishing is the one thing that each step does, so
         // after a panic it waits its turn, lest it panic again and again without a rest.
         if !mem::take(&mut self.panicked) {
@@ -381,6 +399,9 @@ impl Store {
             Ok(watched) => {
                 self.sources = watched.iter().map(|one| one.source.clone()).collect();
                 self.workers.set_sources(watched, Instant::now());
+                for id in mem::take(&mut self.added) {
+                    self.workers.scan(Some(id));
+                }
             }
             Err(error) => {
                 self.log(&error);
@@ -426,8 +447,9 @@ impl Store {
     fn apply(&mut self, change: Change) -> Result<Option<Message>, DbError> {
         let user = self.databases.user();
         match change {
-            Change::AddSource { name, root } => user.add_source(&name, &root).map(|_| {
+            Change::AddSource { name, root } => user.add_source(&name, &root).map(|id| {
                 self.sources_due = true;
+                self.added.push(id);
                 Some(Message::SourceAdded(name))
             }),
             Change::RemoveSource(id) => user.remove_source(id).map(|()| {
@@ -621,4 +643,4 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

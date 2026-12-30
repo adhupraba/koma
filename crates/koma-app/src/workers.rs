@@ -1,7 +1,8 @@
 //! What the worker threads of Koma share, and who starts and ends them.
 //!
-//! So far there is one thread, `koma-store`. The inboxes of the watch threads are here already, so that a wish for a
-//! listing has its place; the threads that wait on them come with pull request 7d.
+//! `koma-store` does what the user changed and reads the pages, and starts `koma-scan`, which scans the sources. The
+//! inboxes of the watch threads are here already, so that a wish for a listing has its place. The threads that wait on
+//! them are not there yet, so no source becomes Connected and nothing is scanned.
 #![forbid(unsafe_code)]
 
 use std::io;
@@ -14,12 +15,12 @@ use std::time::{Duration, Instant};
 use koma_core::{Source, SourceFolder, SourceId};
 use koma_db::Databases;
 use koma_library::source_states::SourceStates;
-use koma_library::watch::{ListWish, WatchInbox};
+use koma_library::watch::{ListWish, WatchAction, WatchInbox};
 
 use crate::damage::mark_damaged;
 use crate::online::Online;
 use crate::outbox::{Message, Outbox};
-use crate::scan_thread::ScanInbox;
+use crate::scan_thread::{self, ScanInbox};
 use crate::source_root::{SourceMaker, SourceRoot};
 use crate::store_thread::{self, StoreInbox};
 use crate::threads::ThreadGroup;
@@ -56,7 +57,11 @@ pub struct Workers {
 struct State {
     /// Set once: no thread starts and no inbox is made after it.
     stopping: bool,
+    /// The first frame is on the screen: threads that read the folders of the sources may start.
+    may_run: bool,
     store: Option<JoinHandle<()>>,
+    /// `koma-scan` was started. It is not started again after it has ended.
+    scanning: bool,
     /// The threads that write to the databases, besides `koma-store`.
     writers: Option<ThreadGroup>,
     /// The threads of the sources. They write nothing.
@@ -92,9 +97,9 @@ impl Workers {
         }
     }
 
-    /// Notes that a database is damaged, so that the next start checks and repairs, and tells the user once. Any worker
-    /// thread may call it, at any time: it takes no lock of the workers and waits for none. It writes a file, so the
-    /// thread of the interface must not.
+    /// Notes that a database is damaged, so that the next start checks and repairs, tells the user once and ends
+    /// `koma-scan`. Any worker thread may call it, at any time: it only takes the lock of the scan inbox, which is never
+    /// held over anything that waits. It writes a file, so the thread of the interface must not.
     pub fn damaged(&self) {
         // A mark that could not be written is tried again at the next damage.
         if !self.marked.load(Ordering::Relaxed) {
@@ -110,12 +115,70 @@ impl Workers {
             self.outbox
                 .put(|updates| updates.messages.push(Message::Damaged));
         }
+        self.scans.stop();
     }
 
-    /// The first frame is on the screen and both files were checked: `sound` is false when one of them is damaged.
+    /// The first frame is on the screen and both files were checked: `sound` is false when one of them is damaged. From
+    /// now on the threads that read the folders of the sources may start.
     pub fn first_frame_drawn(&self, sound: bool) {
         if !sound {
             self.damaged();
+        }
+        lock(&self.state).may_run = true;
+        // `koma-store` starts the threads, because it has the databases.
+        self.store.nudge();
+    }
+
+    /// Starts `koma-scan` once the first frame was drawn, unless it was started or Koma ends. `koma-store` calls it in
+    /// each step, so that a thread the system refused is tried again.
+    pub(crate) fn start_threads(self: &Arc<Self>, databases: &Arc<Databases>) {
+        // One hold for the flags and the start, so that no thread starts after `stop`.
+        let mut state = lock(&self.state);
+        if !state.may_run || state.stopping || state.scanning {
+            return;
+        }
+        let (databases, workers) = (Arc::clone(databases), Arc::clone(self));
+        let started = state.writers.get_or_insert_with(ThreadGroup::system).start(
+            "koma-scan".to_owned(),
+            Box::new(move || scan_thread::run(databases, workers)),
+        );
+        state.scanning = started.is_ok();
+        drop(state);
+        if let Err(error) = started {
+            let kind = error.kind();
+            tracing::error!(?kind, thread = "koma-scan", "cannot start a thread");
+        }
+    }
+
+    /// The user asks for a scan of `source`, or of each source when it is `None`. `ScanDone` answers when it has ended;
+    /// a source that cannot be used waits until it can. After damage the user is told of the damage again instead.
+    pub(crate) fn scan(&self, source: Option<SourceId>) {
+        let wanted: Vec<SourceId> = {
+            let state = lock(&self.state);
+            if state.stopping {
+                return;
+            }
+            state
+                .watched
+                .iter()
+                .map(|one| one.id)
+                .filter(|&id| source.is_none_or(|wanted| wanted == id))
+                .collect()
+        };
+        if self.told.load(Ordering::Relaxed) {
+            self.outbox
+                .put(|updates| updates.messages.push(Message::Damaged));
+            return;
+        }
+        for id in wanted {
+            self.scans.ask(id, WatchAction::FullRescan, true);
+        }
+    }
+
+    /// Asks the watch thread of `source` to look at its root now.
+    pub(crate) fn look_again(&self, source: SourceId) {
+        if let Some(inbox) = self.inbox(source) {
+            inbox.look_now();
         }
     }
 
@@ -182,6 +245,12 @@ impl Workers {
     pub(crate) fn join_watchers(&self, limit: Duration) -> bool {
         let group = lock(&self.state).watchers.take();
         group.is_none_or(|group| group.join_within(limit))
+    }
+
+    /// Puts `writers` in the place of the threads that the system would start, for a test.
+    #[cfg(test)]
+    pub(crate) fn set_writers(&self, writers: ThreadGroup) {
+        lock(&self.state).writers = Some(writers);
     }
 
     /// The sources there are now: the states, the inboxes and the roots follow them. A choice of folders that changed
@@ -254,10 +323,6 @@ impl Workers {
     }
 
     /// The root of `source`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "koma-scan, in the next commit, asks for it")
-    )]
     pub(crate) fn root(&self, source: SourceId) -> Option<Arc<dyn SourceRoot>> {
         lock(&self.state)
             .watched
