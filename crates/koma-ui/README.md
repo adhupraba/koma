@@ -34,7 +34,9 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `files` — `FilesPage` and `FolderPage`: the view-models of the Files page and of one folder page. They take the
   library's answers (`data`, `listing`, `files`) and the states of the sources in any order and drop what is older;
   `show` gives what to draw and where the focus goes when entries moved, `chosen` what an element asks for
-  (`FilesIntent`), and `due` with `next_wake` the toast that follows "Try again". Time is passed in. `Debug` of
+  (`FilesIntent`). Time is passed in: at `next_wake` the owner calls `due`, which gives the toast that follows "Try
+  again" and ends the wait for a listing (10 s), and shows the page again. The lists of a folder page are made when an
+  answer arrives, not each time it is shown. `FolderView::start` is where the focus goes when the page opens. `Debug` of
   `FilesIntent` has no paths (ADR-0028). Names are drawn as they are, on one line.
 - `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
 - `confirm` — `CONFIRM_SHEET`, `ConfirmKind`, `ConfirmPrompt` (`remove_source`, `refresh_details`) and `Confirm`, which
@@ -53,7 +55,8 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
   what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing; `sheet_is_open` tells an
   owner that may have missed it). `focused_in` says which element of a page has or had the focus, and `renamed` moves
-  the focus with an item whose number in a list has changed. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
+  the focus with an item whose number in a list has changed. `prefer` names the element that a page which is opening gives
+  the focus to, in place of its first one. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
   open; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
   the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
 
@@ -108,7 +111,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 
 ## Fonts and icons
 `assets/` holds the files with their licences ([ADR-0017](../../docs/adr/0017-fonts-and-icons.md),
-[notices](../../THIRD_PARTY_NOTICES.md)); `ui/theme/theme.slint` imports the fonts. All were fetched on 2026-12-23.
+[notices](../../THIRD_PARTY_NOTICES.md)); `ui/theme/theme.slint` imports the fonts. The nine
+icons of the Files and folder pages were fetched on 2026-12-30, the rest on 2026-12-23.
 
 | File | Source | SHA-256 |
 |---|---|---|
