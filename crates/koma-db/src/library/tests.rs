@@ -6,7 +6,7 @@ use rusqlite::hooks::{AuthAction, Authorization};
 use tempfile::TempDir;
 
 use super::*;
-use crate::set_aside;
+use crate::{set_aside, sqlite};
 
 struct Library {
     // Before the folder, because Windows deletes no open file.

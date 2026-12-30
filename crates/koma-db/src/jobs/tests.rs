@@ -13,6 +13,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::error::DbFile;
+use crate::sqlite;
 
 struct Library {
     // Drop databases before temp dir (Windows cannot delete open files).
