@@ -8,6 +8,7 @@ pub mod cli;
 pub mod crash;
 pub mod damage;
 pub mod identity;
+pub mod job_thread;
 pub mod lifecycle;
 pub mod logfile;
 pub mod logging;

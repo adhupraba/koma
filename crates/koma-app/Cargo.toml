@@ -27,6 +27,7 @@ koma-core = { path = "../koma-core" }
 koma-db = { path = "../koma-db" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
 koma-library = { path = "../koma-library" }
+koma-metadata = { path = "../koma-metadata" }
 koma-net = { path = "../koma-net" }
 koma-platform = { path = "../koma-platform" }
 koma-render = { path = "../koma-render" }
@@ -117,8 +118,12 @@ InternalName = "koma"
 [dev-dependencies]
 # The fakes of the traits, for a source in memory.
 koma-core = { path = "../koma-core", features = ["fakes"] }
+# The fake HTTP client, for offline job-thread tests.
+koma-net = { path = "../koma-net", features = ["fakes"] }
 # Makes the pictures of the artwork tests; the version and features are koma-artwork's.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
+# Adds triggers in tests to make writes fail at once, without waiting for the busy timeout.
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 tempfile = "3"

@@ -35,3 +35,14 @@ fn going_offline_holds_until_the_settings_say_otherwise() {
     online.stored(false);
     assert!(online.may_ask());
 }
+
+#[test]
+fn the_flag_follows_the_switch() {
+    let online = Online::new();
+    let flag = online.flag();
+    assert!(flag.is_offline());
+    online.stored(false);
+    assert!(!flag.is_offline());
+    online.go_offline();
+    assert!(flag.is_offline());
+}

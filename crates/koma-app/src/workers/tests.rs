@@ -37,6 +37,7 @@ fn workers_in(outbox: Outbox, folder: PathBuf) -> Arc<Workers> {
         folder,
         fake_roots(),
         Times::default(),
+        crate::job_thread::tests::fake_parts(),
     ))
 }
 
@@ -372,6 +373,7 @@ fn counted() -> (Arc<Workers>, Arc<AtomicUsize>) {
             fake_roots()(&watched(SEVEN).source)
         }),
         Times::default(),
+        crate::job_thread::tests::fake_parts(),
     ));
     (workers, made)
 }
@@ -501,7 +503,7 @@ fn koma_scan_starts_after_the_first_frame_and_once() {
     workers.first_frame_drawn(true);
     workers.start_threads(&databases);
     workers.start_threads(&databases);
-    assert_eq!(names(&started), ["koma-scan"]);
+    assert_eq!(names(&started), ["koma-scan", "koma-jobs"]);
 }
 
 #[test]
@@ -526,13 +528,17 @@ fn a_thread_that_the_system_refuses_is_started_at_the_next_try() {
     let ((), written) = logged(|| workers.start_threads(&databases));
     assert!(written.contains("cannot start a thread"), "{written}");
     assert!(written.contains("koma-scan"), "{written}");
+    assert!(written.contains("koma-jobs"), "{written}");
     assert!(written.contains("WouldBlock"), "{written}");
     // Each step tries again, and the log is not filled by it.
     let ((), written) = logged(|| workers.start_threads(&databases));
     assert!(!written.contains("cannot start a thread"), "{written}");
     workers.start_threads(&databases);
     workers.start_threads(&databases);
-    assert_eq!(names(&started), ["koma-scan"; 3]);
+    assert_eq!(
+        names(&started),
+        ["koma-scan", "koma-jobs", "koma-scan", "koma-jobs"]
+    );
 }
 
 #[test]
@@ -541,7 +547,7 @@ fn koma_scan_ends_at_stop_and_lets_the_databases_go() {
     let workers = workers();
     workers.first_frame_drawn(true);
     workers.start_threads(&databases);
-    assert_eq!(Arc::strong_count(&databases), 2);
+    assert_eq!(Arc::strong_count(&databases), 3);
     end(&workers);
     assert_eq!(Arc::strong_count(&databases), 1);
     assert_eq!(Arc::strong_count(&workers), 1);

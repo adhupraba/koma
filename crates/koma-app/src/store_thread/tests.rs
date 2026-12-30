@@ -62,6 +62,7 @@ impl Fixture {
             folder.path().to_path_buf(),
             fake_roots(),
             Times::default(),
+            crate::job_thread::tests::fake_parts(),
         ));
         let store = Store::new(Arc::clone(&databases), Arc::clone(&workers), Duration::ZERO);
         Fixture {
@@ -1279,7 +1280,7 @@ fn the_store_starts_koma_scan_after_the_first_frame() {
     assert_eq!(Arc::strong_count(&fixture.databases), 2);
     fixture.workers.first_frame_drawn(true);
     fixture.step();
-    assert_eq!(Arc::strong_count(&fixture.databases), 3);
+    assert_eq!(Arc::strong_count(&fixture.databases), 4);
     fixture.workers.stop();
     assert!(fixture.workers.join_writers(LIMIT));
     assert_eq!(Arc::strong_count(&fixture.databases), 2);

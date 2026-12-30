@@ -25,6 +25,10 @@ pub enum Message {
     SourceRemoved(String),
     /// The details of this many titles are being fetched again.
     Refreshing(u32),
+    /// A refresh was asked for while Koma cannot reach the provider.
+    CannotRefresh,
+    /// The library itself could not be written for several steps in a row.
+    LibraryNotSaved,
     /// A change could not be saved.
     CannotSave,
     /// A database is damaged.
@@ -52,6 +56,8 @@ impl fmt::Debug for Message {
             Self::SourceAdded(_) => f.write_str("SourceAdded(..)"),
             Self::SourceRemoved(_) => f.write_str("SourceRemoved(..)"),
             Self::Refreshing(count) => f.debug_tuple("Refreshing").field(count).finish(),
+            Self::CannotRefresh => f.write_str("CannotRefresh"),
+            Self::LibraryNotSaved => f.write_str("LibraryNotSaved"),
             Self::CannotSave => f.write_str("CannotSave"),
             Self::Damaged => f.write_str("Damaged"),
             Self::NotWatched(id) => f.debug_tuple("NotWatched").field(id).finish(),

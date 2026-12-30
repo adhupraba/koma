@@ -116,6 +116,7 @@ fn workers_over(make_root: SourceMaker, outbox: Outbox) -> Arc<Workers> {
         "no such folder".into(),
         make_root,
         Times::default(),
+        crate::job_thread::tests::fake_parts(),
     ))
 }
 
