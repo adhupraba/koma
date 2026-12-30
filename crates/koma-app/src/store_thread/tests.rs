@@ -193,9 +193,10 @@ pub(crate) fn break_pages(folder: &Path, database: &str, stored: &str) {
     let mut bytes = fs::read(&path).unwrap();
     let stored = stored.as_bytes();
     let mut broken = 0;
-    // Not the first page, which holds the schema.
+    // Not the pages of the schema, the first one and those with its statements: a file without them is replaced.
     for page in bytes.chunks_mut(PAGE).skip(1) {
-        if page.windows(stored.len()).any(|window| window == stored) {
+        let holds = |text: &[u8]| page.windows(text.len()).any(|window| window == text);
+        if holds(stored) && !holds(b"CREATE ") {
             page.fill(0xFF);
             broken += 1;
         }
@@ -1169,7 +1170,7 @@ fn sleeper(workers: &Arc<Workers>) -> Receiver<&'static str> {
             Work::End => "end",
         })
     });
-    wait_for(|| workers.store().lock().asleep);
+    wait_for(|| workers.store().asleep.load(Ordering::Relaxed));
     news
 }
 
@@ -1252,8 +1253,11 @@ fn a_new_source_is_scanned_once_the_sources_can_be_read() {
     );
     fixture.run();
     fixture.inbox().change(add("Shows", "/shows"));
+    fixture.inbox().change(add("Shows again", "/shows"));
     fixture.run();
     assert_eq!(scans_waiting(&fixture.workers, &FIRST_THREE), []);
+    // However often its folder is added, a source waits once.
+    assert_eq!(fixture.store.added.len(), 1);
     // Now the sources can be read.
     fixture.databases.user().remove_source(SourceId(1)).unwrap();
     fixture.inbox().change(Change::OfflineMode(true));

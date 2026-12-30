@@ -5,6 +5,8 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::mem;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -90,11 +92,12 @@ pub struct StoreInbox {
     online: Arc<Online>,
     state: Mutex<Slots>,
     news: Condvar,
+    /// Lets a test tell that the thread waits for news. Set under the lock, which the wait then lets go.
+    #[cfg(test)]
+    asleep: AtomicBool,
 }
 
 #[derive(Default)]
-// Each flag is a message of its own, and any number of them can be set at once.
-#[allow(clippy::struct_excessive_bools)]
 struct Slots {
     /// At most [`MOST_CHANGES`].
     changes: VecDeque<Change>,
@@ -107,9 +110,6 @@ struct Slots {
     finishing: bool,
     /// A step is asked for although nothing came.
     nudged: bool,
-    /// Lets a test tell that the thread waits for news.
-    #[cfg(test)]
-    asleep: bool,
 }
 
 /// What [`StoreInbox::next`] found.
@@ -129,6 +129,8 @@ impl StoreInbox {
             online,
             state: Mutex::default(),
             news: Condvar::new(),
+            #[cfg(test)]
+            asleep: AtomicBool::default(),
         }
     }
 
@@ -192,9 +194,7 @@ impl StoreInbox {
                 return Work::Idle;
             }
             #[cfg(test)]
-            {
-                slots.asleep = true;
-            }
+            self.asleep.store(true, Ordering::Relaxed);
             slots = self
                 .news
                 .wait_timeout(slots, left)
@@ -288,8 +288,9 @@ struct Store {
     rest: Duration,
     /// Of the last read, for the name of a removed one.
     sources: Vec<Source>,
-    /// Sources that were added and are not watched yet: each is scanned once it is.
-    added: Vec<SourceId>,
+    /// Sources that were added and are not watched yet: each is scanned once it is. A set, so that it holds no more
+    /// than the sources that were added, also while they cannot be read.
+    added: BTreeSet<SourceId>,
     settings_due: bool,
     sources_due: bool,
     /// Read everything again after a rest without news: a view could not be read, or a step panicked.
@@ -307,7 +308,7 @@ impl Store {
             workers,
             rest,
             sources: Vec::new(),
-            added: Vec::new(),
+            added: BTreeSet::new(),
             settings_due: true,
             sources_due: true,
             read_again: false,
@@ -449,7 +450,7 @@ impl Store {
         match change {
             Change::AddSource { name, root } => user.add_source(&name, &root).map(|id| {
                 self.sources_due = true;
-                self.added.push(id);
+                self.added.insert(id);
                 Some(Message::SourceAdded(name))
             }),
             Change::RemoveSource(id) => user.remove_source(id).map(|()| {

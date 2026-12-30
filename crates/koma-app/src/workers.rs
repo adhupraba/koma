@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 use std::io;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -53,6 +54,16 @@ pub struct Workers {
     told: AtomicBool,
 }
 
+/// Whether `koma-scan` was started. It is not started again after it has ended.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    #[default]
+    Due,
+    /// The system refused the last try, and that was logged.
+    Refused,
+    Started,
+}
+
 #[derive(Default)]
 struct State {
     /// Set once: no thread starts and no inbox is made after it.
@@ -60,8 +71,7 @@ struct State {
     /// The first frame is on the screen: threads that read the folders of the sources may start.
     may_run: bool,
     store: Option<JoinHandle<()>>,
-    /// `koma-scan` was started. It is not started again after it has ended.
-    scanning: bool,
+    scanning: Start,
     /// The threads that write to the databases, besides `koma-store`.
     writers: Option<ThreadGroup>,
     /// The threads of the sources. They write nothing.
@@ -134,7 +144,7 @@ impl Workers {
     pub(crate) fn start_threads(self: &Arc<Self>, databases: &Arc<Databases>) {
         // One hold for the flags and the start, so that no thread starts after `stop`.
         let mut state = lock(&self.state);
-        if !state.may_run || state.stopping || state.scanning {
+        if !state.may_run || state.stopping || state.scanning == Start::Started {
             return;
         }
         let (databases, workers) = (Arc::clone(databases), Arc::clone(self));
@@ -142,9 +152,17 @@ impl Workers {
             "koma-scan".to_owned(),
             Box::new(move || scan_thread::run(databases, workers)),
         );
-        state.scanning = started.is_ok();
+        let next = if started.is_ok() {
+            Start::Started
+        } else {
+            Start::Refused
+        };
+        // A refusal is logged once, not at each step that tries again.
+        let told = mem::replace(&mut state.scanning, next) == Start::Refused;
         drop(state);
-        if let Err(error) = started {
+        if let Err(error) = started
+            && !told
+        {
             let kind = error.kind();
             tracing::error!(?kind, thread = "koma-scan", "cannot start a thread");
         }

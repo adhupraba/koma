@@ -4,6 +4,7 @@
 
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use koma_core::{
@@ -243,6 +244,22 @@ impl Scans {
         lock(&workers.states).set_scanning(None);
         workers.scans.done();
         workers.publish(Instant::now());
+        self.ended_scan(source, by_user, report, interrupt);
+    }
+
+    /// What follows the end of a scan.
+    fn ended_scan(
+        &self,
+        source: SourceId,
+        by_user: bool,
+        report: thread::Result<Result<ScanReport, StoreError>>,
+        interrupt: &Interrupt,
+    ) {
+        let workers = &self.workers;
+        // Also of a scan that was stopped: the library is damaged all the same.
+        if matches!(report, Ok(Err(StoreError::Damaged))) {
+            workers.damaged();
+        }
         // Before the report is looked at: a scan that was stopped looks like one of a source that is away.
         if interrupt.is_triggered() {
             return;
@@ -259,10 +276,7 @@ impl Scans {
                 self.ended(source, by_user, report, changed);
             }
             // No `ScanDone`: the message about the damage ends the wait of the user.
-            Ok(Err(StoreError::Damaged)) => {
-                workers.damaged();
-                self.library_changed();
-            }
+            Ok(Err(StoreError::Damaged)) => self.library_changed(),
             Ok(Err(error)) => {
                 tracing::warn!(source = source.0, %error, "the scan failed");
                 self.ended(source, by_user, failed, true);
@@ -328,7 +342,8 @@ impl Scans {
         match result {
             Ok(value) => Some(value),
             Err(error) => {
-                tracing::warn!(?source, %error, "koma-scan could not use the databases");
+                let source = source.map(|id| id.0);
+                tracing::warn!(source, %error, "koma-scan could not use the databases");
                 if matches!(error, DbError::Damaged(_)) {
                     self.workers.damaged();
                 }
