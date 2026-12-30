@@ -60,7 +60,7 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `workers::{Workers, WatchedSource}` — what the worker threads share. `databases_open` starts `koma-store`, unless
   `stop` was called or the thread is there; `stop` ends the watch inboxes; `finish_store` returns when every waiting
   change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
-  `damaged`, from any thread, notes a damaged database for the next start and tells the user once;
+  `damaged`, from any worker thread, notes a damaged database for the next start and tells the user once;
   `first_frame_drawn(sound)` calls it when the check after the first frame found damage.
 - `damage::{mark_damaged, is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
   `koma_db::check_files` found.
@@ -122,6 +122,7 @@ The next start then reads both files completely before it opens them, in the win
 
 | Found | Done |
 |---|---|
+| a file of a newer Koma | nothing is touched or asked; the start is refused, as without the mark |
 | `user.db` damaged | the user is asked; nothing is touched before the answer |
 | only `library.db` damaged | it is set aside and built again |
 | both sound | `library.db` is set aside, once: the file `library-rebuilt` notes it, until a check finds real damage |

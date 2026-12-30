@@ -301,18 +301,23 @@ fn the_mark_goes_after_a_good_start() {
 
 #[test]
 fn the_mark_stays_when_the_databases_do_not_open() {
-    let dir = filled();
-    let folder = dir.path();
-    // The version of a later Koma, in the header of the file.
-    let mut user = bytes(folder, "user.db");
-    user[60..64].copy_from_slice(&99_u32.to_be_bytes());
-    fs::write(folder.join("user.db"), user).unwrap();
-    mark_damaged(folder).unwrap();
-    for _ in 0..2 {
-        let error = open_databases_in(folder, &mut |_| unreachable!()).err();
-        assert!(matches!(error, Some(DbError::Newer { .. })), "{error:?}");
-        assert!(there(folder, CHECK));
-        assert!(!there(folder, REBUILT));
+    for file in [DbFile::User, DbFile::Library] {
+        let dir = filled();
+        let folder = dir.path();
+        // The version of a later Koma, in the header of the file.
+        let mut newer = bytes(folder, file.name());
+        newer[60..64].copy_from_slice(&99_u32.to_be_bytes());
+        fs::write(folder.join(file.name()), &newer).unwrap();
+        mark_damaged(folder).unwrap();
+        for _ in 0..2 {
+            let error = open_databases_in(folder, &mut |_| unreachable!()).err();
+            assert!(matches!(error, Some(DbError::Newer { .. })), "{error:?}");
+            assert!(there(folder, CHECK));
+            assert!(!there(folder, REBUILT));
+            assert_eq!(set_aside_files(folder), [""; 0], "{file}");
+            assert!(there(folder, "library.db"), "{file}");
+            assert_eq!(bytes(folder, file.name()), newer, "{file}");
+        }
     }
 }
 
@@ -352,6 +357,24 @@ fn a_mark_and_a_note_that_cannot_be_changed_are_logged() {
     }
     let ((), written) = logged(|| opened(folder, Note::Keep));
     assert!(!written.contains("cannot note"), "{written}");
+}
+
+/// After a crash between the two the note must be there, or the next start would rebuild the library again.
+#[test]
+fn the_note_comes_before_the_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    // Both fail, so the log shows the order in which they were tried.
+    fs::create_dir(folder.join(CHECK)).unwrap();
+    fs::create_dir(folder.join(REBUILT)).unwrap();
+    for note in [Note::Write, Note::Remove] {
+        let ((), written) = logged(|| opened(folder, note));
+        let at = |text| written.find(text).unwrap();
+        assert!(
+            at("cannot note whether") < at("cannot remove the mark"),
+            "{note:?}: {written}"
+        );
+    }
 }
 
 #[test]

@@ -266,12 +266,23 @@ fn open_library(
 /// Reads both files in `folder` completely and tells for each whether it is sound: [`DbError::Damaged`] when it is not, and
 /// another error when it could not be read. It uses connections of its own, so the databases can be in use meanwhile.
 ///
+/// A file of a newer Koma gives [`DbError::Newer`] and is not read further, and one of something else
+/// [`DbError::Foreign`], as from [`Databases::open`].
+///
 /// A damaged file must be closed everywhere before it is replaced: `library.db` with [`set_aside`], `user.db` with
 /// [`restore_backup`] or [`set_aside`], as the user decides. Then open the databases again.
 pub fn check_files(folder: &Path) -> [(DbFile, Result<(), DbError>); 2] {
-    [DbFile::Library, DbFile::User].map(|file| {
-        let checked = sqlite::open_read_only(&folder.join(file.name()), file)
-            .and_then(|connection| sqlite::check(&connection, file));
+    [
+        (DbFile::Library, CURRENT.library),
+        (DbFile::User, CURRENT.user),
+    ]
+    .map(|(file, migrations)| {
+        let checked =
+            sqlite::open_read_only(&folder.join(file.name()), file).and_then(|connection| {
+                // The version first: a schema that a newer SQLite wrote looks damaged to this one.
+                sqlite::version(&connection, file, migrations)
+                    .and_then(|_| sqlite::check(&connection, file))
+            });
         (file, checked)
     })
 }

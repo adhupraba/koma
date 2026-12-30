@@ -338,6 +338,31 @@ fn an_error_of_the_check_that_is_no_damage_changes_nothing() {
 }
 
 #[test]
+fn a_file_of_a_newer_koma_leaves_both_files_to_open() {
+    let library = DbError::Newer {
+        file: DbFile::Library,
+        schema: 9,
+        koma: "9.0.0".to_owned(),
+    };
+    for (library, user) in [
+        (Err(library.clone()), Ok(())),
+        (Ok(()), Err(newer())),
+        // Also beside a damaged one: the start is refused, so nothing is touched or asked.
+        (Err(LIBRARY), Err(newer())),
+        (Err(library), Err(USER)),
+    ] {
+        for marks in [CHECK, CHECK_AGAIN] {
+            let events = [looked(false, 2), checked(library.clone(), user.clone())];
+            assert_eq!(
+                steps_with(marks, &events),
+                (vec![Step::Check, Step::Open], Note::Keep),
+                "{library:?} {user:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_start_goes_on_after_the_library_was_set_aside_or_not() {
     let sound = (checked(Ok(()), Ok(())), Note::Write);
     let damaged = (checked(Err(LIBRARY), Ok(())), Note::Remove);

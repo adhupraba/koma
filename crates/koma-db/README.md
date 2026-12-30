@@ -60,7 +60,9 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   history in `user.db` and `old_keys` stay ([ADR-0073](../../docs/adr/0073-keep-user-history-until-removed.md)).
 - `look_at_user(folder)`: tells before `open` whether `user.db` is missing and how many backups there are, as `UserFile`.
   It reads names and sizes only, so a program can ask the user first and a kill while it asks loses nothing.
-- `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
+- `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. A file of a
+  newer Koma gives `Newer` and one of something else `Foreign`, without being read further, so that neither passes for
+  damaged. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
 - `set_aside(folder, file)`: renames a file to `*.corrupt`, so that the next `open` creates a new one.
 - `DbFile`, `DbError`, `LibraryState`, `UserState`, `UserFile`, `Backup`, `Marked`; metadata is the `ItemMetadata` and `ItemDetails` of

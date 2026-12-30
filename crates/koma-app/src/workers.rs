@@ -74,8 +74,9 @@ impl Workers {
         }
     }
 
-    /// Notes that a database is damaged, so that the next start checks and repairs, and tells the user once. Any thread
-    /// may call it, at any time: it takes no lock of the workers and waits for none.
+    /// Notes that a database is damaged, so that the next start checks and repairs, and tells the user once. Any worker
+    /// thread may call it, at any time: it takes no lock of the workers and waits for none. It writes a file, so the
+    /// thread of the interface must not.
     pub fn damaged(&self) {
         // A mark that could not be written is tried again at the next damage.
         if !self.marked.load(Ordering::Relaxed) {

@@ -108,7 +108,11 @@ fn user_version(connection: &Connection) -> rusqlite::Result<u32> {
 }
 
 /// The version of a file that this Koma may use; 0 for a new, empty one.
-fn version(connection: &Connection, file: DbFile, migrations: &[&str]) -> Result<u32, DbError> {
+pub(crate) fn version(
+    connection: &Connection,
+    file: DbFile,
+    migrations: &[&str],
+) -> Result<u32, DbError> {
     // These two are in the file's header. The tables are not looked at before the version is known, because a newer
     // SQLite may have written them in a way that this one takes for damage.
     let id = connection.pragma_query_value(None, "application_id", |row| row.get::<_, i32>(0));

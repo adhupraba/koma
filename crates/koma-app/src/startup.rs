@@ -218,6 +218,8 @@ impl Startup {
     /// new `user.db` gets a new library.
     fn checked(&mut self, library: &Result<(), DbError>, user: &Result<(), DbError>) -> Step {
         match (library, user) {
+            // `open` refuses a newer file, so the other one is not touched or asked about either.
+            (Err(DbError::Newer { .. }), _) | (_, Err(DbError::Newer { .. })) => Step::Open,
             (_, Err(DbError::Damaged(_))) => {
                 self.note = Note::Remove;
                 self.ask(Cause::Damaged, self.backups > 0)
