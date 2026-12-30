@@ -57,13 +57,13 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `outbox::{Outbox, Updates, Message}` — the one way from the worker threads to the interface: the latest snapshot of
   each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures again for, at
   most eight toasts, and one open wake-up until `take`.
-- `workers::Workers` — what the worker threads share. `databases_open` starts `koma-store` and `koma-scan`, unless
-  `stop` was called or they are there; `stop` ends the scan and watch inboxes; `finish_store` returns when every waiting
+- `workers::Workers` — what the worker threads share. `databases_open` starts `koma-store`, unless
+  `stop` was called or the thread is there; `koma-store` starts `koma-scan` after `first_frame_drawn`; `stop` ends the scan and watch inboxes; `finish_store` returns when every waiting
   change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
   `damaged`, from any worker thread, notes a damaged database for the next start and tells the user once;
   `first_frame_drawn(sound)` calls it when the check after the first frame found damage.
 - `threads::ThreadGroup` — starts and joins a group of named worker threads under one shared limit.
-- `scan_thread::{ScanInbox, ScanWork, ScanStep}` — the queue and loop of `koma-scan`, which scans sources and cleans
+- `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
 - `source_root::{SourceRoot, local_roots}` — what the threads do with the folder of a source: scan it (and, with the
   watch threads in 7d-2, look, list and watch). A trait, so that tests can put a folder in memory in its place.
