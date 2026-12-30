@@ -191,18 +191,25 @@ impl StartupDriver {
     }
 }
 
-/// Joins the start-up worker and then the artwork workers, both within one `limit`. A late artwork worker keeps nothing
-/// open (ADR-0072) and is only logged, by the service: the result is that of the start-up worker, whatever `artwork`
-/// answers.
+/// Joins the workers, all within one `limit`, in the order of ADR-0074: the start-up worker, those that write to the
+/// databases (`koma-scan`), the artwork workers and the threads of the sources.
+///
+/// The result is `false` when the start-up worker or a writer is late, because either keeps the databases. A late
+/// artwork worker (ADR-0072) or thread of a source keeps nothing open; its own join logs it.
 pub fn join_workers(
     limit: Duration,
     startup: impl FnOnce(Duration) -> (bool, Option<StartupOutcome>),
+    writers: impl FnOnce(Duration) -> bool,
     artwork: impl FnOnce(Duration) -> bool,
+    watchers: impl FnOnce(Duration),
 ) -> (bool, Option<StartupOutcome>) {
     let began = Instant::now();
-    let result = startup(limit);
-    artwork(limit.saturating_sub(began.elapsed()));
-    result
+    let left = || limit.saturating_sub(began.elapsed());
+    let (started, outcome) = startup(limit);
+    let wrote = writers(left());
+    artwork(left());
+    watchers(left());
+    (started && wrote, outcome)
 }
 
 /// Stages 1 to 3 of the end for the threads that can hold the databases, and the result of [`join_workers`]. Call it
@@ -224,7 +231,11 @@ pub fn end_workers(
     join_workers(
         WORKER_JOIN_LIMIT,
         |limit| driver.join_within(limit),
+        |limit| workers.join_writers(limit),
         artwork,
+        |limit| {
+            workers.join_watchers(limit);
+        },
     )
 }
 

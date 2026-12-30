@@ -2792,6 +2792,7 @@ dependencies = [
  "koma-net",
  "koma-platform",
  "koma-render",
+ "koma-sources",
  "koma-subs",
  "koma-ui",
  "raw-window-handle",
