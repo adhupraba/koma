@@ -8,6 +8,8 @@ export global Palette {
     out property <color> velvet: #2A1820;
     out property <color> velvet-raised: #3A2230;
     out property <color> velvet-high: #4A2C3C;
+    // Of a tile without a picture, as of a source or folder.
+    out property <brush> tile-fill: @linear-gradient(160deg, root.velvet-raised 0%, root.velvet 100%);
     out property <color> surface-control: root.text-primary.with-alpha(6%);
     out property <color> surface-ghost: root.text-primary.with-alpha(8%);
     // Hover fills, 5 to 14 % by element as in the mock-up.

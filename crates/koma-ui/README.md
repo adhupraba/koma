@@ -4,35 +4,40 @@ Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgp
 the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)), the components and overlays, and the
 bridge to the plain Rust modules of [`koma-ui-model`](../koma-ui-model/README.md) that decide what the shell does
 ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell around the screens is there
-(top bar, page host, lists, splash); the screens themselves follow in step 11. `examples/gallery.rs` shows everything with
-made-up content.
+(top bar, page host, lists, splash), and of the screens the Files and folder pages; the others follow in step 11.
+`examples/gallery.rs` shows everything with made-up content.
 
 ## Public API
-The Rust modules without Slint types (`focus`, `nav`, `pages`, `overlay`, `input`, `scroll`, `chrome`, `restore`,
-`data`, `strings` and `shell`) are in [`koma-ui-model`](../koma-ui-model/README.md)
+The Rust modules without Slint types (`focus`, `nav`, `pages`, `overlay`, `input`, `scroll`, `chrome`, `files`,
+`restore`, `confirm`, `notice`, `data`, `strings` and `shell`) are in [`koma-ui-model`](../koma-ui-model/README.md)
 ([ADR-0075](../../docs/adr/0075-interface-logic-without-slint.md)). This crate re-exports them under the same names, so
 `koma_ui::shell` is `koma_ui_model::shell`.
 
 With Slint types:
 - `bind` — `Bridge::new(window, clock, events)` connects a window to a `Shell`; `update` changes the shell and shows the
-  result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`.
+  result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`;
+  `show_confirm` fills `ConfirmBridge`. Both sheets report their buttons through `acted` of their global. `show_files`
+  and `show_folder` draw a view-model on the page with that focus scope; what is chosen there arrives at
+  `FilesBridge.chosen`.
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
 - `ui/app.slint` — `ShellWindow`, a window without a frame (except on macOS) that routes keys and draws the window buttons
-  and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set; `AppWindow` adds the `TopBar`, `Page` host, and database recovery `Sheet` (`Size.sheet-dialog-width`).
+  and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set; `AppWindow` adds the `TopBar`, `Page` host, database recovery `Sheet` (`Size.sheet-dialog-width`), and
+  `Dialogs`, which shows the confirm sheet or the first start notice for its name.
 - `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `PressArea` for
   what only keeps presses from what is below it, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
   `CheckBox`, `Slider`, `Field`, `Select`, `Card` (a picture with two lines, all of it one
   button; the ring goes around the picture, `lifts` is for posters, and children lie on the picture), `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
-  `TooltipArea` (gives a control a tooltip),
+  `Tile` and `ListRow` (of the Files and folder pages), `TooltipArea` (gives a control a tooltip),
   `ScrollArea` (clips and scrolls, for pages, sheets and menus, with a bar that can be dragged).
-- `ui/overlays/` — `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
+- `ui/overlays/` — `ConfirmSheet` and `NoticeSheet` (both a `Sheet` with their words), `Dialogs`, `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
-- `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`
-  and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
+- `ui/pages/` — `Screen`, the content of a page by its kind, with `FilesScreen`, `FolderScreen` and `FilesBridge`.
+- `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`,
+  `Rows` and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
   `ListBridge` and `WindowBridge` (order and style of the window buttons, the window's state, and the space that a row at the
   top of the window keeps free for them). While a
   sheet or menu covers it (`PageBridge.covered`), Slint keeps the page as one picture and redraws it only when it changes.
@@ -59,7 +64,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 
 ## Fonts and icons
 `assets/` holds the files with their licences ([ADR-0017](../../docs/adr/0017-fonts-and-icons.md),
-[notices](../../THIRD_PARTY_NOTICES.md)); `ui/theme/theme.slint` imports the fonts. All were fetched on 2026-12-23.
+[notices](../../THIRD_PARTY_NOTICES.md)); `ui/theme/theme.slint` imports the fonts. The nine
+icons of the Files and folder pages were fetched on 2026-12-30, the rest on 2026-12-23.
 
 | File | Source | SHA-256 |
 |---|---|---|
@@ -76,6 +82,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
   (tested there).
 - In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`).
 - An opener has the focus before its layer opens: `Control` focuses itself before `clicked`.
+- A folder page is shown (`show_folder`) as soon as it is open, also while nothing is known: a page without an element
+  gives the focus to none.
 - A page calls `FocusBridge.inserted(scope)` from its `init`, else arrow keys wait for its elements for ever. Elements
   that exist before the `Bridge` need no call unless they are in the main scope.
 - Scope 1 is the top bar (`shell::BAR`), 8 the window buttons (`focus::WINDOW`), pages have scopes from 10 on, and those
@@ -223,6 +231,7 @@ Where the catalogue gives a range, there is one token per element with the mock-
 
 ## How to test
 `cargo test -p koma-ui`: headless, with Slint's testing backend and mocked time; it opens no window and needs no GPU.
+`tests/sheets.rs` uses the interface's own window, for what `ui/app.slint` alone does.
 The logic has its own tests (`cargo test -p koma-ui-model`); they do not run for `-p koma-ui`.
 `build.rs` also compiles two files that only the tests use, because Rust reaches Slint globals through a component:
 `tests/test-window.slint`, whose `AppWindow` takes the place of the real one in the unit tests, and
@@ -230,7 +239,8 @@ The logic has its own tests (`cargo test -p koma-ui-model`); they do not run for
 those of an element in `tests/test-window.slint` that has them as properties: that titles are not cut off, that the ring of a
 square element is square and that a close button keeps its fill under the pointer. The rest of the look (glass, shadows, that
 the bulbs of the spinner do not glow, text as drawn) is checked by eye in the
-gallery: `cargo run -p koma-ui --example gallery` opens a normal window. Its Films page has 10,000 items, and its Shows page
+gallery: `cargo run -p koma-ui --example gallery` opens a normal window. The buttons on its Home page open the Files and
+folder pages in each state. Its Films page has 10,000 items, and its Shows page
 has all controls and the switches for reduced motion, the pseudo-locale and the flat window buttons of Windows. On Linux it
 follows the desktop's button order and reduced motion. It includes `src/bind.rs` as a module of its own,
 because its window is another Slint component than the interface's. It was compared with the mock-up on Linux on 2026-12-23, at
