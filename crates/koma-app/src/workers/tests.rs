@@ -78,6 +78,8 @@ fn finish_elsewhere(workers: &Arc<Workers>) -> Receiver<()> {
     let workers = Arc::clone(workers);
     thread::spawn(move || {
         workers.finish_store();
+        // Before the answer: a test counts who holds them.
+        drop(workers);
         done.send(()).ok();
     });
     ended
