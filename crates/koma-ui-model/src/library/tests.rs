@@ -400,12 +400,17 @@ fn focus_follows_when_folders_change_and_visit_updates() {
     assert_eq!(moved, Some((node_a, node_b.clone())));
     // Remove B -> focus falls back to SCAN_NODE.
     page.data(data(2, vec![tile(1, "Films")], vec![], 0));
+    // Choosing a stale node removed by data before the next show gives None.
+    assert_eq!(page.chosen(&node_b), None);
     let (_, moved) = page.show(&strings, Some(&node_b));
     assert_eq!(moved, Some((node_b, SCAN_NODE.to_owned())));
-    // Unknown focused node gives None, and chosen before data gives None.
+    // Unknown focused node gives None; show and chosen before data work safely.
     let (_, moved) = page.show(&strings, Some("other"));
     assert_eq!(moved, None);
     let mut empty = LibraryPage::new(1);
+    let (empty_view, empty_moved) = empty.show(&strings, None);
+    assert!(empty_view.groups.is_empty());
+    assert_eq!(empty_moved, None);
     assert_eq!(empty.chosen("library-folder:1:A"), None);
 }
 

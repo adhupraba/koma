@@ -66,6 +66,9 @@ fn an_empty_name_is_not_accepted() {
     sheet.set_name("   \n\t ".to_owned());
     assert_eq!(sheet.submit(&mut shell, Duration::ZERO), None);
     assert!(sheet.view().invalid_name);
+    // Still blank keeps invalid_name set.
+    sheet.set_name("   ".to_owned());
+    assert!(sheet.view().invalid_name);
 
     sheet.set_name("  My Films  ".to_owned());
     assert!(!sheet.view().invalid_name);
@@ -110,6 +113,12 @@ fn look_resets_when_sheet_closed_externally() {
         assert!(!text.contains("SecretName"), "{text}");
         assert!(!text.contains("/secret/path"), "{text}");
     }
+    // Cancel from the Name step closes and resets the sheet.
+    sheet.cancel(&mut shell, Duration::from_millis(300));
+    assert_eq!(sheet.view().step, AddFilesStep::Choose);
+    assert!(shell.overlays().top_sheet().is_none());
+    // External close resets via `closed()`.
+    assert!(sheet.open(&mut shell, Duration::from_millis(600)));
     sheet.closed();
     assert_eq!(sheet.view().step, AddFilesStep::Choose);
 }
