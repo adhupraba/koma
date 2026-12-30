@@ -38,7 +38,7 @@ Still open from earlier steps:
 - HDR10+ and Dolby Vision stay in phase 2, EWA-Lanczos and FSR 1 in phase 3 (owner, 2026-12-19).
 
 ## In flight
-- CI on Windows: the temporary folder of the tests moves to the disk of the checkout (`ci/windows-temp-on-fast-disk`, 2026-12-30). The tests of `koma-app` took 19 s in one job of #171 and 121 s in the other, in the same run; the many small databases of the tests lay on `C:`. Whether this brings the time down is read from the job logs of the pull request.
+- CI on Windows: the temporary folder of the tests moves from `C:` to `D:`, where the checkout is (`ci/windows-temp-on-fast-disk`, #174, 2026-12-30). In the job `gate / windows` of #173 and of #174, which test the same code, the tests of `koma-db` took 96 s and 21 s, those of `koma-library` 128 s and 15 s, the first suite of `koma-app` 17 s and 4 s, and the whole coverage step 516 s and 252 s. One run each; the cause (the disk itself or a scanner on it) was not looked into. The tests of a change's crates run before its mutants, so there is more of the budget left for them.
 
 The entries below record recent merged work.
 - Interface logic in a crate of its own (merged #173, 2026-12-30, [ADR-0075](adr/0075-interface-logic-without-slint.md)): the modules of `koma-ui` that name no Slint type, and the Fluent messages, moved to [`koma-ui-model`](../crates/koma-ui-model/README.md), unchanged except for one path in a test and one new test (`Overlays::covers`), so that their mutants no longer compile Slint's generated code. `koma-ui` re-exports them. A move has no lines in a diff, so the gate tests no mutant for it; instead all mutants of the new crate were run once: 1043 mutants, 922 caught, 121 unviable, none missed or timed out, in 13 minutes on Linux.

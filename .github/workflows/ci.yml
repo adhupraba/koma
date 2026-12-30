@@ -129,8 +129,8 @@ jobs:
           CARGO_INCREMENTAL: "1"
           JOB: ${{ matrix.job }}
         run: |
-          # The tests write many small databases. On Windows the default temporary folder is on C:, which is much slower
-          # than the disk of the checkout.
+          # The tests write many small databases. On Windows they take four to nine times longer in the default temporary
+          # folder on C: than on D:, where the checkout is (measured 2026-12-30, docs/progress.md).
           if [ "$RUNNER_OS" = Windows ]; then
             export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"
           fi
