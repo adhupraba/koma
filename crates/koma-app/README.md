@@ -122,7 +122,7 @@ The next start then reads both files completely before it opens them, in the win
 
 | Found | Done |
 |---|---|
-| a file of a newer Koma | nothing is touched or asked; the start is refused, as without the mark |
+| a file of a newer Koma | the check leads to nothing: the start goes on as without the mark, and the newer file is refused |
 | `user.db` damaged | the user is asked; nothing is touched before the answer |
 | only `library.db` damaged | it is set aside and built again |
 | both sound | `library.db` is set aside, once: the file `library-rebuilt` notes it, until a check finds real damage |

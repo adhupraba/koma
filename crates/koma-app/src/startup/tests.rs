@@ -347,7 +347,7 @@ fn a_file_of_a_newer_koma_leaves_both_files_to_open() {
     for (library, user) in [
         (Err(library.clone()), Ok(())),
         (Ok(()), Err(newer())),
-        // Also beside a damaged one: the start is refused, so nothing is touched or asked.
+        // Also beside a damaged one: nothing is set aside or asked before `open` has refused.
         (Err(LIBRARY), Err(newer())),
         (Err(library), Err(USER)),
     ] {
