@@ -595,6 +595,16 @@ fn a_job_that_cannot_be_saved_does_not_block_the_others() {
             .iter()
             .all(|f| f.fingerprinted)
     );
+    let conn = rusqlite::Connection::open(folder.path().join("library.db")).unwrap();
+    let deferred: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM jobs WHERE kind = 'fingerprint' AND attempts = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(deferred, 1);
+    drop(conn);
     let _ = seven;
     drop(folder);
 }
@@ -612,9 +622,17 @@ fn a_full_disk_slows_down_and_tells_once() {
     with_jobs(&env.databases, &env.workers, &clock, &mut |jobs| {
         // Run the first upkeep before filling the disk so the 5-minute upkeep does not interrupt failure #7.
         jobs.upkeep_at = lock(&env.now).0 + UPKEEP;
-        for &secs in &expected {
+        for (idx, &secs) in expected.iter().enumerate() {
             let rest = jobs.step_caught();
             rests.push(rest.as_secs());
+            if idx == 1 {
+                assert!(env.workers.outbox.take().messages.is_empty());
+            } else if idx == 2 {
+                assert_eq!(
+                    env.workers.outbox.take().messages,
+                    [Message::LibraryNotSaved]
+                );
+            }
             // A wake between two steps must not shorten the rest after a failure.
             env.workers.jobs.wake();
             let short = jobs.step_caught();
@@ -625,8 +643,7 @@ fn a_full_disk_slows_down_and_tells_once() {
         }
     });
     assert_eq!(rests, expected);
-    let messages = env.workers.outbox.take().messages;
-    assert_eq!(messages, [Message::LibraryNotSaved]);
+    assert!(env.workers.outbox.take().messages.is_empty());
 }
 
 #[test]
@@ -1594,6 +1611,7 @@ fn an_item_reported_during_its_job_is_queued_after_it() {
         env.http
             .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
         assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(jobs.missing.is_empty());
         assert_eq!(env.http.requests().len(), 2);
     });
 }
@@ -1766,6 +1784,7 @@ fn a_refresh_offline_changes_nothing() {
         let _ = env.workers.outbox.take();
         env.workers.refresh_details();
         assert_eq!(jobs.step_caught(), REST);
+        assert!(!jobs.refresh);
         assert!(answers.get("keep", wall).is_some());
         assert!(!has_enrich_job(&env, alpha));
         assert!(env.http.requests().is_empty());
@@ -1785,7 +1804,7 @@ fn a_refresh_after_damage_says_so() {
 }
 
 #[test]
-fn an_outer_panic_rests_and_tells_after_three() {
+fn an_outer_panic_rests_like_a_failed_write() {
     let env = TestEnv::new(1);
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_ref = Arc::clone(&calls);
@@ -1934,6 +1953,58 @@ fn upkeep_handles_old_details_errors_and_damage() {
         );
         assert!(!env.workers.jobs.wait(LIMIT));
     });
+}
+
+#[test]
+fn wait_returns_true_when_timeout_elapses() {
+    let inbox = JobInbox::default();
+    assert!(inbox.wait(Duration::from_millis(10)));
+}
+
+#[test]
+fn a_damaged_write_stops_the_jobs() {
+    let mut env = TestEnv::with_caches(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Damaged Film (2020).mkv", b"damaged")]);
+    // Close Databases so SQLite checkpoints the WAL before corrupting the pages containing the row.
+    env.databases = Arc::new(Databases::open(tempfile::tempdir().unwrap().path()).unwrap());
+    break_pages(env.folder.path(), "library.db", "Damaged Film");
+    env.databases = Arc::new(Databases::open(env.folder.path()).unwrap());
+    env.in_session(&mut |jobs| {
+        let _ = env.workers.outbox.take();
+        env.workers.refresh_details();
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(
+            env.workers
+                .outbox
+                .take()
+                .messages
+                .contains(&Message::Damaged)
+        );
+        assert!(!env.workers.jobs.wait(LIMIT));
+    });
+}
+
+#[test]
+fn a_match_panic_is_deferred_and_logged() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let src = env.ids[0];
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.scan_files(src, &[("Alpha (2020).mkv", b"alpha")]);
+    finish_fp_and_probe(&env, 1);
+    *lock(&env.on_send) = Some(Box::new(|| panic!("boom in match")));
+    let ((), log) = crate::logging::tests::logged(|| {
+        assert_eq!(env.run_steps(1), [Duration::ZERO]);
+    });
+    assert!(log.contains("match"));
+    assert!(
+        env.jobs_list()
+            .iter()
+            .any(|(k, _, a)| *k == JobKind::Match && *a == 1)
+    );
 }
 
 #[test]

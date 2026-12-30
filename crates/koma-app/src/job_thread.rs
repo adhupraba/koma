@@ -79,13 +79,13 @@ impl JobParts {
 /// Items and wishes collected from [`JobInbox`] before a step.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Asked {
-    pub missing: std::collections::BTreeSet<ItemId>,
+    pub missing: BTreeSet<ItemId>,
     pub refresh: bool,
 }
 
 #[derive(Default)]
 struct Slots {
-    missing: std::collections::BTreeSet<ItemId>,
+    missing: BTreeSet<ItemId>,
     refresh: bool,
     news: bool,
     stopped: bool,
@@ -265,11 +265,12 @@ impl Jobs<'_> {
         if self.refresh {
             self.handle_refresh(can_ask)?;
         }
-        let roots = self.workers.roots();
         if can_ask && !self.asked {
-            let connected: Vec<SourceId> = roots
-                .iter()
-                .map(|(id, _)| *id)
+            let connected: Vec<SourceId> = self
+                .workers
+                .roots()
+                .into_iter()
+                .map(|(id, _)| id)
                 .filter(|&id| lock(&self.workers.states).state(id, now) == SourceState::Connected)
                 .collect();
             for id in connected {
@@ -283,6 +284,7 @@ impl Jobs<'_> {
             self.run_upkeep(now, wall);
             return Ok(Duration::ZERO);
         }
+        let roots = self.workers.roots();
         let closed = self.closed_until.is_some_and(|until| until > now);
         let pause = self
             .providers
