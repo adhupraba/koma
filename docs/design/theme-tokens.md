@@ -39,6 +39,8 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `on-negative` | #2A0D08 | — | text on `negative` fills |
 | `on-negative-caption` | #FFFFFF | — | the icon of the flat close button on its `negative` hover fill |
 | `bulb-off` | `accent` @ 18% | `--bulb-off` | unlit bulbs |
+| `bulb-off-on-accent` | `on-accent` @ 22% | — | unlit bulbs in a spinner on `accent` fills |
+| `bulb-off-on-negative` | `on-negative` @ 22% | — | unlit bulbs in a spinner on `negative` fills |
 | `positive` | #86BE84 | `--go` | add buttons (Edit Home) |
 | `negative` | #E2705F | `--stop` | remove, destructive actions, close caption hover |
 | `subtitle-white` | #FFFFFF | `--subtitle-white` | player subtitle text, White (spec §6.5) |

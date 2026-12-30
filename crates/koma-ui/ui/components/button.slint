@@ -49,6 +49,10 @@ export component Button inherits Control {
             alignment: center;
             Spinner {
                 label: root.text;
+                lit-color: root.ink;
+                off-color: root.kind == ButtonKind.primary ? Palette.bulb-off-on-accent
+                    : root.kind == ButtonKind.danger ? Palette.bulb-off-on-negative
+                    : Palette.bulb-off;
             }
         }
         if !root.busy && root.icon.width > 0: VerticalLayout {

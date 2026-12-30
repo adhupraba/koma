@@ -184,25 +184,45 @@ fn the_spinner_ends_when_the_source_is_removed() {
     assert_eq!(page.scan_requested(&strings), ScanAction::Run);
     assert!(page.scanning());
 
-    // Removed via LibraryData update.
-    assert!(page.data(data(1, vec![], vec![], 0)));
-    assert!(!page.scanning());
+    // Removed via LibraryData update (source 2 stays pending, source 1 is dropped).
+    page.data(data(1, vec![tile(1, "Films"), tile(2, "Shows")], vec![], 0));
+    page.states(&states(
+        2,
+        &[
+            (1, SourceState::Connected, ScanNow::No),
+            (2, SourceState::Connected, ScanNow::No),
+        ],
+    ));
+    assert_eq!(page.scan_requested(&strings), ScanAction::Run);
+    assert!(page.data(data(1, vec![tile(2, "Shows")], vec![], 0)));
+    assert!(page.scanning());
     assert_eq!(
         page.scan_done(&summary(1, true, 0, 0, 0, true), &strings),
         None
     );
+    assert!(page.scanning());
+    assert!(page.data(data(1, vec![], vec![], 0)));
+    assert!(!page.scanning());
+
+    // Source already running when Scan is clicked clears via SourceNow.scan even without ScanDone.
+    page.data(data(1, vec![tile(4, "Docs")], vec![], 0));
+    page.states(&states(3, &[(4, SourceState::Connected, ScanNow::Runs)]));
+    assert_eq!(page.scan_requested(&strings), ScanAction::Run);
+    assert!(page.scanning());
+    page.states(&states(4, &[(4, SourceState::Connected, ScanNow::No)]));
+    assert!(!page.scanning());
 
     // Also cleared when source disappears from SourcesNow or leaves Connected.
     page.data(data(1, vec![tile(2, "Shows")], vec![], 0));
-    page.states(&states(2, &[(2, SourceState::Connected, ScanNow::No)]));
+    page.states(&states(5, &[(2, SourceState::Connected, ScanNow::No)]));
     assert_eq!(page.scan_requested(&strings), ScanAction::Run);
     assert!(page.scanning());
-    page.states(&states(3, &[(2, SourceState::Away, ScanNow::No)]));
+    page.states(&states(6, &[(2, SourceState::Away, ScanNow::No)]));
     assert!(!page.scanning());
 
-    page.states(&states(4, &[(2, SourceState::Connected, ScanNow::No)]));
+    page.states(&states(7, &[(2, SourceState::Connected, ScanNow::No)]));
     assert_eq!(page.scan_requested(&strings), ScanAction::Run);
-    page.states(&states(5, &[]));
+    page.states(&states(8, &[]));
     assert!(!page.scanning());
 }
 
@@ -382,9 +402,11 @@ fn focus_follows_when_folders_change_and_visit_updates() {
     page.data(data(2, vec![tile(1, "Films")], vec![], 0));
     let (_, moved) = page.show(&strings, Some(&node_b));
     assert_eq!(moved, Some((node_b, SCAN_NODE.to_owned())));
-    // Unknown focused node gives None.
+    // Unknown focused node gives None, and chosen before data gives None.
     let (_, moved) = page.show(&strings, Some("other"));
     assert_eq!(moved, None);
+    let mut empty = LibraryPage::new(1);
+    assert_eq!(empty.chosen("library-folder:1:A"), None);
 }
 
 #[test]

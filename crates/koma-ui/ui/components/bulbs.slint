@@ -13,14 +13,16 @@ export component Bulb inherits Rectangle {
     in property <duration> fade;
     in property <easing> curve: Easing.standard;
     in property <bool> glows: true;
+    in property <color> lit-color: Palette.accent;
+    in property <color> off-color: Palette.bulb-off;
 
     width: root.size == BulbSize.small ? Size.bulb-small : root.size == BulbSize.large ? Size.bulb-large : Size.bulb;
     height: self.width;
     border-radius: Radius.pill(root.height);
-    background: Palette.bulb-off;
+    background: root.off-color;
     light := Rectangle {
         border-radius: root.border-radius;
-        background: Palette.accent;
+        background: root.lit-color;
         drop-shadow-blur: root.glows ? Elevation.glow-bulb.blur : 0px;
         drop-shadow-color: root.glows ? Elevation.glow-bulb.color : transparent;
         opacity: root.lit ? 1 : 0;
@@ -53,6 +55,8 @@ export component Bulbs inherits HorizontalLayout {
 // reduced motion the first bulb stays lit.
 export component Spinner inherits HorizontalLayout {
     in property <string> label;
+    in property <color> lit-color: Palette.accent;
+    in property <color> off-color: Palette.bulb-off;
     property <int> step;
     property <bool> runs: Motion.chase-step > 0ms;
 
@@ -72,5 +76,7 @@ export component Spinner inherits HorizontalLayout {
         fade: self.lit ? Motion.chase-in : Motion.chase-out;
         curve: Easing.even;
         glows: false;
+        lit-color: root.lit-color;
+        off-color: root.off-color;
     }
 }

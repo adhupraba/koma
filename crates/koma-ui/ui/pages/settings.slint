@@ -96,6 +96,7 @@ export component SettingsScreen inherits HorizontalLayout {
                         node: "settings-offline";
                         label: Strings.settings-offline;
                         checked: SettingsBridge.offline;
+                        controlled: true;
                         toggled(checked) => {
                             SettingsBridge.offline-toggled(checked);
                         }

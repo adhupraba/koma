@@ -10,7 +10,7 @@ use koma_ui::bind::{Bridge, show_add_files, show_library, show_settings, show_st
 use koma_ui::confirm::CONFIRM_SHEET;
 use koma_ui::data::{LibraryData, SettingsData, SourceKind, SourceTile};
 use koma_ui::library::{LibraryIntent, LibraryPage};
-use koma_ui::nav::Route;
+use koma_ui::nav::{Route, Tab};
 use koma_ui::notice::NOTICE_SHEET;
 use koma_ui::settings::{SettingsIntent, SettingsPage};
 use koma_ui::strings::Strings;
@@ -114,6 +114,10 @@ fn the_window_shows_the_add_files_sheet() {
     assert!(bridge.update(|shell, now| add_files.open(shell, now)));
     show_add_files(&window, &add_files.view());
     settle_window(&clock);
+    assert_eq!(
+        bridge.update(|shell, _| shell.sheets().into_iter().next().map(|s| s.name)),
+        Some(ADD_FILES_SHEET.to_owned())
+    );
     press_key(&window, &clock, Key::Tab);
     press_key(&window, &clock, Key::Return);
     assert_eq!(chosen.take(), ["pick"]);
@@ -132,14 +136,13 @@ fn the_window_shows_the_add_files_sheet() {
     );
     bridge.update(|shell, now| add_files.cancel(shell, now));
     settle_window(&clock);
-    let _ = ADD_FILES_SHEET;
 }
 
 #[test]
-fn the_window_shows_library_and_settings_pages() {
+fn the_window_shows_the_library_page() {
     let (window, clock, bridge, strings) = app_window();
     let mut lib_page = LibraryPage::new(1);
-    let lib_data = LibraryData {
+    lib_page.data(LibraryData {
         visit: 1,
         films: 3,
         episodes: 7,
@@ -157,49 +160,59 @@ fn the_window_shows_library_and_settings_pages() {
             included: false,
             favourite: false,
         }],
-    };
-    lib_page.data(lib_data.clone());
+    });
     let (lib_view, _) = lib_page.show(&strings, None);
     show_library(&window, &lib_view);
-    bridge.update(|shell, now| shell.open_page(Route::Library, now));
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let intents_cb = intents.clone();
+    ui::LibraryBridge::get(&window).on_chosen(move |_, node| {
+        if let Some(intent) = lib_page.chosen(&node) {
+            intents_cb.borrow_mut().push(intent);
+        }
+    });
+    bridge.update(|shell, now| {
+        shell.open_tab(Tab::Files, now);
+        shell.open_page(Route::Library, now);
+    });
     settle_window(&clock);
-    let lib_bridge = ui::LibraryBridge::get(&window);
-    assert!(lib_bridge.get_library().show_review);
-    assert_eq!(lib_bridge.get_library().films.as_str(), "3");
+    assert!(ui::LibraryBridge::get(&window).get_library().show_review);
     assert_eq!(
-        lib_page.chosen(&lib_view.groups[0].folders[0].node),
-        Some(LibraryIntent::IncludeFolder {
+        ui::LibraryBridge::get(&window).get_library().films.as_str(),
+        "3"
+    );
+    // Opening the page focuses its first node, the folder check box.
+    press_key(&window, &clock, Key::Return);
+    assert_eq!(
+        intents.take(),
+        [LibraryIntent::IncludeFolder {
             folder: VPath::new(SourceId(1), "Movies").unwrap(),
             included: true,
-        })
+        }]
     );
-    let (after_toggle, _) = lib_page.show(&strings, None);
-    show_library(&window, &after_toggle);
-    // Revert simulates a failed save where koma-store re-sends the old `included: false` state.
-    lib_page.data(lib_data);
-    let (after_revert, _) = lib_page.show(&strings, None);
-    show_library(&window, &after_revert);
-    assert!(!after_revert.groups[0].folders[0].included);
+}
 
+#[test]
+fn the_window_shows_the_settings_page() {
+    let (window, clock, bridge, _) = app_window();
     let mut settings = SettingsPage::new();
     settings.data(SettingsData {
         offline: false,
         notice_seen: true,
     });
     show_settings(&window, settings.view());
-    bridge.update(|shell, now| shell.open_page(Route::Settings, now));
+    let toggles = Rc::new(RefCell::new(Vec::new()));
+    let toggles_cb = toggles.clone();
+    ui::SettingsBridge::get(&window).on_offline_toggled(move |offline| {
+        toggles_cb
+            .borrow_mut()
+            .push(settings.toggle_offline(offline));
+    });
+    bridge.update(|shell, now| {
+        shell.open_tab(Tab::Files, now);
+        shell.open_page(Route::Settings, now);
+    });
     settle_window(&clock);
     assert!(!ui::SettingsBridge::get(&window).get_offline());
-    assert_eq!(
-        settings.toggle_offline(true),
-        SettingsIntent::OfflineMode(true)
-    );
-    show_settings(&window, settings.view());
-    assert!(ui::SettingsBridge::get(&window).get_offline());
-    settings.data(SettingsData {
-        offline: false,
-        notice_seen: true,
-    });
-    show_settings(&window, settings.view());
-    assert!(!ui::SettingsBridge::get(&window).get_offline());
+    press_key(&window, &clock, Key::Return);
+    assert_eq!(toggles.take(), [SettingsIntent::OfflineMode(true)]);
 }

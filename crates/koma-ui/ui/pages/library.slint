@@ -140,7 +140,7 @@ export component LibraryScreen inherits VerticalLayout {
                     color: Palette.text-primary;
                 }
             }
-            for folder[index] in group.folders: VerticalLayout {
+            for folder in group.folders: VerticalLayout {
                 Hairline { }
                 HorizontalLayout {
                     min-height: Size.opt-height;
@@ -175,6 +175,7 @@ export component LibraryScreen inherits VerticalLayout {
                             node: folder.node;
                             label: folder.name;
                             checked: folder.included;
+                            controlled: true;
                             toggled(_) => {
                                 LibraryBridge.chosen(root.scope, folder.node);
                             }

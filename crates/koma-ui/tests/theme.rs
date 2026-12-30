@@ -1154,6 +1154,8 @@ fn library_add_files_and_settings_tokens_match_spec() {
     let palette = probe.global::<Palette>();
     assert_eq!(palette.get_surface_group(), colour(0xF4_E9D8, 3.0));
     assert_eq!(palette.get_accent_tint(), colour(0xE8_B04B, 12.0));
+    assert_eq!(palette.get_bulb_off_on_accent(), colour(0x2A_1408, 22.0));
+    assert_eq!(palette.get_bulb_off_on_negative(), colour(0x2A_0D08, 22.0));
 
     let size = probe.global::<Size>();
     assert!(close(size.get_sheet_add_files_width(), 560.0));

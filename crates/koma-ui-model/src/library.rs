@@ -244,7 +244,11 @@ impl LibraryPage {
             return ScanAction::NoConnected(strings.text("library-no-connected"));
         }
         for id in connected {
-            self.pending.entry(id).or_insert(false);
+            let runs = self
+                .states
+                .get(&id)
+                .is_some_and(|now| now.scan == ScanNow::Runs);
+            self.pending.entry(id).or_insert(runs);
         }
         ScanAction::Run
     }
@@ -307,12 +311,12 @@ impl LibraryPage {
         if node == REFRESH_NODE {
             return Some(LibraryIntent::RefreshMetadata);
         }
+        let data = self.data.as_mut()?;
         let path = self
             .shown
             .iter()
             .find(|(_, id)| id == node)
             .map(|(path, _)| path.clone())?;
-        let data = self.data.as_mut()?;
         let folder = data.folders.iter_mut().find(|entry| entry.path == path)?;
         let included = !folder.included;
         folder.included = included;
@@ -365,9 +369,10 @@ impl LibraryPage {
                 for folder in &folders {
                     next_shown.push((folder.path.clone(), folder.node.clone()));
                 }
+                let group_name = on_one_line(&source.name);
                 view.groups.push(LibrarySourceGroup {
                     id: source.id,
-                    name: on_one_line(&source.name),
+                    name: group_name,
                     folders,
                 });
             }

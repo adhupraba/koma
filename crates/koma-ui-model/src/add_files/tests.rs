@@ -44,7 +44,10 @@ fn an_empty_name_is_not_accepted() {
     assert_eq!(sheet.choose_folder(), None);
     assert_eq!(sheet.submit(&mut shell, Duration::ZERO), None);
     sheet.picked("/media/Films".to_owned(), "Films"); // Ignored while closed.
+    sheet.pick_cancelled(); // Ignored while closed.
+    sheet.set_name("Ignored".to_owned()); // Ignored while closed.
     assert!(sheet.open(&mut shell, Duration::ZERO));
+    sheet.pick_cancelled(); // No-op while not picking.
     assert_eq!(sheet.choose_folder(), Some(AddFilesAction::PickFolder));
     // Double-click while picker is open does nothing.
     assert_eq!(sheet.choose_folder(), None);
@@ -91,6 +94,8 @@ fn look_resets_when_sheet_closed_externally() {
     sheet.look(&shell);
     assert!(sheet.open(&mut shell, Duration::from_millis(300)));
     sheet.picked("/secret/path".to_owned(), "SecretName");
+    sheet.look(&shell); // Still open in Name step.
+    sheet.pick_cancelled(); // Ignored while in Name step.
     let view = sheet.view();
     let action = AddFilesAction::AddSource {
         name: "SecretName".to_owned(),

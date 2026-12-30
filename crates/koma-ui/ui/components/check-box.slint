@@ -6,6 +6,8 @@ import { Icon } from "icon.slint";
 export component CheckBox inherits Control {
     in property <string> label;
     in-out property <bool> checked;
+    // When true, clicking emits `toggled` without overwriting `checked`, keeping one-way bindings alive.
+    in property <bool> controlled;
     callback toggled(checked: bool);
 
     accessible-role: checkbox;
@@ -21,8 +23,10 @@ export component CheckBox inherits Control {
     background: root.checked ? Palette.accent : Palette.accent.with-alpha(0%);
     animate background { duration: Motion.hover; easing: Easing.standard; }
     clicked => {
-        root.checked = !root.checked;
-        root.toggled(root.checked);
+        root.toggled(!root.checked);
+        if (!root.controlled) {
+            root.checked = !root.checked;
+        }
     }
 
     if root.checked: Icon {
