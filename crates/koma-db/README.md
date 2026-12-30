@@ -33,7 +33,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   saved details that lost their job. Nothing calls it yet.
 - For a refresh: `queue_all_details()` queues the details of every matched and kept title, ready at once with
   `attempts` and `misses` at 0, leaves the saved details as they are and returns how many titles there are. A job
-  keeps its priority. Nothing calls it yet.
+  keeps its priority. Titles whose files are missing or left out count too, so the number can be larger than what the
+  library shows. Nothing calls it yet.
 - `Databases::write(now, |batch| ...)`: changes `library.db` in one transaction. `LibraryBatch` has
   - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`;
   - `add_show(key, title, year)`, `add_item(kind, title, year)`, `add_part(item, file, part)`, `film_for_part(file, part)`;

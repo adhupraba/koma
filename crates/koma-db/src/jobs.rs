@@ -260,7 +260,9 @@ impl Databases {
 
     /// Queues the enrichment of every matched and kept title, as a refresh that the user asks for. A job that waits
     /// already keeps its priority and is ready at once, with `attempts` and `misses` at 0. The saved details stay until
-    /// new ones replace them. Returns how many titles wait for their details because of this call.
+    /// new ones replace them. Returns how many titles wait for their details because of this call. Titles are chosen by
+    /// their state alone, as in [`Databases::queue_old_details`]: those whose files are missing or left out are queued
+    /// and counted too, so the number can be larger than what the library shows.
     ///
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be written.

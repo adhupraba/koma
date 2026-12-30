@@ -2069,6 +2069,8 @@ fn every_matched_and_kept_title_is_queued() {
         batch.needs_review(review)?;
         batch.keep_name(kept)
     });
+    // A title whose file is missing is one still.
+    gone(&lib, file_at(&lib, "found.mkv"));
     forget_jobs(&lib);
     assert_eq!(lib.databases.queue_all_details(), Ok(3));
     let queued = detail_jobs(&lib);
