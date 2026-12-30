@@ -50,6 +50,12 @@ impl Online {
     pub fn may_ask(&self) -> bool {
         self.notice_seen() && !self.offline.is_offline()
     }
+
+    /// A clone of the offline switch, so that `NetClient` shares the one switch of the program.
+    #[must_use]
+    pub fn flag(&self) -> OfflineFlag {
+        self.offline.clone()
+    }
 }
 
 impl Default for Online {

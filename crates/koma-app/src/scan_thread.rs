@@ -274,7 +274,10 @@ impl Scans {
         workers.publish(Instant::now());
         if back {
             let reset = self.databases.retry_source(source).map(|()| true);
-            self.noted(Some(source), reset);
+            if self.noted(Some(source), reset).is_some() {
+                // Even when the scan finds nothing new, jobs that waited for this source are ready now.
+                workers.jobs.wake();
+            }
         }
         // Read for each scan, so that shows that were copied one after the other keep their order in Recently added.
         let now = SystemTime::now();
@@ -385,6 +388,7 @@ impl Scans {
         self.workers
             .outbox
             .put(|updates| updates.library_changed = true);
+        self.workers.jobs.wake();
     }
 
     /// What the databases gave. An error is logged, and damage is noted.

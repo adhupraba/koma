@@ -325,6 +325,7 @@ fn workers() -> Arc<Workers> {
         folder,
         fake_roots(),
         Times::default(),
+        crate::job_thread::tests::fake_parts(),
     ))
 }
 

@@ -89,7 +89,7 @@ pub enum View {
 /// Where the interface leaves what `koma-store` has to do. Nobody waits for the disk here: the lock is only held to put
 /// or take something.
 pub struct StoreInbox {
-    online: Arc<Online>,
+    pub(crate) online: Arc<Online>,
     state: Mutex<Slots>,
     news: Condvar,
     /// Lets a test tell that the thread waits for news. Set under the lock, which the wait then lets go.
@@ -268,6 +268,12 @@ fn replace_or_push(views: &mut Vec<(View, u64)>, view: View, visit: u64) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn read_settings_once(databases: Arc<Databases>, workers: Arc<Workers>) {
+    let mut store = Store::new(databases, workers, REST);
+    store.read_settings();
+}
+
 /// Starts `koma-store`, which runs until [`StoreInbox::finish`].
 pub(crate) fn start(
     databases: Arc<Databases>,
@@ -387,6 +393,7 @@ impl Store {
                     };
                     self.put(|updates| updates.settings = Some(settings));
                 }
+                self.workers.jobs.wake();
             }
             Err(error) => {
                 self.log(&error);

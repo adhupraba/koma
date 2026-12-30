@@ -12,12 +12,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use koma_core::{Source, SourceFolder, SourceId};
+use koma_core::{ItemId, Source, SourceFolder, SourceId};
 use koma_db::Databases;
 use koma_library::source_states::SourceStates;
 use koma_library::watch::{ListWish, WatchAction, WatchInbox};
 
 use crate::damage::mark_damaged;
+use crate::job_thread::{self, JobInbox, JobParts};
 use crate::online::Online;
 use crate::outbox::{Message, Outbox};
 use crate::scan_thread::{self, ScanInbox};
@@ -63,6 +64,8 @@ pub struct Workers {
     pub(crate) outbox: Arc<Outbox>,
     store: StoreInbox,
     pub(crate) scans: ScanInbox,
+    pub(crate) jobs: JobInbox,
+    pub(crate) parts: JobParts,
     pub(crate) states: Mutex<SourceStates>,
     state: Mutex<State>,
     /// Makes the root of a source.
@@ -118,6 +121,7 @@ struct State {
     may_run: bool,
     store: Option<JoinHandle<()>>,
     scanning: Start,
+    jobs: Start,
     /// The threads that write to the databases, besides `koma-store`.
     writers: Option<ThreadGroup>,
     /// The threads of the sources. They write nothing.
@@ -142,11 +146,14 @@ impl Workers {
         folder: PathBuf,
         make_root: SourceMaker,
         times: Times,
+        parts: JobParts,
     ) -> Self {
         Self {
             outbox,
             store: StoreInbox::new(online),
             scans: ScanInbox::default(),
+            jobs: JobInbox::default(),
+            parts,
             states: Mutex::default(),
             state: Mutex::default(),
             make_root,
@@ -158,8 +165,8 @@ impl Workers {
     }
 
     /// Notes that a database is damaged, so that the next start checks and repairs, tells the user once and ends
-    /// `koma-scan`. Any worker thread may call it, at any time: it only takes the lock of the scan inbox, which is never
-    /// held over anything that waits. It writes a file, so the thread of the interface must not.
+    /// `koma-scan` and `koma-jobs`. Any worker thread may call it, at any time: it only takes inbox locks, which are
+    /// never held over anything that waits. It writes a file, so the thread of the interface must not.
     pub fn damaged(&self) {
         // A mark that could not be written is tried again at the next damage.
         if !self.marked.load(Ordering::Relaxed) {
@@ -176,6 +183,7 @@ impl Workers {
                 .put(|updates| updates.messages.push(Message::Damaged));
         }
         self.scans.stop();
+        self.jobs.stop();
     }
 
     /// The first frame is on the screen and both files were checked: `sound` is false when one of them is damaged. From
@@ -200,6 +208,7 @@ impl Workers {
         }
         let State {
             scanning,
+            jobs,
             writers,
             watchers,
             watched,
@@ -211,6 +220,14 @@ impl Workers {
                 writers,
                 "koma-scan".to_owned(),
                 Box::new(move || scan_thread::run(databases, workers)),
+            ));
+        }
+        if *jobs != Start::Started {
+            let (databases, workers) = (Arc::clone(databases), Arc::clone(self));
+            refused.extend(jobs.begin(
+                writers,
+                "koma-jobs".to_owned(),
+                Box::new(move || job_thread::run(databases, workers)),
             ));
         }
         for one in watched.iter_mut().filter(|one| one.start != Start::Started) {
@@ -283,7 +300,23 @@ impl Workers {
             .map(|handle| state.store = Some(handle))
     }
 
-    /// Ends the watch threads and `koma-scan` and lets none begin. `koma-store` goes on until
+    /// Tells `koma-jobs` that a stored picture of `item` is missing.
+    pub fn picture_missing(&self, item: ItemId) {
+        self.jobs.missing(item);
+    }
+
+    /// Asks `koma-jobs` to fetch the details of every matched and kept title again. After damage the user is told of
+    /// the damage instead.
+    pub fn refresh_details(&self) {
+        if self.told.load(Ordering::Relaxed) {
+            self.outbox
+                .put(|updates| updates.messages.push(Message::Damaged));
+            return;
+        }
+        self.jobs.refresh();
+    }
+
+    /// Ends the watch threads, `koma-scan` and `koma-jobs` and lets none begin. `koma-store` goes on until
     /// [`Workers::finish_store`].
     pub fn stop(&self) {
         let watched = {
@@ -295,6 +328,7 @@ impl Workers {
             one.inbox.stop();
         }
         self.scans.stop();
+        self.jobs.stop();
     }
 
     /// Waits until `koma-store` has done every change that waits, and ends it. No view is read any more. Without a
@@ -417,6 +451,15 @@ impl Workers {
             .iter()
             .find(|one| one.id == source)
             .map(|one| Arc::clone(&one.root))
+    }
+
+    /// Every source that is watched right now, with its root.
+    pub(crate) fn roots(&self) -> Vec<(SourceId, Arc<dyn SourceRoot>)> {
+        lock(&self.state)
+            .watched
+            .iter()
+            .map(|one| (one.id, Arc::clone(&one.root)))
+            .collect()
     }
 
     /// Gives the states of the sources at `now` to the outbox, which drops what is equal or older.

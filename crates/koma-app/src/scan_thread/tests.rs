@@ -313,6 +313,7 @@ impl Fixture {
             folder.path().to_path_buf(),
             Box::new(move |source| Arc::clone(&made[&source.id]) as Arc<dyn SourceRoot>),
             Times::default(),
+            crate::job_thread::tests::fake_parts(),
         ));
         let scans = Scans {
             databases: Arc::clone(&databases),
@@ -1174,6 +1175,7 @@ fn a_folder_on_the_disk_is_scanned() {
         folder.path().to_path_buf(),
         local_roots(),
         Times::default(),
+        crate::job_thread::tests::fake_parts(),
     ));
     let watched = databases.user().sources().unwrap().into_iter();
     let watched = watched.map(|source| WatchedSource {
@@ -1195,4 +1197,25 @@ fn a_folder_on_the_disk_is_scanned() {
     workers.scan(Some(id));
     assert!(scans.step_caught());
     assert_eq!(workers.outbox.take().messages, [done(id, 2, 0, 0)]);
+}
+
+#[test]
+fn a_scan_wakes_the_jobs() {
+    let fixture = Fixture::with(&[SEVEN], Outbox::new(|| {}));
+    // A scan with a new file wakes the job thread via library_changed.
+    fixture.roots[&SEVEN].set(holding(&[HARBOUR]));
+    fixture
+        .workers
+        .scans
+        .ask(SEVEN, WatchAction::FullRescan, false);
+    assert!(fixture.scans.step_caught());
+    let began = Instant::now();
+    assert!(fixture.workers.jobs.wait(LIMIT));
+    assert!(began.elapsed() < Duration::from_secs(2));
+    // A source that is back wakes the job thread even when the scan finds nothing new.
+    fixture.workers.scans.ask_back(SEVEN);
+    assert!(fixture.scans.step_caught());
+    let began = Instant::now();
+    assert!(fixture.workers.jobs.wait(LIMIT));
+    assert!(began.elapsed() < Duration::from_secs(2));
 }

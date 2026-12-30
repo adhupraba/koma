@@ -10,6 +10,7 @@ use std::time::{Instant, SystemTime};
 use anyhow::Context;
 use koma_app::artwork::{Artwork, Bin, load_picture, warn_first};
 use koma_app::damage::is_sound;
+use koma_app::job_thread::JobParts;
 use koma_app::lifecycle::{
     QuestionBridge, StartupDriver, StartupOutcome, close_databases, end_workers, ended_with,
     outcome_of, settle,
@@ -87,7 +88,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let bridge = create_bridge(&window, clock, Rc::clone(&question_bridge_cell));
     let pictures = Rc::new(RefCell::new(start_pictures(
         &window,
-        context.pictures,
+        context.pictures.clone(),
         gpu.device.clone(),
     )));
 
@@ -97,12 +98,15 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let activation_cell = Rc::new(RefCell::new(start_activation_server(&window)));
     let question_bridge = wire_restore(&window, &question_bridge_cell);
     // Nothing takes the updates yet; the interface is connected in a later pull request.
+    let online = Arc::new(Online::new());
+    let parts = JobParts::new(&online, context.pictures);
     let workers = Arc::new(Workers::new(
         Arc::new(Outbox::new(|| {})),
-        Arc::new(Online::new()),
+        online,
         context.data_path.to_path_buf(),
         local_roots(),
         Times::default(),
+        parts,
     ));
     let driver = start_startup(
         &window,
