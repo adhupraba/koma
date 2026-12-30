@@ -5,17 +5,21 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::rc::Rc;
 use std::time::Duration;
 
 use koma_core::{ItemId, ScanNow, SourceId, SourceNow, SourceState, SourcesNow, VPath};
 
 use crate::data::{FilesData, FolderData, FolderListing, SourceTile};
-use crate::focus::list::cell_id;
+use crate::focus::list::{cell_id, cell_of};
 use crate::names::{on_one_line, shortened};
 use crate::strings::Strings;
 
 /// How long after "Try again" the page says that nothing has changed.
 const TRY_AGAIN: Duration = Duration::from_secs(3);
+
+/// How long a folder page that knows of nothing waits for the disk before it says that there is no answer.
+const LISTING: Duration = Duration::from_secs(10);
 
 /// The most folders of a breadcrumb that are all shown.
 const CRUMB_FOLDERS: usize = 3;
@@ -159,11 +163,73 @@ pub struct FolderView {
     /// What is said in place of the lists.
     pub note: Option<Note>,
     /// The folders.
-    pub folders: Vec<FolderEntry>,
+    pub folders: Rc<Vec<FolderEntry>>,
     /// The films and shows.
-    pub titles: Vec<TitleEntry>,
+    pub titles: Rc<Vec<TitleEntry>>,
     /// The other videos.
-    pub videos: Vec<VideoEntry>,
+    pub videos: Rc<Vec<VideoEntry>>,
+    /// The element that gets the focus when the page opens.
+    pub start: String,
+}
+
+/// The lists of a folder page. They are made when the library or the disk answers, not each time the page is shown: a
+/// folder can hold thousands of videos.
+#[derive(Clone, Default)]
+struct Lists {
+    folders: Rc<Vec<FolderEntry>>,
+    titles: Rc<Vec<TitleEntry>>,
+    videos: Rc<Vec<VideoEntry>>,
+}
+
+/// What a folder page shows that can have the focus: the buttons above the lists, and the lists.
+#[derive(Default)]
+struct Shown {
+    buttons: Entries,
+    lists: Lists,
+}
+
+impl Shown {
+    /// All of it in reading order.
+    fn entries(&self) -> Entries {
+        let mut entries = self.buttons.clone();
+        let folders = self.lists.folders.iter();
+        entries.extend(in_list(
+            "folders",
+            folders.map(|folder| Entry::Folder(folder.path.clone())),
+        ));
+        let titles = self.lists.titles.iter();
+        entries.extend(in_list("titles", titles.map(|row| Entry::Title(row.item))));
+        let videos = self.lists.videos.iter();
+        entries.extend(in_list(
+            "videos",
+            videos.map(|video| Entry::Video(video.path.clone())),
+        ));
+        entries
+    }
+
+    fn entry(&self, node: &str) -> Option<Entry> {
+        let lists = &self.lists;
+        match cell_of(node) {
+            Some(("folders", index)) => {
+                let folder = lists.folders.get(index);
+                folder.map(|folder| Entry::Folder(folder.path.clone()))
+            }
+            Some(("titles", index)) => lists.titles.get(index).map(|row| Entry::Title(row.item)),
+            Some(("videos", index)) => {
+                let video = lists.videos.get(index);
+                video.map(|video| Entry::Video(video.path.clone()))
+            }
+            _ => entry_of(&self.buttons, node).cloned(),
+        }
+    }
+
+    /// Whether nothing that can have the focus differs, told without reading the lists.
+    fn same(&self, other: &Self) -> bool {
+        self.buttons == other.buttons
+            && Rc::ptr_eq(&self.lists.folders, &other.lists.folders)
+            && Rc::ptr_eq(&self.lists.titles, &other.lists.titles)
+            && Rc::ptr_eq(&self.lists.videos, &other.lists.videos)
+    }
 }
 
 /// Something on a page that can have the focus, told apart from the others by what it stands for.
@@ -254,8 +320,7 @@ fn entry_of<'a>(shown: &'a Entries, node: &str) -> Option<&'a Entry> {
 
 /// Where the focus goes from `focused` when a page shows `new` in place of `old`: to the same entry, else to the next
 /// one of the old page that is still there, else to the one before.
-fn follow(old: &Entries, new: &Entries, focused: Option<&str>) -> Moved {
-    let focused = focused?;
+fn follow(old: &Entries, new: &Entries, focused: &str) -> Moved {
     let at = old.iter().position(|(_, node)| node == focused)?;
     let places: HashMap<&Entry, &str> = new
         .iter()
@@ -332,7 +397,7 @@ impl FilesPage {
                 favourites.map(|folder| Entry::Favourite(folder.path.clone())),
             ));
         }
-        let moved = follow(&self.shown, &entries, focused);
+        let moved = focused.and_then(|focused| follow(&self.shown, &entries, focused));
         self.shown = entries;
         (view, moved)
     }
@@ -356,37 +421,50 @@ pub struct FolderPage {
     visit: u64,
     data: Option<FolderData>,
     listing: Option<FolderListing>,
+    lists: Lists,
+    /// When the page last asked.
+    asked: Duration,
+    /// Whether the disk has not listed the folder in time.
+    no_answer: bool,
     files_visit: u64,
     source_name: String,
     favourite: bool,
     now: Option<SourcesNow>,
     /// The state at the last "Try again", and when to say that nothing has changed.
     trying: Option<(SourceState, Duration)>,
-    shown: Entries,
+    /// The button that has the focus in place of the lists, while the page put it there and it was not moved.
+    stand_in: Option<String>,
+    shown: Shown,
 }
 
 impl FolderPage {
-    /// The page of `folder`, or of the root of `source`, as it asks for the first time, in this visit.
+    /// The page of `folder`, or of the root of `source`, as it asks for the first time, in this visit, at `now`.
     #[must_use]
-    pub fn new(source: SourceId, folder: Option<VPath>, visit: u64) -> Self {
+    pub fn new(source: SourceId, folder: Option<VPath>, visit: u64, now: Duration) -> Self {
         Self {
             source,
             folder,
             visit,
             data: None,
             listing: None,
+            lists: Lists::default(),
+            asked: now,
+            no_answer: false,
             files_visit: 0,
             source_name: String::new(),
             favourite: false,
             now: None,
             trying: None,
-            shown: Entries::new(),
+            stand_in: None,
+            shown: Shown::default(),
         }
     }
 
-    /// The page asks again, in a later visit. What it shows stays until the answers arrive.
-    pub fn visit(&mut self, visit: u64) {
+    /// The page asks again, in a later visit, at `now`. What it shows stays until the answers arrive.
+    pub fn visit(&mut self, visit: u64, now: Duration) {
         self.visit = visit;
+        self.asked = now;
+        self.no_answer = false;
     }
 
     /// The source's name, for the question whether to remove it.
@@ -400,7 +478,9 @@ impl FolderPage {
         if data.visit != self.visit {
             return false;
         }
+        self.list_videos(&data);
         self.data = Some(data);
+        self.list_folders();
         true
     }
 
@@ -410,6 +490,7 @@ impl FolderPage {
             return false;
         }
         self.listing = Some(listing);
+        self.list_folders();
         true
     }
 
@@ -441,12 +522,12 @@ impl FolderPage {
             favourite: self.folder.as_ref().map(|_| self.favourite),
             ..FolderView::default()
         };
-        let mut entries = Entries::new();
+        let mut buttons = Entries::new();
         if let Some(folder) = &self.folder {
             let button = Entry::FavouriteButton(folder.clone());
-            entries.push((button, "favourite".to_owned()));
+            buttons.push((button, "favourite".to_owned()));
         }
-        entries.push((Entry::FilesCrumb, "crumb-files".to_owned()));
+        buttons.push((Entry::FilesCrumb, "crumb-files".to_owned()));
         let crumbs = self.crumbs();
         let last = crumbs.len() - 1;
         for (index, (text, target)) in crumbs.into_iter().enumerate() {
@@ -455,7 +536,7 @@ impl FolderPage {
                 opens: target.is_some(),
                 current: index == last,
             });
-            entries.extend(target.map(|target| (target, format!("crumb-{index}"))));
+            buttons.extend(target.map(|target| (target, format!("crumb-{index}"))));
         }
         let now = now_of(self.now.as_ref(), self.source);
         view.hourly = now.is_some_and(|now| now.hourly && now.state == SourceState::Connected);
@@ -479,37 +560,63 @@ impl FolderPage {
             }
             SourceState::Checking | SourceState::Connected => self.fill(&mut view, strings),
         }
-        if view.note.as_ref().is_some_and(|note| note.actions) {
-            entries.push((Entry::TryAgain, "try-again".to_owned()));
-            entries.push((Entry::Remove, "remove".to_owned()));
+        let actions = view.note.as_ref().is_some_and(|note| note.actions);
+        if actions {
+            buttons.push((Entry::TryAgain, "try-again".to_owned()));
+            buttons.push((Entry::Remove, "remove".to_owned()));
         }
-        let folders = view.folders.iter();
-        entries.extend(in_list(
-            "folders",
-            folders.map(|folder| Entry::Folder(folder.path.clone())),
-        ));
-        let titles = view.titles.iter();
-        entries.extend(in_list("titles", titles.map(|row| Entry::Title(row.item))));
-        let videos = view.videos.iter();
-        entries.extend(in_list(
-            "videos",
-            videos.map(|video| Entry::Video(video.path.clone())),
-        ));
-        let moved = follow(&self.shown, &entries, focused);
-        self.shown = entries;
+        let lists = [
+            ("folders", view.folders.len()),
+            ("titles", view.titles.len()),
+            ("videos", view.videos.len()),
+        ];
+        let first = lists.into_iter().find(|(_, count)| *count > 0);
+        let button = if actions { "try-again" } else { "crumb-files" };
+        view.start = first.map_or_else(|| button.to_owned(), |(list, _)| cell_id(list, 0));
+        let shown = Shown {
+            buttons,
+            lists: Lists {
+                folders: view.folders.clone(),
+                titles: view.titles.clone(),
+                videos: view.videos.clone(),
+            },
+        };
+        let moved = self.moved(&shown, &view.start, focused);
+        self.shown = shown;
         (view, moved)
+    }
+
+    /// Where the focus goes from `focused` when the page shows `shown`, which it would open with the focus on `start`.
+    fn moved(&mut self, shown: &Shown, start: &str, focused: Option<&str>) -> Moved {
+        let stand_in = cell_of(start).is_none().then(|| start.to_owned());
+        // Until the focus arrives, where it goes is open.
+        let Some(focused) = focused else {
+            self.stand_in = stand_in;
+            return None;
+        };
+        if self.stand_in.as_deref() == Some(focused) {
+            self.stand_in = stand_in;
+            return (start != focused).then(|| (focused.to_owned(), start.to_owned()));
+        }
+        self.stand_in = None;
+        if self.shown.same(shown) {
+            return None;
+        }
+        follow(&self.shown.entries(), &shown.entries(), focused)
     }
 
     /// The element with this name was chosen.
     pub fn chosen(&mut self, node: &str, now: Duration) -> Option<FilesIntent> {
-        match entry_of(&self.shown, node)?.clone() {
+        match self.shown.entry(node)? {
             Entry::SourceCrumb(source) => Some(FilesIntent::OpenSource(source)),
             Entry::FolderCrumb(folder) | Entry::Folder(folder) => {
                 Some(FilesIntent::OpenFolder(folder))
             }
             Entry::FavouriteButton(folder) => Some(FilesIntent::Favourite(folder, !self.favourite)),
             Entry::TryAgain => {
-                self.trying = Some((self.state(), now + TRY_AGAIN));
+                // A press while the wait runs looks again, but the wait runs on.
+                let state = self.state();
+                self.trying.get_or_insert((state, now + TRY_AGAIN));
                 Some(FilesIntent::TryAgain(self.source))
             }
             Entry::Remove => Some(FilesIntent::RemoveSource(self.source)),
@@ -517,8 +624,10 @@ impl FolderPage {
         }
     }
 
-    /// What the toast says, once, when the source is after "Try again" as it was.
+    /// Ends the waits that are over at `now`, after which the page is to be shown again. Returns what the toast says,
+    /// once, when the source is after "Try again" as it was.
     pub fn due(&mut self, now: Duration, strings: &Strings) -> Option<String> {
+        self.no_answer |= now >= self.asked + LISTING;
         let (state, at) = self.trying?;
         if now < at {
             return None;
@@ -540,7 +649,10 @@ impl FolderPage {
     /// When [`due`](Self::due) is to be asked.
     #[must_use]
     pub fn next_wake(&self) -> Option<Duration> {
-        self.trying.map(|(_, at)| at)
+        let waits = self.listing.is_none() && !self.no_answer;
+        let listing = waits.then(|| self.asked + LISTING);
+        let trying = self.trying.map(|(_, at)| at);
+        listing.into_iter().chain(trying).min()
     }
 
     fn state(&self) -> SourceState {
@@ -574,49 +686,61 @@ impl FolderPage {
         crumbs
     }
 
-    /// Puts the folder's content into the view, or says that there is none.
-    fn fill(&self, view: &mut FolderView, strings: &Strings) {
-        // What a path has below the folder of the page.
-        let prefix = self
-            .folder
-            .as_ref()
-            .map_or_else(String::new, |folder| format!("{}/", folder.path()));
-        let mut known = BTreeSet::new();
-        if let Some(data) = &self.data {
-            view.titles = data
-                .titles
-                .iter()
-                .map(|row| TitleEntry {
-                    item: row.item,
-                    title: on_one_line(&row.title),
-                    year: row.year.map(|year| year.to_string()).unwrap_or_default(),
-                })
-                .collect();
-            for video in &data.videos {
-                let Some(rest) = video.path.path().strip_prefix(&prefix) else {
-                    continue;
-                };
-                if let Some((folder, _)) = rest.split_once('/') {
-                    known.insert(format!("{prefix}{folder}"));
-                } else {
-                    view.videos.push(VideoEntry {
-                        path: video.path.clone(),
-                        item: video.item,
-                        name: on_one_line(rest),
-                    });
-                }
-            }
-        }
-        // Without the disk's own list, the folders are those of the known files.
-        view.folders = if let Some(listing) = &self.listing {
+    /// Makes the rows of the films and the other videos from what the library knows.
+    fn list_videos(&mut self, data: &FolderData) {
+        let titles = data.titles.iter().map(|row| TitleEntry {
+            item: row.item,
+            title: on_one_line(&row.title),
+            year: row.year.map(|year| year.to_string()).unwrap_or_default(),
+        });
+        self.lists.titles = Rc::new(titles.collect());
+        let prefix = self.prefix();
+        let videos = data.videos.iter().filter_map(|video| {
+            let rest = video.path.path().strip_prefix(&prefix)?;
+            (!rest.contains('/')).then(|| VideoEntry {
+                path: video.path.clone(),
+                item: video.item,
+                name: on_one_line(rest),
+            })
+        });
+        let mut videos: Vec<VideoEntry> = videos.collect();
+        videos.sort_by_cached_key(|video| order(&video.name));
+        self.lists.videos = Rc::new(videos);
+    }
+
+    /// Makes the tiles of the folders: those the disk lists, without its list those of the known files.
+    fn list_folders(&mut self) {
+        let mut folders: Vec<FolderEntry> = if let Some(listing) = &self.listing {
             listing.folders.iter().map(folder_entry).collect()
         } else {
+            let prefix = self.prefix();
+            let videos = self.data.iter().flat_map(|data| &data.videos);
+            let known: BTreeSet<String> = videos
+                .filter_map(|video| {
+                    let rest = video.path.path().strip_prefix(&prefix)?;
+                    let (folder, _) = rest.split_once('/')?;
+                    Some(format!("{prefix}{folder}"))
+                })
+                .collect();
             let known = known.into_iter();
             let known = known.filter_map(|path| VPath::new(self.source, path).ok());
             known.map(|path| folder_entry(&path)).collect()
         };
-        view.folders
-            .sort_by_cached_key(|folder| (folder.name.to_lowercase(), folder.name.clone()));
+        folders.sort_by_cached_key(|folder| order(&folder.name));
+        self.lists.folders = Rc::new(folders);
+    }
+
+    /// What a path has in front of what lies below the folder of the page.
+    fn prefix(&self) -> String {
+        let folder = self.folder.as_ref();
+        folder.map_or_else(String::new, |folder| format!("{}/", folder.path()))
+    }
+
+    /// Puts the folder's content into the view, or says why there is none.
+    fn fill(&self, view: &mut FolderView, strings: &Strings) {
+        view.folders = self.lists.folders.clone();
+        view.titles = self.lists.titles.clone();
+        view.videos = self.lists.videos.clone();
         if !view.folders.is_empty() || !view.titles.is_empty() || !view.videos.is_empty() {
             return;
         }
@@ -627,6 +751,12 @@ impl FolderPage {
                 prohibited: true,
                 actions: false,
             }
+        } else if self.listing.is_none() && self.no_answer {
+            Note {
+                title: strings.text("folder-no-answer-title"),
+                body: strings.text("folder-no-answer-body"),
+                ..Note::default()
+            }
         } else {
             Note {
                 body: strings.text("source-looking"),
@@ -634,6 +764,11 @@ impl FolderPage {
             }
         });
     }
+}
+
+/// How folders and videos are sorted: without regard to capitals, then by the exact name.
+fn order(name: &str) -> (String, String) {
+    (name.to_lowercase(), name.to_owned())
 }
 
 #[cfg(test)]

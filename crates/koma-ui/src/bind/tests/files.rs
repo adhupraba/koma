@@ -6,6 +6,7 @@ use crate::data::{
 };
 use crate::files::{FilesPage, FolderPage};
 use koma_core::{ItemId, ScanNow, SourceId, SourceNow, SourceState, SourcesNow, VPath};
+use std::time::Duration;
 
 const DRIVE: SourceId = SourceId(7);
 const FILMS: SourceId = SourceId(3);
@@ -50,7 +51,7 @@ fn content(titles: &[&str], videos: usize) -> FolderData {
         year: Some(2018),
     });
     let videos = (0..videos).map(|index| VideoRow {
-        path: path(&format!("Noir/clip {index}.mkv")),
+        path: path(&format!("Noir/clip {index:05}.mkv")),
         item: ItemId(100),
     });
     FolderData {
@@ -118,7 +119,7 @@ impl Stage {
 
 /// The page of the folder "Noir" of a connected drive.
 fn noir(data: FolderData, listing: &[&str]) -> FolderPage {
-    let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 1);
+    let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 1, Duration::ZERO);
     page.files(&sources(&[(DRIVE, "Travel drive")], &[]));
     page.states(&state(1, SourceState::Connected, false));
     page.data(data);
@@ -195,7 +196,7 @@ fn the_focus_moves_with_its_tile() {
     stage.press(SlintKey::Return);
     assert_eq!(chosen.take(), [(scope.0, "sources/0".to_owned())]);
     // Also while a folder page covers the Files page: coming back finds the same source.
-    let mut folder = FolderPage::new(DRIVE, None, 1);
+    let mut folder = FolderPage::new(DRIVE, None, 1, Duration::ZERO);
     stage.folder(&mut folder);
     page.data(sources(&both, &[]));
     stage.show_files(scope, &mut page);
@@ -237,8 +238,11 @@ fn a_folder_page_lists_folders_titles_and_videos() {
         "2018"
     );
     assert!(!stage.exists("Koma checks this folder every hour."));
-    // From the favourite button down through all of it.
-    assert_eq!(stage.focused(), "favourite");
+    // The page opens on its first entry. From the favourite button down through all of it.
+    assert_eq!(stage.focused(), "folders/0");
+    for _ in 0..3 {
+        stage.press(SlintKey::Backtab);
+    }
     let mut seen = vec![stage.focused()];
     for _ in 0..5 {
         stage.press(SlintKey::Tab);
@@ -260,7 +264,10 @@ fn a_folder_page_lists_folders_titles_and_videos() {
     stage.settle();
     assert!(stage.exists("Other videos"));
     assert_eq!(
-        stage.find("clip 0.mkv").accessible_description().unwrap(),
+        stage
+            .find("clip 00000.mkv")
+            .accessible_description()
+            .unwrap(),
         "No clear title in the name"
     );
     stage.press(SlintKey::UpArrow);
@@ -278,16 +285,116 @@ fn a_folder_page_lists_folders_titles_and_videos() {
 #[test]
 fn a_page_of_which_nothing_is_known_yet_has_the_focus_and_keeps_it() {
     let (stage, _, _) = Stage::files();
-    let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 1);
+    let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 1, Duration::ZERO);
     let scope = stage.folder(&mut page);
     assert!(stage.exists("Looking…"));
-    assert_eq!(stage.focused(), "favourite");
+    assert_eq!(stage.focused(), "crumb-files");
+    // The user moved it away and back: it is theirs now.
     stage.press(SlintKey::Tab);
+    stage.show_folder(scope, &mut page);
+    stage.press(SlintKey::Backtab);
     assert_eq!(stage.focused(), "crumb-files");
     page.data(content(&["Ember"], 0));
     stage.show_folder(scope, &mut page);
     assert_eq!(stage.focused(), "crumb-files");
     assert!(!stage.exists("Looking…"));
+}
+
+#[test]
+fn lists_that_arrive_take_the_focus_from_where_the_page_put_it() {
+    let (stage, _, chosen) = Stage::files();
+    let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 1, Duration::ZERO);
+    let scope = stage.folder(&mut page);
+    assert_eq!(stage.focused(), "crumb-files");
+    page.data(content(&["Ember"], 1));
+    stage.show_folder(scope, &mut page);
+    assert_eq!(stage.focused(), "titles/0");
+    stage.press(SlintKey::DownArrow);
+    assert_eq!(stage.focused(), "videos/0");
+    assert!(chosen.take().is_empty());
+}
+
+#[test]
+fn a_page_that_opens_on_a_drive_that_is_away_starts_on_try_again() {
+    let (stage, _, _) = Stage::files();
+    let mut page = noir(content(&["Ember"], 0), &["Noir/Art"]);
+    page.states(&state(2, SourceState::Away, false));
+    let scope = stage.folder(&mut page);
+    assert_eq!(stage.focused(), "try-again");
+    page.states(&state(3, SourceState::Connected, false));
+    stage.show_folder(scope, &mut page);
+    assert_eq!(stage.focused(), "folders/0");
+}
+
+#[test]
+fn coming_back_to_a_page_finds_the_focus_where_it_was() {
+    let (stage, _, _) = Stage::files();
+    let mut page = noir(content(&["Ember"], 1), &["Noir/Art"]);
+    let scope = stage.folder(&mut page);
+    stage.press(SlintKey::DownArrow);
+    assert_eq!(stage.focused(), "titles/0");
+    stage
+        .bridge
+        .update(|shell, now| shell.open_page(Route::Folder("7/".into()), now));
+    let mut above = FolderPage::new(DRIVE, None, 1, Duration::ZERO);
+    stage.show_folder(stage.current(), &mut above);
+    stage.pass(400);
+    stage.settle();
+    assert_eq!(stage.focused(), "crumb-files");
+    stage.press(SlintKey::Escape);
+    // A new state while the page is coming back asks for its first entry, which must not win.
+    stage.show_folder(scope, &mut page);
+    stage.pass(400);
+    stage.settle();
+    assert_eq!(stage.focused(), "titles/0");
+}
+
+#[test]
+fn a_state_alone_leaves_the_rows_of_the_window() {
+    let (stage, _, _) = Stage::files();
+    let mut page = noir(content(&["Ember"], 1), &["Noir/Art"]);
+    let scope = stage.folder(&mut page);
+    let window = ui::FilesBridge::get(&stage.window);
+    let rows = || window.invoke_folder(scope.0).row_data(0).unwrap();
+    let before = rows();
+    page.states(&state(2, SourceState::Connected, true));
+    stage.show_folder(scope, &mut page);
+    assert!(rows().hourly);
+    assert!(rows().videos == before.videos && rows().titles == before.titles);
+}
+
+#[test]
+fn a_list_is_made_into_rows_once() {
+    let made = std::cell::Cell::new(0);
+    let row = |number: &i32| {
+        made.set(made.get() + 1);
+        *number
+    };
+    let list = Rc::new(vec![7, 3]);
+    let mut from = None;
+    let first = super::super::files::rows(list.clone(), &mut from, &ModelRc::default(), row);
+    let second = super::super::files::rows(list, &mut from, &first, row);
+    assert_eq!(made.get(), 2);
+    assert!(second == first);
+    let third = super::super::files::rows(Rc::new(vec![5]), &mut from, &second, row);
+    assert_eq!(made.get(), 3);
+    assert_eq!(third.iter().collect::<Vec<_>>(), [5]);
+}
+
+#[test]
+fn the_note_of_a_folder_is_placed_as_the_mock_up_has_it() {
+    let (stage, _, _) = Stage::files();
+    let mut page = noir(content(&[], 0), &[]);
+    page.states(&state(2, SourceState::Away, false));
+    stage.folder(&mut page);
+    let top = |label: &str| stage.find(label).absolute_position().y;
+    let title = top("Travel drive isn’t connected");
+    let body = top(
+        "Connect the drive to this computer, then try again. Its films stay in your library while it’s away.",
+    );
+    let buttons = top("Try again");
+    assert!((body - title - 44.0).abs() < 0.5, "{}", body - title);
+    assert!((buttons - body - 72.0).abs() < 0.5, "{}", buttons - body);
 }
 
 #[test]
@@ -329,7 +436,6 @@ fn a_drive_that_is_away_offers_two_buttons() {
     let (stage, _, chosen) = Stage::files();
     let mut page = noir(content(&["Ember"], 1), &["Noir/Art"]);
     let scope = stage.folder(&mut page);
-    stage.press(SlintKey::Tab);
     page.states(&state(2, SourceState::Away, false));
     stage.show_folder(scope, &mut page);
     assert!(stage.exists("Travel drive isn’t connected"));
@@ -347,7 +453,7 @@ fn a_drive_that_is_away_offers_two_buttons() {
     stage.show_folder(scope, &mut page);
     assert!(!stage.exists("Try again"));
     assert!(stage.exists("Ember"));
-    // The button that had the focus is gone; the focus goes on to what is there.
+    // The lists went while the focus was on a folder: it went to the entry before, and stays there.
     assert_eq!(stage.focused(), "crumb-0");
 }
 
@@ -356,6 +462,7 @@ fn an_empty_folder_shows_its_glyph_and_words() {
     let (stage, _, _) = Stage::files();
     let mut page = noir(content(&[], 0), &[]);
     stage.folder(&mut page);
+    assert_eq!(stage.focused(), "crumb-files");
     assert!(stage.exists("Empty folder"));
     assert!(stage.exists("Videos you put in this folder appear here after the next scan."));
     assert!(!stage.exists("Try again") && !stage.exists("Folders"));
@@ -369,15 +476,15 @@ fn a_folder_with_ten_thousand_videos_makes_few_rows() {
     let first = stage.built(scope, "videos");
     assert_eq!(first.start, 0);
     assert!((5..20).contains(&first.end), "{first:?}");
-    assert!(stage.exists("clip 0.mkv"));
+    assert!(stage.exists("clip 00000.mkv"));
     // Scrolled far down, other rows have taken their place. The page has slid in by then: without frames, its way
     // starts when its place is asked for first, which a wheel is.
     stage.wheel(480.0, 400.0, 0.0);
     stage.wheel(480.0, 400.0, -6400.0);
     let then = stage.built(scope, "videos");
     assert!(then.start > 80 && then.len() < 20, "{then:?}");
-    assert!(stage.exists("clip 100.mkv"));
-    assert!(!stage.exists("clip 0.mkv"));
+    assert!(stage.exists("clip 00100.mkv"));
+    assert!(!stage.exists("clip 00000.mkv"));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::*;
 use koma_core::{ScanNow, SourceNow};
+use std::rc::Rc;
 
 use crate::data::{SourceKind, SourceTile, TitleRow, VideoRow};
 
@@ -86,7 +87,7 @@ fn listing(visit: u64, folders: &[&str]) -> FolderListing {
 
 /// The page of the folder "Noir" of the drive, in visit 4, knowing the source and its state.
 fn noir() -> FolderPage {
-    let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 4);
+    let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 4, Duration::ZERO);
     assert!(page.files(&files(1, &[DRIVE], &[])));
     assert!(page.states(&state(1, DRIVE, SourceState::Connected)));
     page
@@ -170,7 +171,7 @@ fn either_half_can_come_first() {
 #[test]
 fn a_half_of_an_old_visit_is_dropped() {
     let mut page = noir();
-    page.visit(6);
+    page.visit(6, Duration::ZERO);
     assert!(!page.data(data(4, &[(7, "Ember", None)], &[])));
     assert!(!page.listing(listing(4, &["Noir/zoo"])));
     let view = show(&mut page);
@@ -179,7 +180,7 @@ fn a_half_of_an_old_visit_is_dropped() {
     assert!(page.data(data(6, &[(3, "Atlas", None)], &[])));
     assert!(page.listing(listing(6, &["Noir/Art"])));
     // What a page shows stays while it asks again.
-    page.visit(8);
+    page.visit(8, Duration::ZERO);
     let view = show(&mut page);
     assert_eq!(folders(&view), ["Art"]);
     assert_eq!(title_texts(&view), [("Atlas", "")]);
@@ -228,7 +229,7 @@ fn a_page_without_a_listing_shows_the_library() {
     assert!(page.listing(listing(4, &["Noir/zoo"])));
     assert_eq!(folders(&show(&mut page)), ["zoo"]);
     // At the root the first part of a path is the folder.
-    let mut root = FolderPage::new(DRIVE, None, 4);
+    let mut root = FolderPage::new(DRIVE, None, 4, Duration::ZERO);
     assert!(root.data(data(4, &[], &[("Shows/a.mkv", 5), ("b.mkv", 3)])));
     let view = show(&mut root);
     assert_eq!(folders(&view), ["Shows"]);
@@ -343,7 +344,7 @@ fn a_source_not_looked_at_is_not_called_away() {
         statuses(&shown(&mut page)),
         [("Looking…", false, false), ("Looking…", false, false)]
     );
-    let mut folder = FolderPage::new(DRIVE, None, 4);
+    let mut folder = FolderPage::new(DRIVE, None, 4, Duration::ZERO);
     let view = show(&mut folder);
     assert_eq!(note(&view), ("", "Looking…", false, false));
     // Nothing is offered for a source that may well be there.
@@ -363,7 +364,7 @@ fn an_empty_source_has_its_own_words() {
         [("No files found", false, false)]
     );
 
-    let mut folder = FolderPage::new(FILMS, None, 4);
+    let mut folder = FolderPage::new(FILMS, None, 4, Duration::ZERO);
     assert!(folder.files(&files(1, &[FILMS], &[])));
     assert!(folder.states(&state(1, FILMS, SourceState::Empty)));
     // What the library still knows stays out of sight.
@@ -453,6 +454,7 @@ fn try_again_says_after_three_seconds_that_nothing_changed() {
     let at = Duration::from_millis;
     let strings = Strings::english();
     let mut page = noir();
+    assert!(page.listing(listing(4, &[])));
     assert!(page.states(&state(2, DRIVE, SourceState::Away)));
     show(&mut page);
     assert_eq!(page.next_wake(), None);
@@ -480,21 +482,26 @@ fn try_again_says_after_three_seconds_that_nothing_changed() {
     assert_eq!(page.due(at(7000), &strings), None);
     assert_eq!(page.next_wake(), None);
 
-    // Empty has its own words, and pressing again waits from then on.
+    // Empty has its own words. Pressing again looks again, but the wait runs on from the first press.
     assert!(page.states(&state(5, DRIVE, SourceState::Empty)));
     show(&mut page);
+    assert!(page.listing(listing(4, &[])));
     assert!(page.chosen("try-again", at(8000)).is_some());
-    assert!(page.chosen("try-again", at(9000)).is_some());
-    assert_eq!(page.due(at(11_000), &strings), None);
     assert_eq!(
-        page.due(at(12_000), &strings),
+        page.chosen("try-again", at(9000)),
+        Some(FilesIntent::TryAgain(DRIVE))
+    );
+    assert_eq!(page.next_wake(), Some(at(11_000)));
+    assert_eq!(page.due(at(10_999), &strings), None);
+    assert_eq!(
+        page.due(at(11_000), &strings),
         Some("Koma still finds no files in Travel drive".to_owned())
     );
 }
 
 #[test]
 fn only_a_folder_below_a_source_has_the_favourite_button() {
-    let mut root = FolderPage::new(DRIVE, None, 4);
+    let mut root = FolderPage::new(DRIVE, None, 4, Duration::ZERO);
     assert!(root.files(&files(1, &[DRIVE], &["Noir"])));
     assert_eq!(show(&mut root).favourite, None);
     assert_eq!(root.chosen("favourite", Duration::ZERO), None);
@@ -517,7 +524,7 @@ fn only_a_folder_below_a_source_has_the_favourite_button() {
 
 #[test]
 fn a_breadcrumb_leads_back_the_way_it_came() {
-    let mut page = FolderPage::new(DRIVE, Some(path("Films/Noir")), 4);
+    let mut page = FolderPage::new(DRIVE, Some(path("Films/Noir")), 4, Duration::ZERO);
     assert!(page.files(&files(1, &[DRIVE], &[])));
     let view = show(&mut page);
     let crumbs: Vec<(&str, bool, bool)> = view
@@ -550,7 +557,7 @@ fn a_breadcrumb_leads_back_the_way_it_came() {
 #[test]
 fn a_deep_breadcrumb_leaves_the_middle_out() {
     let crumbs = |folder: &str| {
-        let mut page = FolderPage::new(DRIVE, Some(path(folder)), 4);
+        let mut page = FolderPage::new(DRIVE, Some(path(folder)), 4, Duration::ZERO);
         assert!(page.files(&files(1, &[DRIVE], &[])));
         let view = show(&mut page);
         let crumbs = view.crumbs.iter();
@@ -721,7 +728,7 @@ fn names_that_look_like_markup_are_shown_as_they_are() {
     assert_eq!(view.sources[0].name, "<b>bold</b> second $line");
     assert_eq!(view.favourites[0].name, "<i>x & {y}");
 
-    let mut folder = FolderPage::new(DRIVE, Some(path("**x**\t[y](z)")), 4);
+    let mut folder = FolderPage::new(DRIVE, Some(path("**x**\t[y](z)")), 4, Duration::ZERO);
     assert!(folder.files(&answer));
     assert!(folder.data(data(
         4,
@@ -805,4 +812,174 @@ fn one_kind_of_content_is_no_empty_folder() {
         assert!(page.listing(listing));
         assert!(show(&mut page).note.is_none());
     }
+}
+
+const NO_ANSWER: (&str, &str, bool, bool) = (
+    "No answer from the disk",
+    "Koma could not read this folder. Go back and open it again to try once more.",
+    false,
+    false,
+);
+
+#[test]
+fn a_listing_that_never_comes_ends_the_wait() {
+    let at = Duration::from_millis;
+    let strings = Strings::english();
+    let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 4, at(500));
+    assert!(page.data(data(4, &[], &[])));
+    assert_eq!(page.next_wake(), Some(at(10_500)));
+    assert_eq!(page.due(at(10_499), &strings), None);
+    assert_eq!(note(&show(&mut page)), ("", "Looking…", false, false));
+    assert_eq!(page.next_wake(), Some(at(10_500)));
+    // There is no toast: the page itself says it.
+    assert_eq!(page.due(at(10_500), &strings), None);
+    assert_eq!(note(&show(&mut page)), NO_ANSWER);
+    assert_eq!(page.next_wake(), None);
+    // Asking again waits anew.
+    page.visit(6, at(20_000));
+    assert_eq!(note(&show(&mut page)), ("", "Looking…", false, false));
+    assert_eq!(page.next_wake(), Some(at(30_000)));
+    assert_eq!(page.due(at(30_000), &strings), None);
+    assert_eq!(note(&show(&mut page)), NO_ANSWER);
+    // A list that is late takes the place of the note.
+    assert!(page.listing(listing(6, &[])));
+    assert_eq!(note(&show(&mut page)).0, "Empty folder");
+    assert!(page.listing(listing(6, &["Noir/Art"])));
+    let view = show(&mut page);
+    assert!(view.note.is_none());
+    assert_eq!(folders(&view), ["Art"]);
+}
+
+#[test]
+fn a_listing_in_time_leaves_nothing_to_wait_for() {
+    let mut page = noir();
+    assert_eq!(page.next_wake(), Some(Duration::from_secs(10)));
+    assert!(page.listing(listing(4, &[])));
+    assert_eq!(page.next_wake(), None);
+    let later = Duration::from_mins(1);
+    assert_eq!(page.due(later, &Strings::english()), None);
+    // Without the library's answer the page still looks.
+    assert_eq!(note(&show(&mut page)), ("", "Looking…", false, false));
+    // What the library knows is shown, not the note.
+    let mut page = noir();
+    assert!(page.data(data(4, &[(7, "Ember", None)], &[])));
+    assert_eq!(page.due(later, &Strings::english()), None);
+    assert!(show(&mut page).note.is_none());
+}
+
+#[test]
+fn the_earlier_wait_wakes_first() {
+    let at = Duration::from_millis;
+    let strings = Strings::english();
+    let mut page = noir();
+    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    show(&mut page);
+    assert!(page.chosen("try-again", at(500)).is_some());
+    assert_eq!(page.next_wake(), Some(at(3500)));
+    assert!(page.due(at(3500), &strings).is_some());
+    assert_eq!(page.next_wake(), Some(at(10_000)));
+    assert!(page.chosen("try-again", at(8000)).is_some());
+    assert_eq!(page.next_wake(), Some(at(10_000)));
+    assert_eq!(page.due(at(10_000), &strings), None);
+    assert_eq!(page.next_wake(), Some(at(11_000)));
+    assert!(page.due(at(11_000), &strings).is_some());
+    assert_eq!(page.next_wake(), None);
+}
+
+#[test]
+fn a_state_alone_leaves_the_lists_as_they_are() {
+    let mut page = noir();
+    assert!(page.data(data(4, &[(7, "Ember", None)], &[("Noir/b.mkv", 5)])));
+    assert!(page.listing(listing(4, &["Noir/Art"])));
+    let before = show(&mut page);
+    assert!(page.states(&state(2, DRIVE, SourceState::Connected)));
+    assert!(page.files(&files(2, &[DRIVE], &["Noir"])));
+    let after = show(&mut page);
+    assert!(Rc::ptr_eq(&before.folders, &after.folders));
+    assert!(Rc::ptr_eq(&before.titles, &after.titles));
+    assert!(Rc::ptr_eq(&before.videos, &after.videos));
+    assert!(page.data(data(4, &[(3, "Atlas", None)], &[])));
+    assert_eq!(title_texts(&show(&mut page)), [("Atlas", "")]);
+    assert!(page.listing(listing(4, &["Noir/zoo"])));
+    assert_eq!(folders(&show(&mut page)), ["zoo"]);
+}
+
+#[test]
+fn folders_and_videos_are_sorted_without_regard_to_capitals() {
+    let mut page = noir();
+    assert!(page.data(data(
+        4,
+        &[],
+        &[
+            ("Noir/b.mkv", 7),
+            ("Noir/a.mkv", 3),
+            ("Noir/C.mkv", 5),
+            ("Noir/A.mkv", 9),
+        ],
+    )));
+    assert!(page.listing(listing(4, &["Noir/y", "Noir/x", "Noir/Z", "Noir/X"])));
+    let view = show(&mut page);
+    assert_eq!(video_names(&view), ["A.mkv", "a.mkv", "b.mkv", "C.mkv"]);
+    assert_eq!(folders(&view), ["X", "x", "y", "Z"]);
+}
+
+#[test]
+fn the_focus_starts_on_the_first_entry() {
+    let mut page = noir();
+    assert_eq!(show(&mut page).start, "crumb-files");
+    assert!(page.data(data(4, &[], &[("Noir/b.mkv", 5)])));
+    assert_eq!(show(&mut page).start, "videos/0");
+    assert!(page.data(data(4, &[(7, "Ember", None)], &[("Noir/b.mkv", 5)])));
+    assert_eq!(show(&mut page).start, "titles/0");
+    assert!(page.listing(listing(4, &["Noir/Art"])));
+    assert_eq!(show(&mut page).start, "folders/0");
+    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    assert_eq!(show(&mut page).start, "try-again");
+}
+
+#[test]
+fn lists_that_arrive_take_the_focus_the_page_placed() {
+    let strings = Strings::english();
+    let to = |page: &mut FolderPage, focused: &str| page.show(&strings, Some(focused)).1;
+    let film = [(7, "Ember", None)];
+
+    let mut page = noir();
+    assert_eq!(page.show(&strings, None).1, None);
+    assert_eq!(to(&mut page, "crumb-files"), None);
+    assert!(page.data(data(4, &film, &[])));
+    assert_eq!(
+        to(&mut page, "crumb-files"),
+        moved("crumb-files", "titles/0")
+    );
+    // On a list, the focus stays with its entry.
+    assert!(page.listing(listing(4, &["Noir/Art"])));
+    assert_eq!(to(&mut page, "titles/0"), None);
+    assert_eq!(to(&mut page, "crumb-files"), None);
+
+    // The user moved it: it stays, also back where the page had put it.
+    let mut page = noir();
+    page.show(&strings, None);
+    assert_eq!(to(&mut page, "favourite"), None);
+    assert_eq!(to(&mut page, "crumb-files"), None);
+    assert!(page.data(data(4, &film, &[])));
+    assert_eq!(to(&mut page, "crumb-files"), None);
+
+    // A button that stands in for the lists hands the focus on when they come back.
+    let mut page = noir();
+    assert!(page.data(data(4, &film, &[])));
+    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    page.show(&strings, None);
+    assert_eq!(to(&mut page, "try-again"), None);
+    assert!(page.states(&state(3, DRIVE, SourceState::Connected)));
+    assert_eq!(to(&mut page, "try-again"), moved("try-again", "titles/0"));
+
+    // Before the focus arrives, the page changes its mind freely.
+    let mut page = noir();
+    page.show(&strings, None);
+    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    page.show(&strings, None);
+    assert!(page.states(&state(3, DRIVE, SourceState::Connected)));
+    assert!(page.listing(listing(4, &["Noir/Art"])));
+    assert_eq!(page.show(&strings, None).0.start, "folders/0");
+    assert_eq!(to(&mut page, "folders/0"), None);
 }

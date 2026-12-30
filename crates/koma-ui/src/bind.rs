@@ -45,7 +45,7 @@ struct Inner {
     toasts: Rc<VecModel<ui::ToastState>>,
     tooltips: Rc<VecModel<ui::TooltipState>>,
     /// The state of each folder page, by its scope.
-    folders: RefCell<HashMap<i32, Rc<VecModel<ui::FolderState>>>>,
+    folders: RefCell<HashMap<i32, files::Folder>>,
 }
 
 impl Bridge {
@@ -861,6 +861,8 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_folder_remove(text("folder-remove"));
     global.set_folder_empty_title(text("folder-empty-title"));
     global.set_folder_empty_body(text("folder-empty-body"));
+    global.set_folder_no_answer_title(text("folder-no-answer-title"));
+    global.set_folder_no_answer_body(text("folder-no-answer-body"));
 }
 
 /// Fills the confirm sheet with the question of `prompt`.

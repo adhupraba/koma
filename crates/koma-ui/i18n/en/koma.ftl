@@ -111,5 +111,7 @@ folder-try-again = Try again
 folder-remove = Remove source
 folder-empty-title = Empty folder
 folder-empty-body = Videos you put in this folder appear here after the next scan.
+folder-no-answer-title = No answer from the disk
+folder-no-answer-body = Koma could not read this folder. Go back and open it again to try once more.
 toast-still-away = { $name } is still not connected
 toast-still-empty = Koma still finds no files in { $name }

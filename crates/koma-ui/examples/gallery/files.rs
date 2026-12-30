@@ -64,6 +64,7 @@ fn demo(name: &str) -> Option<(i64, &'static str)> {
         "no-files" => (5, ""),
         "empty" => (2, "Home video"),
         "long" => (2, "Recordings"),
+        "no-answer" => (2, "Camera card"),
         _ => return None,
     })
 }
@@ -100,11 +101,11 @@ impl State {
     /// The page of a folder with everything that the library would answer.
     fn folder(&mut self, source: SourceId, folder: Option<VPath>) -> FolderPage {
         let path = folder.as_ref().map_or("", VPath::path).to_owned();
-        let mut page = FolderPage::new(source, folder, self.visit);
+        let mut page = FolderPage::new(source, folder, self.visit, self.start.elapsed());
         page.files(&self.files_data());
         page.states(&now());
-        // Nothing is known of a source that was not looked at.
-        if source.0 == 6 {
+        // Nothing is known of a source that was not looked at, and nothing of a folder whose disk hangs.
+        if source.0 == 6 || path == "Camera card" {
             return page;
         }
         let below = |name: &str| {
@@ -211,6 +212,11 @@ impl Demo {
         let mut page = state.folder(source, folder);
         self.bridge
             .show_folder(scope, &mut page, &Strings::english());
+        if let Some(at) = page.next_wake() {
+            let demo = self.clone();
+            let wait = at.saturating_sub(state.start.elapsed());
+            Timer::single_shot(wait, move || demo.wake(scope));
+        }
         state.folders.insert(scope.0, page);
     }
 
@@ -237,7 +243,7 @@ impl Demo {
             Some(FilesIntent::Favourite(folder, on)) => self.favourite(scope, &folder, on),
             Some(FilesIntent::TryAgain(_)) => {
                 let demo = self.clone();
-                Timer::single_shot(Duration::from_secs(3), move || demo.said(scope));
+                Timer::single_shot(Duration::from_secs(3), move || demo.wake(scope));
             }
             Some(FilesIntent::RemoveSource(_)) => toast("The app asks before it removes this"),
             None => {}
@@ -260,12 +266,17 @@ impl Demo {
         }
     }
 
-    fn said(&self, scope: Scope) {
+    /// Ends the waits of a folder page that are over.
+    fn wake(&self, scope: Scope) {
         let text = {
             let state = &mut *self.state.borrow_mut();
             let elapsed = state.start.elapsed();
-            let page = state.folders.get_mut(&scope.0);
-            page.and_then(|page| page.due(elapsed, &Strings::english()))
+            let Some(page) = state.folders.get_mut(&scope.0) else {
+                return;
+            };
+            let text = page.due(elapsed, &Strings::english());
+            self.bridge.show_folder(scope, page, &Strings::english());
+            text
         };
         if let Some(text) = text {
             self.bridge

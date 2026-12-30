@@ -529,6 +529,12 @@ impl Shell {
         list.map_or(0..0, |list| list.shown.clone())
     }
 
+    /// Where a page that is opening puts its focus, when the focus has no place in it to go back to. Call it before the
+    /// page has the focus; later it changes nothing.
+    pub fn prefer(&mut self, scope: Scope, id: &str) {
+        self.focus.prefer(scope, id);
+    }
+
     /// The element of `scope` that has the focus, or had it last, also in a page that is covered.
     #[must_use]
     pub fn focused_in(&self, scope: Scope) -> Option<&str> {
