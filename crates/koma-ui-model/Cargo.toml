@@ -1,0 +1,24 @@
+[package]
+name = "koma-ui-model"
+description = "Koma's interface logic that names no Slint type: focus, navigation, overlays, input, view-models and texts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fluent-bundle = "0.16.0"
+koma-core = { path = "../koma-core" }
+tracing = "0.1.44"
+
+[dev-dependencies]
+# The parser of fluent-bundle, which does not export its types: for the test that reads the keys.
+fluent-syntax = "0.12.0"
+# A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
+koma-features = { path = "../koma-features" }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }

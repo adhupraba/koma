@@ -40,8 +40,9 @@ The modules that decide what the shell does already named no Slint type.
    `strings` reads.
 2. It depends on `koma-core` and no other Koma crate, and outside Koma on `fluent-bundle` and `tracing`. It has no Slint
    and no IO. It has `#![forbid(unsafe_code)]` and `#![deny(missing_docs)]` at its root.
-3. `koma-ui` depends on `koma-ui-model`, `koma-core` and, for the video picture, `koma-render`. It keeps the `.slint`
-   files, the generated code and `bind`, and re-exports the moved modules under their old names, so no caller changes.
+3. `koma-ui` depends on `koma-ui-model`. It may still use `koma-core` and, for the video picture, `koma-render`, as
+   ADR-0019 allows; today it needs neither. It keeps the `.slint` files, the generated code and `bind`, and re-exports
+   the moved modules under their old names, so no caller changes.
 4. A module of the interface goes into `koma-ui-model` unless it names a Slint type.
 
 ## Consequences
