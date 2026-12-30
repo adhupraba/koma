@@ -3052,16 +3052,24 @@ dependencies = [
 name = "koma-ui"
 version = "0.1.0"
 dependencies = [
- "fluent-bundle",
- "fluent-syntax",
  "i-slint-backend-testing",
  "i-slint-common",
  "i-slint-core",
- "koma-core",
  "koma-features",
  "koma-platform",
+ "koma-ui-model",
  "slint",
  "slint-build",
+]
+
+[[package]]
+name = "koma-ui-model"
+version = "0.1.0"
+dependencies = [
+ "fluent-bundle",
+ "fluent-syntax",
+ "koma-core",
+ "koma-features",
  "tracing",
  "tracing-subscriber",
 ]

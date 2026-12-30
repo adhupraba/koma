@@ -1,0 +1,58 @@
+# koma-ui-model
+
+The logic of Koma's interface: what the shell does, apart from drawing it. No module names a Slint type, so all of it is
+tested without a window, and a mutant of it compiles no generated code
+([ADR-0075](../../docs/adr/0075-interface-logic-without-slint.md)). [`koma-ui`](../koma-ui/README.md) connects it to the
+Slint files and re-exports its modules under the same names
+([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). It depends on `koma-core` and no other
+Koma crate.
+
+## Public API
+Times are passed in, so no module reads a clock.
+- `focus` — `FocusEngine` (scopes, census, ring), `focus::spatial::nearest`, and the types `Direction`, `Rect`, `Size`,
+  `Point`, `Scope` ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)). A shelf or grid takes part in a census as a
+  `List` (`report_list`): inside it the focus moves by the items' numbers, and `Resolution` says whether the target has no
+  element now (`missing`) and whether an arrow key led there (`moved`). Only both together scroll to the item: a sheet that
+  closes leaves the page as it was scrolled. Left and Right stop at the ends of a list with a single row, as a shelf or a grid with few items is,
+  and bring the item back into view; from
+  the sides of a grid with several rows they go on to what lies beside it. Down stops at Undo in a toast before the page scrolls on below it.
+- `focus::list` — for virtualised lists: `step`, `visible`, `cells` (the items to create), `scrolled` (the offset that
+  shows an item), and `cell_id` and `cell_of` for the ids of the items.
+- `nav` — `Navigation`: the tab and its stack of pages, with their phases and what is visible.
+- `pages` — `Pages` runs a `Navigation` over time. `push`, `pop`, `switch_tab` and `inserted` start the movements,
+  `advance` ends those that are due and returns the scopes of the pages that are gone, `next_wake` says when. `views` gives
+  each page's `Place`, which Slint animates to; `current`, `tab`, `at_first_page` and `is_scrolled` are for the top bar.
+- `overlay` — `Overlays`: sheets (`top_sheet`), the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
+  `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
+  menu does not open with its focus there.
+- `input` — `command` for keys and `Gamepad` for buttons, stick and repeat; `Press` tells a double click.
+- `scroll` — `Bar`: where the thumb of a scroll bar lies and which offset a press or drag leads to; `grip` says where a press
+  holds the thumb.
+- `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) from the
+  desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
+  `koma-ui`'s
+  `bind::show_window_buttons` shows them.
+- `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
+- `data` — what `koma-app` gives the Files, folder, Library and Settings pages: `SourceKind`, `SourceTile`, `FilesData`,
+  `FolderData` (`TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary` (including
+  `returned`), over types of `koma-core`. The data of a page carries the number of its `visit`. `Debug` leaves out names,
+  titles and paths (ADR-0028). No page shows them yet.
+- `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
+- `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
+  what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing). `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
+  open; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
+  the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
+
+## Invariants
+- No Slint and no IO. A module that names a Slint type belongs in `koma-ui`.
+- `#![forbid(unsafe_code)]` at the root.
+- The last of the active focus scopes is the main one; it gets the focus when it changes. Report the focus of an opener
+  (`FocusEngine::gained`) before opening its layer, so that it gets the focus back.
+- Each message of `i18n/en/koma.ftl` without variables has a property in `koma-ui`'s `ui/strings.slint`, in the same order
+  (tested). Those with variables have none: the view-models format them with `Strings::format`.
+- The gamepad's dead zone, repeat times and turn threshold are constants in `src/input.rs`: they describe the input, not
+  the look, so they are not theme tokens.
+
+## How to test
+`cargo test -p koma-ui-model`: plain unit tests that need no window, no GPU and no clock. The tests of `koma-ui`'s bridge
+do not run for this crate's mutants, so each behaviour needs a test here.

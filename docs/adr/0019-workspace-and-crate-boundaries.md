@@ -1,6 +1,6 @@
 # ADR-0019: Workspace layout and crate boundaries
 
-- **Status:** Accepted
+- **Status:** Accepted; superseded in part by [ADR-0075](0075-interface-logic-without-slint.md) (2026-12-30)
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 

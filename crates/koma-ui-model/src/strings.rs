@@ -217,7 +217,7 @@ broken = See { nothing }
 
     #[test]
     fn every_static_key_has_a_property_and_every_property_a_key() {
-        let slint = include_str!("../ui/strings.slint");
+        let slint = include_str!("../../koma-ui/ui/strings.slint");
         let properties: Vec<&str> = slint
             .lines()
             .filter_map(|line| line.trim().strip_prefix("in property <string> "))
