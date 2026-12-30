@@ -43,7 +43,10 @@ Times are passed in, so no module reads a clock.
   the time too: the wait starts anew when a source that was away or empty can be used again, and the owner then asks
   for the listing again. `FolderView::start` is where the focus goes when the page opens. `Debug` of
   `FilesIntent` has no paths (ADR-0028). Names are drawn as they are, on one line.
-- `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
+- `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_utc_datetime`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
+- `library` — `SCAN_NODE`, `REFRESH_NODE`, `LibraryIntent`, `ScanAction`, `LibraryFolderRow`, `LibrarySourceGroup`, `LibraryView`, `LibraryPage`: pure view-model for the Library page (UI spec §2.4), including scan spinner rules (`Runs`, `Stuck`, `pending`, `damaged`), file-based scan toasts, review row hidden at 0, case-insensitive folder groups, focus tracking, and optimistic folder-inclusion toggling so failed saves revert.
+- `add_files` — `ADD_FILES_SHEET`, `AddFilesAction`, `AddFilesStep`, `AddFilesView`, `AddFiles`, `added_toast`: pure view-model for the local Add files sheet (UI spec §3.1) with `can_pick` D27 fallback, double-pick guard, and non-empty name validation.
+- `settings` — `SettingsIntent`, `SettingsView`, `SettingsPage`: pure view-model for Settings (UI spec §2.8, Metadata -> Offline mode) with optimistic toggling so failed saves revert.
 - `confirm` — `CONFIRM_SHEET`, `ConfirmKind`, `ConfirmPrompt` (`remove_source`, `refresh_details`) and `Confirm`, which
   opens the confirm sheet and remembers what it asked: `acted` gives the kind that was shown if the action was chosen,
   and every other way to close is Cancel (`closed`). While one question is open, no other replaces it; a sheet that

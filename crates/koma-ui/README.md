@@ -4,12 +4,13 @@ Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgp
 the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)), the components and overlays, and the
 bridge to the plain Rust modules of [`koma-ui-model`](../koma-ui-model/README.md) that decide what the shell does
 ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell around the screens is there
-(top bar, page host, lists, splash), and of the screens the Files and folder pages; the others follow in step 11.
+(top bar, page host, lists, splash), and of the screens the Files, folder, Library and Settings pages plus the Add files
+sheet; the others follow in step 11.
 `examples/gallery.rs` shows everything with made-up content.
 
 ## Public API
 The Rust modules without Slint types (`focus`, `nav`, `pages`, `overlay`, `input`, `scroll`, `chrome`, `files`,
-`restore`, `confirm`, `notice`, `data`, `strings` and `shell`) are in [`koma-ui-model`](../koma-ui-model/README.md)
+`library`, `add_files`, `settings`, `restore`, `confirm`, `notice`, `data`, `strings` and `shell`) are in [`koma-ui-model`](../koma-ui-model/README.md)
 ([ADR-0075](../../docs/adr/0075-interface-logic-without-slint.md)). This crate re-exports them under the same names, so
 `koma_ui::shell` is `koma_ui_model::shell`.
 
@@ -18,7 +19,8 @@ With Slint types:
   result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`;
   `show_confirm` fills `ConfirmBridge`. Both sheets report their buttons through `acted` of their global. `show_files`
   and `show_folder` draw a view-model on the page with that focus scope; what is chosen there arrives at
-  `FilesBridge.chosen`.
+  `FilesBridge.chosen`. `show_library`, `show_add_files` and `show_settings` fill `LibraryBridge`, `AddFilesBridge` and
+  `SettingsBridge`.
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
@@ -32,10 +34,10 @@ Slint:
   button; the ring goes around the picture, `lifts` is for posters, and children lie on the picture), `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
   `Tile` and `ListRow` (of the Files and folder pages), `TooltipArea` (gives a control a tooltip),
   `ScrollArea` (clips and scrolls, for pages, sheets and menus, with a bar that can be dragged).
-- `ui/overlays/` — `ConfirmSheet` and `NoticeSheet` (both a `Sheet` with their words), `Dialogs`, `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
+- `ui/overlays/` — `AddFilesSheet`, `ConfirmSheet` and `NoticeSheet` (each a `Sheet` with its words or form), `Dialogs`, `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
-- `ui/pages/` — `Screen`, the content of a page by its kind, with `FilesScreen`, `FolderScreen` and `FilesBridge`.
+- `ui/pages/` — `Screen`, the content of a page by its kind, with `FilesScreen`, `FolderScreen`, `LibraryScreen`, `SettingsScreen`, `FilesBridge`, `LibraryBridge` and `SettingsBridge`.
 - `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`,
   `Rows` and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
   `ListBridge` and `WindowBridge` (order and style of the window buttons, the window's state, and the space that a row at the
