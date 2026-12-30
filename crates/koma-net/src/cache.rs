@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use koma_core::CLOCK_TOLERANCE;
+use koma_core::{CLOCK_TOLERANCE, Interrupt};
 use sha2::{Digest, Sha256};
 
 const MAGIC: &[u8; 8] = b"KMCACHE1";
@@ -123,20 +123,15 @@ impl DiskCache {
     }
 
     /// Removes every expired entry, also what a write that was stopped half-way has left. It reads only the header of
-    /// each file. Nothing else removes an expired entry that nobody asks for.
+    /// each file. Nothing else removes an expired entry that nobody asks for. It ends between two files once `interrupt`
+    /// is triggered; what it has not looked at stays.
     ///
     /// # Errors
     /// Returns [`CacheError::Io`] if the directory cannot be read or a file cannot be removed.
-    pub fn sweep(&self, now: SystemTime) -> Result<(), CacheError> {
+    pub fn sweep(&self, now: SystemTime, interrupt: &Interrupt) -> Result<(), CacheError> {
         self.files(&["cache", "part"])
             .and_then(|files| {
-                files.into_iter().try_for_each(|(path, _)| {
-                    if is_dead(&path, now) {
-                        fs::remove_file(&path).or_else(ignore_not_found)
-                    } else {
-                        Ok(())
-                    }
-                })
+                remove_dead(&mut files.into_iter().map(|(path, _)| path), now, interrupt)
             })
             .map_err(CacheError::from)
     }
@@ -282,6 +277,23 @@ impl DiskCache {
             })
         })
     }
+}
+
+/// Removes the dead files of `found` until `interrupt` is triggered.
+fn remove_dead(
+    found: &mut dyn Iterator<Item = PathBuf>,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> io::Result<()> {
+    found
+        .take_while(|_| !interrupt.is_triggered())
+        .try_for_each(|path| {
+            if is_dead(&path, now) {
+                fs::remove_file(&path).or_else(ignore_not_found)
+            } else {
+                Ok(())
+            }
+        })
 }
 
 fn ignore_not_found(err: io::Error) -> io::Result<()> {
@@ -814,7 +826,7 @@ mod tests {
         }
         let broken = by_hand(&cache, "broken.cache", b"short", 10);
         let foreign = by_hand(&cache, "foreign.cache", &[b'x'; 64], 10);
-        cache.sweep(at(160)).unwrap();
+        cache.sweep(at(160), &Interrupt::new()).unwrap();
         assert!(has(&cache, "live") && has(&cache, "fresh"));
         assert!(!has(&cache, "gone") && !has(&cache, "older"));
         assert!(!broken.exists() && !foreign.exists());
@@ -837,7 +849,7 @@ mod tests {
         );
         // A write that is under way may not have its header yet.
         let begun = by_hand(&cache, ".tmp-1-3.part", b"KMCA", 10);
-        cache.sweep(at(160)).unwrap();
+        cache.sweep(at(160), &Interrupt::new()).unwrap();
         assert!(!old.exists());
         assert!(young.exists() && begun.exists());
     }
@@ -849,13 +861,42 @@ mod tests {
         let bare = by_hand(&cache, "cache", b"short", 10);
         let folder = cache.dir.join("folder.cache");
         fs::create_dir(&folder).unwrap();
-        cache.sweep(at(1_000_000)).unwrap();
+        cache.sweep(at(1_000_000), &Interrupt::new()).unwrap();
         assert!(notes.exists() && bare.exists() && folder.exists());
         fs::remove_dir_all(&cache.dir).unwrap();
         assert_eq!(
-            cache.sweep(at(1_000_000)),
+            cache.sweep(at(1_000_000), &Interrupt::new()),
             Err(CacheError::Io(io::ErrorKind::NotFound))
         );
+    }
+
+    #[test]
+    fn a_sweep_ends_when_it_is_stopped() {
+        let (_dir, cache) = store(4096);
+        for key in ["first", "second", "third"] {
+            cache
+                .put(key, 200, b"body", Duration::from_mins(1), at(100))
+                .unwrap();
+        }
+        let stopped = Interrupt::new();
+        stopped.trigger();
+        cache.sweep(at(1_000), &stopped).unwrap();
+        assert!(has(&cache, "first") && has(&cache, "second") && has(&cache, "third"));
+
+        // Stopped between two files: what has not been looked at stays.
+        let stop = Interrupt::new();
+        let mut found = ["third", "first", "second"]
+            .into_iter()
+            .enumerate()
+            .map(|(place, key)| {
+                if place == 1 {
+                    stop.trigger();
+                }
+                cache.entry_path(key)
+            });
+        remove_dead(&mut found, at(1_000), &stop).unwrap();
+        assert!(!has(&cache, "third"));
+        assert!(has(&cache, "first") && has(&cache, "second"));
     }
 
     #[test]
@@ -877,7 +918,7 @@ mod tests {
         put("far", ahead + 1);
         assert_eq!(cache.get_named(&DiskCache::name_of("far"), now), None);
         put("far", ahead + 1);
-        cache.sweep(now).unwrap();
+        cache.sweep(now, &Interrupt::new()).unwrap();
         assert!(has(&cache, "near") && !has(&cache, "far"));
     }
 
@@ -890,7 +931,7 @@ mod tests {
         // Long after, and before by a clock that was set back.
         for now in [at(u64::from(u32::MAX) * 4), at(100)] {
             assert!(cache.get("own", now).is_some());
-            cache.sweep(now).unwrap();
+            cache.sweep(now, &Interrupt::new()).unwrap();
             assert!(has(&cache, "own"));
         }
     }
@@ -904,7 +945,7 @@ mod tests {
             assert_eq!(cache.get("bad", at(100)), None);
             assert!(!has(&cache, "bad"));
             fs::write(cache.entry_path("bad"), &header).unwrap();
-            cache.sweep(at(100)).unwrap();
+            cache.sweep(at(100), &Interrupt::new()).unwrap();
             assert!(!has(&cache, "bad"));
         }
     }

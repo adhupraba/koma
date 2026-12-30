@@ -660,6 +660,12 @@ Event::LibrarySetAside(Result<(), DbError>)
 
 # Pull Request 7e: The Job Thread
 
+Built as two pull requests. **7e-1** has what the thread needs from the libraries: `next_job` along `jobs_order`,
+`Databases::queue_all_details() -> Result<usize, DbError>` and `From<DbError> for StoreError`; `DiskCache::sweep(now,
+interrupt)` and the look at offline mode before each try; `koma_library::provider_pause`, which has no clock. **7e-2**
+is `koma-app` alone and follows 7d. Where the text below places `ProviderPause` in `online.rs` or gives it a "closed
+until", the thread keeps that time instead.
+
 ### Task 16: The Loop (`koma-app`)
 **Files:** new `crates/koma-app/src/job_thread.rs`
 
@@ -718,7 +724,7 @@ pub struct ProviderPause<'a> { /* &dyn TitleSearch, &dyn DetailsSource, closed u
 
 ```rust
 /// Queues the details of every matched and kept title without a wait and tells how many.
-pub fn queue_all_details(&self) -> Result<u32, DbError>;
+pub fn queue_all_details(&self) -> Result<usize, DbError>;
 ```
 
 - [ ] Upkeep of D24. `NotFound` of a cache folder is no failure. A part that fails is logged and tried again a day later. While a video plays it waits.
@@ -821,6 +827,13 @@ pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused>;
 - [ ] `missing` in `start_pictures` calls `JobInbox::missing`, which puts the item into the set and wakes the thread; so the `Workers` are made before the artwork service. `Updates::retry` goes to `Artwork::retry` from the event loop and never from the hook of the renderer, which has the service borrowed.
 - [ ] The cache of answers is opened in `run.rs` after `create_private`, beside `artwork`, with a limit of 128 MiB **[Call]** (an answer counts for 24 hours, so a small one only asks again), and goes into `SessionContext`. It needs no rights of its own. A cache that cannot be opened is logged; Koma starts without it.
 
+**From 7e:** `missing` and the refresh reach the job thread through `Workers::picture_missing` and
+`Workers::refresh_details`; the refresh answers with a message of its own when offline (`CannotRefresh`), and a disk
+that cannot be written with `LibraryNotSaved`. The number of a refresh counts films, shows and episodes, so its text
+must not say "films". It also counts titles whose files are missing or left out, so it can be larger than what the
+library shows. Before the notice can be closed, `NetClient` must stop promptly when its `Interrupt` is
+triggered while a call runs: today only the waits between tries do, so a call on the way can make the end `Unjoined`.
+
 What `koma-ui` of pull request 7f asks of this wiring:
 - Connect the confirm sheet, the notice and `FilesBridge`, and call `Notice::look` each turn.
 - Give a new folder page the last `FilesData` and the last states before its first `show_folder`, else its title is empty and the note of a drive that is away has no name. Call `show_folder` as soon as the page is open, then after every answer and state.
@@ -838,9 +851,20 @@ What `koma-ui` of pull request 7f asks of this wiring:
 - [ ] Real files, databases, watcher and threads, the fake provider of `koma-net`, short `Times`. Two folders with equal relative paths. Order: nothing is asked before the notice; add both; wait for titles and pictures; mark a film as watched; copy a season in; rename a folder; take one root away and bring it back; empty a folder inside a source, clean up 40 days later, bring it back: the film is still watched; the provider fails and returns; a picture is deleted from the store and comes back; quit during a scan; open again: nothing is lost and no job is stuck.
 - [ ] Each wait has a limit and checks a condition.
 
+**From 7e:** a refresh also lifts the provider pause, which the test of the failing provider can use instead of
+waiting five minutes.
+
 **Commit:** `test(app): take a folder to pictures and back`
 
 ### Task 25: Measurements, Documents and Gate
+**From 7e:** measure how long `set_playing` waits for the lock of `library.db` while the clean-up of a removed source,
+50,000 matches of episodes and a scan write (500 calls 20 ms apart, five runs; limits **[Call]**: p99 100 ms, longest
+250 ms). `next_job` steps over every job that is held back or waits, and with many held back and few ready it is slower than
+before pull request 7e-1: 9 ms with 100,000 matches held back and one enrichment ready, from 0.02 ms
+([results](../../testing/performance.md#the-next-job-of-step-11-pull-request-7e-1-2026-12-30)). To look at: an index that
+starts with `kind`, `(kind, priority DESC, id)`, with the next version of the schema, and one search for each kind that
+is asked for. A read that hangs in a dead mount holds up all jobs, not only those of its source.
+
 - [ ] Measurements below; by hand on the Linux machine in a normal window: add a folder, pull out a USB drive during a scan and put it back, close Koma during a scan, end it with `SIGTERM` during a scan and start again, start without a network. No fullscreen and no change of display mode.
 - [ ] Documents below. Remove the closed findings from the progress file.
 

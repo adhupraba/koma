@@ -5,7 +5,8 @@
 //! milliseconds. It then asks the shelf questions again while another thread writes a long batch. Further libraries have
 //! half of their files hidden, or every title added at the same time, as after a first scan. At the end it times what the
 //! user and the player change on the first two libraries, and what happens to two shows of many episodes that get one
-//! match and are cleaned up later.
+//! match and are cleaned up later. Last it times the choice of the next job in queues of up to 100,000, and a refresh
+//! of 50,000 titles; `-- jobs` and `-- refresh` do only that.
 
 // A developer benchmark reports on the terminal.
 #![allow(clippy::print_stdout)]
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use koma_core::{
     Credit, CreditRole, FileId, FileStat, HdrKind, ItemId, ItemKey, ItemKind, ItemMetadata,
-    MediaTime, ProbeInfo, Progress, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
+    JobKind, MediaTime, ProbeInfo, Progress, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use koma_db::{Databases, DbError, LibraryBatch};
 use rusqlite::Connection;
@@ -127,6 +128,12 @@ const SECOND: [&str; 24] = [
 ];
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // `-- jobs` measures only the choice of the next job, `-- refresh` only the queueing of all details.
+    match std::env::args().nth(1).as_deref() {
+        Some("jobs") => return next_jobs(),
+        Some("refresh") => return refresh(),
+        _ => {}
+    }
     for count in [10_000, 50_000] {
         let folder = tempfile::tempdir()?;
         let databases = Databases::open(folder.path())?;
@@ -161,6 +168,128 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     for count in [10_000, 50_000] {
         first_scan(count)?;
+    }
+    next_jobs()?;
+    refresh()
+}
+
+/// Measures the choice of the next job in queues of up to 100,000 jobs, written straight into the table.
+fn next_jobs() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let databases = Databases::open(folder.path())?;
+    let library = Connection::open(folder.path().join("library.db"))?;
+    let now = SystemTime::now();
+    let soon = (now + Duration::from_mins(10))
+        .duration_since(SystemTime::UNIX_EPOCH)?
+        .as_millis() as i64;
+    println!("\nthe next job:");
+    println!(
+        "{:44} {:>7} {:>7} {:>7} {:>7}",
+        "ms", "p50", "p95", "longest", "rows"
+    );
+    let files = [JobKind::Fingerprint, JobKind::Probe];
+    let all = [
+        JobKind::Fingerprint,
+        JobKind::Probe,
+        JobKind::Match,
+        JobKind::Enrich,
+    ];
+    let held = [JobKind::Fingerprint, JobKind::Probe, JobKind::Enrich];
+    // Matches come before enrichments, so those that are held back are stepped over first.
+    let (matches, details) = (("match", 0), ("enrich", -10));
+    let queues: [(_, _, _, _, &[JobKind]); 6] = [
+        (
+            "all ready",
+            (("fingerprint", 20), 50_000),
+            (("probe", 0), 50_000),
+            0,
+            &files,
+        ),
+        (
+            "half held back, as offline",
+            (matches, 50_000),
+            (details, 50_000),
+            0,
+            &held,
+        ),
+        (
+            "all waiting",
+            (matches, 50_000),
+            (details, 50_000),
+            soon,
+            &all,
+        ),
+        (
+            "100,000 held back, 1 ready",
+            (matches, 100_000),
+            (details, 1),
+            0,
+            &held,
+        ),
+        (
+            "50,000 held back, 1,000 ready",
+            (matches, 50_000),
+            (details, 1_000),
+            0,
+            &held,
+        ),
+        (
+            "50,000 held back, none ready",
+            (matches, 50_000),
+            (details, 0),
+            0,
+            &held,
+        ),
+    ];
+    for (name, first, second, not_before, kinds) in queues {
+        library.execute("DELETE FROM jobs", [])?;
+        for ((kind, priority), count) in [first, second] {
+            library.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 WHERE ?4 > 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?4)
+                INSERT INTO jobs (kind, target, priority, not_before) SELECT ?1, i, ?2, ?3 FROM n",
+                (kind, priority, not_before, count),
+            )?;
+        }
+        time(name, || {
+            let job = databases.next_job(now, kinds, None)?;
+            Ok(usize::from(job.is_some()))
+        })?;
+    }
+    Ok(())
+}
+
+/// Measures how long a refresh holds the lock of `library.db`: it queues the details of 50,000 titles in one statement,
+/// into an empty queue and into one where each of them waits after a failure.
+fn refresh() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let databases = Databases::open(folder.path())?;
+    fill(&databases, folder.path(), 50_000, BETWEEN_BATCHES)?;
+    let library = Connection::open(folder.path().join("library.db"))?;
+    library.execute(
+        "UPDATE items SET state = 'found' WHERE id IN (SELECT id FROM items ORDER BY id LIMIT 50000)",
+        [],
+    )?;
+    println!("\na refresh of 50,000 titles:");
+    println!(
+        "{:44} {:>7} {:>7} {:>7} {:>7}",
+        "ms", "p50", "p95", "longest", "rows"
+    );
+    for (name, prepare) in [
+        ("into an empty queue", "DELETE FROM jobs"),
+        (
+            "each title waits already",
+            "UPDATE jobs SET attempts = 1, not_before = 1",
+        ),
+    ] {
+        let mut times = Vec::with_capacity(RUNS);
+        let mut rows = 0;
+        for _ in 0..RUNS {
+            library.execute(prepare, [])?;
+            let started = Instant::now();
+            rows = databases.queue_all_details()?;
+            times.push(started.elapsed());
+        }
+        report(name, times, rows);
     }
     Ok(())
 }

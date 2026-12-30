@@ -1279,3 +1279,45 @@ removed after the runs.
   network share, a slow disk, Windows and macOS.
 - **The writes run on the job thread,** not on the one of the interface. A full store pays the last figure once for
   each 3,000 files written, about 10 % of its size.
+
+## The next job of step 11, pull request 7e-1 (2026-12-30)
+`next_job` runs under the lock of `library.db`, once for each job. With Koma's SQLite (bundled, 3.55.0) its plan was
+`MULTI-INDEX OR` over the index of `(kind, target)` with a temporary B-tree for the order: every ready job of the kinds
+asked for was read and sorted to give one. It now reads along `jobs_order` (`INDEXED BY`), and the test
+`the_next_job_is_found_by_its_order` holds that plan.
+
+`cargo run --release -p koma-db --example measure -- jobs` on 2026-12-30, the Linux development machine (AMD Ryzen 7
+7840HS), release builds, a load average of 5 to 9 on 16 threads. Made-up queues of up to 100,000 jobs written straight
+into the table, 200 calls each. Five runs of the program with the old query in turn with five of the new one: median of
+the runs for p50 and p95, longest of all. A job that is held back is a match whose kind is not asked for, as offline; the
+matches come before the enrichments in the order of the queue. ms, p50 / p95 / longest:
+
+| Queue | Before | After |
+|---|---|---|
+| 50,000 fingerprints and 50,000 probes, all ready | 11.26 / 11.91 / 14.92 | 0.01 / 0.01 / 0.14 |
+| 50,000 matches held back, 50,000 enrichments ready | 5.39 / 5.66 / 7.77 | 3.84 / 4.02 / 5.95 |
+| 100,000 jobs, all waiting: the answer is that there is none | 6.26 / 6.53 / 8.35 | 5.02 / 5.27 / 7.06 |
+| 100,000 matches held back, 1 enrichment ready | 0.02 / 0.04 / 0.24 | 8.59 / 9.05 / 10.98 |
+| 50,000 matches held back, 1,000 enrichments ready | 0.12 / 0.12 / 1.07 | 3.92 / 4.12 / 5.76 |
+| 50,000 matches held back, nothing else | 0.02 / 0.02 / 0.08 | 3.93 / 4.15 / 5.80 |
+
+- **Gained:** the full queue of a first scan, which paid 11 ms for each job.
+- **Lost:** with many jobs held back and few ready, a call got slower, from 0.02 ms to 4 ms with 50,000 held back and to
+  9 ms with 100,000. The old plan searched only the kinds that were asked for; the new one steps over every job that is
+  held back or waits. That is so offline, without a key and in a pause of the provider.
+- To look at with the measurements of step 11, Task 25: an index that starts with `kind`, `(kind, priority DESC, id)`,
+  with the next version of the schema, and one search for each kind that is asked for. Not measured.
+
+### The lock time of a refresh
+`queue_all_details` queues every title in one statement, so it holds the lock of `library.db` from its start to the end
+of its commit. `cargo run --release -p koma-db --example measure -- refresh`, the same day and machine, a load average of
+2 to 5: the made-up library of 50,000 files of [the reads](#library-queries-of-step-11-2026-12-29) with 50,000 of its
+titles marked as matched, the database on disk, 200 calls for each row, three runs of the program: median of the runs for
+p50 and p95, longest of all. ms:
+
+| 50,000 titles | p50 | p95 | longest |
+|---|---|---|---|
+| Into an empty queue | 42.77 | 46.62 | 51.34 |
+| Each title waits after a failure already | 48.09 | 50.77 | 60.62 |
+
+Within the 200 ms that the plan gives it.

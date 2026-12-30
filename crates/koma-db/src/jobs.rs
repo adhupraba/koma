@@ -19,6 +19,17 @@ use crate::library::{
 use crate::sqlite;
 use crate::user::millis;
 
+/// The first ready job of the kinds that are asked for. Left to itself `SQLite` picks the index of `(kind, target)`, and
+/// then reads and sorts every ready job to give one; along `jobs_order` the first that fits ends the search.
+const NEXT_JOB: &str = "SELECT id, kind, target, priority, attempts, not_before, misses
+    FROM jobs INDEXED BY jobs_order
+    WHERE (not_before <= ?1 OR not_before > ?7)
+      AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match')
+        OR (?6 AND kind = 'enrich'))
+      AND (?5 IS NULL OR kind <> 'match' OR target <> ?5)
+    ORDER BY priority DESC, id
+    LIMIT 1";
+
 /// Reads for probing, matching and the job queue.
 impl Databases {
     /// Returns the file row for `file`, including gone files, or `None` when no such row exists.
@@ -247,6 +258,22 @@ impl Databases {
         self.write(at, |batch| batch.run(sql, params).map(drop))
     }
 
+    /// Queues the enrichment of every matched and kept title, as a refresh that the user asks for. A job that waits
+    /// already keeps its priority and is ready at once, with `attempts` and `misses` at 0. The saved details stay until
+    /// new ones replace them. Returns how many titles wait for their details because of this call. Titles are chosen by
+    /// their state alone, as in [`Databases::queue_old_details`]: those whose files are missing or left out are queued
+    /// and counted too, so the number can be larger than what the library shows.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be written.
+    pub fn queue_all_details(&self) -> Result<usize, DbError> {
+        let sql = "INSERT INTO jobs (kind, target, priority)
+            SELECT 'enrich', id, ?1 FROM items WHERE state IN ('found', 'chosen')
+            ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0, misses = 0";
+        let library = sqlite::lock(&self.library);
+        FILE.sqlite(library.connection.execute(sql, [job_priority::DETAILS]))
+    }
+
     /// Returns `(episode_id, season, episode)` for episodes of `show` with a known season whose match state is
     /// `none` or `review` and that have no live non-empty un-fingerprinted file, ordered by season, episode and id.
     ///
@@ -293,21 +320,13 @@ impl Databases {
         let max_wait = i64::try_from(LONGEST_WAIT.as_millis()).unwrap_or(i64::MAX);
         let now_ms = millis(now);
         let far = now_ms.saturating_add(max_wait);
-        let sql = "SELECT id, kind, target, priority, attempts, not_before, misses
-            FROM jobs
-            WHERE (not_before <= ?1 OR not_before > ?7)
-              AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match')
-                OR (?6 AND kind = 'enrich'))
-              AND (?5 IS NULL OR kind <> 'match' OR target <> ?5)
-            ORDER BY priority DESC, id
-            LIMIT 1";
         let library = sqlite::lock(&self.library);
         let skip = skip_item.map(|item| item.0);
         FILE.sqlite(
             library
                 .connection
                 .query_one(
-                    sql,
+                    NEXT_JOB,
                     (
                         now_ms,
                         want_fingerprint,
