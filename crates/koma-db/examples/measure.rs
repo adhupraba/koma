@@ -5,7 +5,7 @@
 //! milliseconds. It then asks the shelf questions again while another thread writes a long batch. Further libraries have
 //! half of their files hidden, or every title added at the same time, as after a first scan. At the end it times what the
 //! user and the player change on the first two libraries, and what happens to two shows of many episodes that get one
-//! match and are cleaned up later.
+//! match and are cleaned up later. Last it times the choice of the next job in queues of 100,000; `-- jobs` does only that.
 
 // A developer benchmark reports on the terminal.
 #![allow(clippy::print_stdout)]
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use koma_core::{
     Credit, CreditRole, FileId, FileStat, HdrKind, ItemId, ItemKey, ItemKind, ItemMetadata,
-    MediaTime, ProbeInfo, Progress, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
+    JobKind, MediaTime, ProbeInfo, Progress, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use koma_db::{Databases, DbError, LibraryBatch};
 use rusqlite::Connection;
@@ -127,6 +127,10 @@ const SECOND: [&str; 24] = [
 ];
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // `-- jobs` measures only the job queue.
+    if std::env::args().nth(1).as_deref() == Some("jobs") {
+        return next_jobs();
+    }
     for count in [10_000, 50_000] {
         let folder = tempfile::tempdir()?;
         let databases = Databases::open(folder.path())?;
@@ -161,6 +165,56 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     for count in [10_000, 50_000] {
         first_scan(count)?;
+    }
+    next_jobs()
+}
+
+/// Measures the choice of the next job in queues of 100,000 jobs, written straight into the table.
+fn next_jobs() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let databases = Databases::open(folder.path())?;
+    let library = Connection::open(folder.path().join("library.db"))?;
+    let now = SystemTime::now();
+    let soon = (now + Duration::from_mins(10))
+        .duration_since(SystemTime::UNIX_EPOCH)?
+        .as_millis() as i64;
+    println!("\nthe next of 100,000 jobs:");
+    println!(
+        "{:44} {:>7} {:>7} {:>7} {:>7}",
+        "ms", "p50", "p95", "longest", "rows"
+    );
+    let files = [JobKind::Fingerprint, JobKind::Probe];
+    let all = [
+        JobKind::Fingerprint,
+        JobKind::Probe,
+        JobKind::Match,
+        JobKind::Enrich,
+    ];
+    let held = [JobKind::Fingerprint, JobKind::Probe, JobKind::Enrich];
+    let queues: [(_, _, _, _, &[JobKind]); 3] = [
+        ("all ready", ("fingerprint", 20), ("probe", 0), 0, &files),
+        (
+            "half held back, as offline",
+            ("match", 0),
+            ("enrich", -10),
+            0,
+            &held,
+        ),
+        ("all waiting", ("match", 0), ("enrich", -10), soon, &all),
+    ];
+    for (name, first, second, not_before, kinds) in queues {
+        library.execute("DELETE FROM jobs", [])?;
+        for (kind, priority) in [first, second] {
+            library.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)
+                INSERT INTO jobs (kind, target, priority, not_before) SELECT ?1, i, ?2, ?3 FROM n",
+                (kind, priority, not_before),
+            )?;
+        }
+        time(name, || {
+            let job = databases.next_job(now, kinds, None)?;
+            Ok(usize::from(job.is_some()))
+        })?;
     }
     Ok(())
 }

@@ -1279,3 +1279,23 @@ removed after the runs.
   network share, a slow disk, Windows and macOS.
 - **The writes run on the job thread,** not on the one of the interface. A full store pays the last figure once for
   each 3,000 files written, about 10 % of its size.
+
+## The next job of step 11, pull request 7e-1 (2026-12-30)
+`next_job` runs under the lock of `library.db`, once for each job. With Koma's SQLite (bundled, 3.55.0) its plan was
+`MULTI-INDEX OR` over the index of `(kind, target)` with a temporary B-tree for the order: every ready job was read and
+sorted to give one. It now reads along `jobs_order` (`INDEXED BY`), and the test `the_next_job_is_found_by_its_order`
+holds that plan.
+
+`cargo run --release -p koma-db --example measure -- jobs` on 2026-12-30, the Linux development machine (AMD Ryzen 7
+7840HS), release builds, other builds running (load average 10 to 15 on 16 threads). Made-up queues of 100,000 jobs
+written straight into the table, 200 calls each. Five runs of the program before the change in turn with five after it:
+median of the runs for p50 and p95, longest of all. ms, p50 / p95 / longest:
+
+| 100,000 jobs | Before | After |
+|---|---|---|
+| 50,000 fingerprints and 50,000 probes, all ready | 11.35 / 11.80 / 14.51 | 0.01 / 0.01 / 0.10 |
+| 50,000 matches held back (offline), 50,000 enrichments ready | 5.41 / 5.69 / 7.35 | 3.78 / 3.96 / 5.81 |
+| All waiting: the answer is that there is none | 6.38 / 6.70 / 9.56 | 5.03 / 5.26 / 8.13 |
+
+The two lower rows stay linear: each job that is held back or waits is stepped over. With the matches held back that is
+paid for each enrichment. To look at with the measurements of step 11, Task 25.

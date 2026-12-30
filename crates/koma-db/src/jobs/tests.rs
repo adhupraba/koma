@@ -928,6 +928,25 @@ fn job_queue_orders_prioritizes_skips_and_retries() {
 }
 
 #[test]
+fn the_next_job_is_found_by_its_order() {
+    let lib = Library::new();
+    let library = sqlite::lock(&lib.databases.library);
+    let sql = format!("EXPLAIN QUERY PLAN {NEXT_JOB}");
+    let mut statement = library.prepare(&sql).unwrap();
+    // The plan is made before the values are known.
+    let values = vec![0; statement.parameter_count()];
+    let steps = statement
+        .query_map(rusqlite::params_from_iter(values), |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap();
+    let plan: String = steps.map(|step| step.unwrap() + "\n").collect();
+    assert!(plan.contains("jobs_order"), "{plan}");
+    // Without it every ready job is read and sorted to give one.
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+#[test]
 fn job_queue_orders_equal_priority_by_id_and_filters_kinds() {
     let lib = Library::new();
     let s1 = stat(10, day(1));

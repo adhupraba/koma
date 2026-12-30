@@ -19,6 +19,17 @@ use crate::library::{
 use crate::sqlite;
 use crate::user::millis;
 
+/// The first ready job of the kinds that are asked for. Left to itself `SQLite` picks the index of `(kind, target)`, and
+/// then reads and sorts every ready job to give one; along `jobs_order` the first that fits ends the search.
+const NEXT_JOB: &str = "SELECT id, kind, target, priority, attempts, not_before, misses
+    FROM jobs INDEXED BY jobs_order
+    WHERE (not_before <= ?1 OR not_before > ?7)
+      AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match')
+        OR (?6 AND kind = 'enrich'))
+      AND (?5 IS NULL OR kind <> 'match' OR target <> ?5)
+    ORDER BY priority DESC, id
+    LIMIT 1";
+
 /// Reads for probing, matching and the job queue.
 impl Databases {
     /// Returns the file row for `file`, including gone files, or `None` when no such row exists.
@@ -293,21 +304,13 @@ impl Databases {
         let max_wait = i64::try_from(LONGEST_WAIT.as_millis()).unwrap_or(i64::MAX);
         let now_ms = millis(now);
         let far = now_ms.saturating_add(max_wait);
-        let sql = "SELECT id, kind, target, priority, attempts, not_before, misses
-            FROM jobs
-            WHERE (not_before <= ?1 OR not_before > ?7)
-              AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match')
-                OR (?6 AND kind = 'enrich'))
-              AND (?5 IS NULL OR kind <> 'match' OR target <> ?5)
-            ORDER BY priority DESC, id
-            LIMIT 1";
         let library = sqlite::lock(&self.library);
         let skip = skip_item.map(|item| item.0);
         FILE.sqlite(
             library
                 .connection
                 .query_one(
-                    sql,
+                    NEXT_JOB,
                     (
                         now_ms,
                         want_fingerprint,
