@@ -843,8 +843,7 @@ pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused>;
 `Workers::refresh_details`; the refresh answers with a message of its own when offline (`CannotRefresh`), and a disk
 that cannot be written with `LibraryNotSaved`. The number of a refresh counts films, shows and episodes, so its text
 must not say "films". It also counts titles whose files are missing or left out, so it can be larger than what the
-library shows. Before the notice can be closed, `NetClient` must stop promptly when its `Interrupt` is
-triggered while a call runs: today only the waits between tries do, so a call on the way can make the end `Unjoined`.
+library shows. (`NetClient` now stops promptly when its `Interrupt` is triggered while a call runs.)
 
 What `koma-ui` of pull request 7f asks of this wiring:
 - Connect the confirm sheet, the notice and `FilesBridge`, and call `Notice::look` each turn.

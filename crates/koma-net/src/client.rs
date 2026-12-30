@@ -4,6 +4,8 @@ use std::fmt;
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use koma_core::Interrupt;
@@ -325,56 +327,94 @@ impl NetClient {
     pub fn offline_flag(&self) -> OfflineFlag {
         self.offline.clone()
     }
+}
 
-    fn send_with_hop(&self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
-        let response = match request.method {
-            Method::Get => {
-                let mut builder = self.agent.get(&request.url);
-                for (name, value) in &request.headers {
-                    builder = builder.header(name, value);
-                }
-                builder.call()
+fn send_with_hop(agent: &Agent, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+    let response = match request.method {
+        Method::Get => {
+            let mut builder = agent.get(&request.url);
+            for (name, value) in &request.headers {
+                builder = builder.header(name, value);
             }
-            Method::Head => {
-                let mut builder = self.agent.head(&request.url);
-                for (name, value) in &request.headers {
-                    builder = builder.header(name, value);
-                }
-                builder.call()
+            builder.call()
+        }
+        Method::Head => {
+            let mut builder = agent.head(&request.url);
+            for (name, value) in &request.headers {
+                builder = builder.header(name, value);
             }
-            Method::Post => {
-                let mut builder = self.agent.post(&request.url);
-                for (name, value) in &request.headers {
-                    builder = builder.header(name, value);
+            builder.call()
+        }
+        Method::Post => {
+            let mut builder = agent.post(&request.url);
+            for (name, value) in &request.headers {
+                builder = builder.header(name, value);
+            }
+            builder.send(request.body.as_deref().unwrap_or(&[]))
+        }
+    }
+    .map_err(map_ureq_error)?;
+
+    let status = response.status().as_u16();
+    let headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|s| (k.as_str().to_owned(), s.to_owned()))
+        })
+        .collect();
+    let is_redirect = is_redirect_status(status) && response.headers().contains_key("location");
+    let body = if is_redirect {
+        Vec::new()
+    } else {
+        let mut reader = response.into_body().into_reader();
+        read_bounded(&mut reader, request.max_bytes)?
+    };
+    Ok(HttpResponse {
+        status,
+        headers,
+        body,
+        final_url: request.url.clone(),
+    })
+}
+
+type HopWork = Box<dyn FnOnce() -> Result<HttpResponse, NetError> + Send>;
+type SpawnFn = fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()>;
+
+fn spawn_helper(work: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    thread::Builder::new()
+        .name("koma-net".to_owned())
+        .spawn(work)
+        .map(drop)
+}
+
+fn run_interruptible(
+    interrupt: &Interrupt,
+    spawn: SpawnFn,
+    work: HopWork,
+) -> Result<HttpResponse, NetError> {
+    if interrupt.is_triggered() {
+        return Err(NetError::Interrupted);
+    }
+    let (tx, rx) = mpsc::sync_channel(1);
+    spawn(Box::new(move || {
+        let _ = tx.send(work());
+    }))
+    .map_err(|err| NetError::Transport(format!("spawn: {:?}", err.kind())))?;
+    loop {
+        match rx.recv_timeout(INTERRUPT_POLL) {
+            Ok(result) => return result,
+            Err(RecvTimeoutError::Timeout) => {
+                if interrupt.is_triggered() {
+                    return Err(NetError::Interrupted);
                 }
-                builder.send(request.body.as_deref().unwrap_or(&[]))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(NetError::Transport("request thread stopped".to_owned()));
             }
         }
-        .map_err(map_ureq_error)?;
-
-        let status = response.status().as_u16();
-        let headers: Vec<(String, String)> = response
-            .headers()
-            .iter()
-            .filter_map(|(k, v)| {
-                v.to_str()
-                    .ok()
-                    .map(|s| (k.as_str().to_owned(), s.to_owned()))
-            })
-            .collect();
-        let is_redirect = is_redirect_status(status) && response.headers().contains_key("location");
-        let body = if is_redirect {
-            Vec::new()
-        } else {
-            let mut reader = response.into_body().into_reader();
-            read_bounded(&mut reader, request.max_bytes)?
-        };
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
-            final_url: request.url.clone(),
-        })
     }
 }
 
@@ -387,7 +427,15 @@ impl HttpClient for NetClient {
             self.retry,
             interrupt,
             self.sleep,
-            &|hop| self.send_with_hop(hop),
+            &|hop| {
+                let agent = self.agent.clone();
+                let hop = hop.clone();
+                run_interruptible(
+                    interrupt,
+                    spawn_helper,
+                    Box::new(move || send_with_hop(&agent, &hop)),
+                )
+            },
         )
     }
 }
@@ -589,9 +637,10 @@ fn map_ureq_error(err: ureq::Error) -> NetError {
     }
 }
 
+const INTERRUPT_POLL: Duration = Duration::from_millis(25);
+
 fn sleep_step(remaining: Duration) -> Option<Duration> {
-    let step = Duration::from_millis(25);
-    (!remaining.is_zero()).then(|| step.min(remaining))
+    (!remaining.is_zero()).then(|| INTERRUPT_POLL.min(remaining))
 }
 
 fn interruptible_sleep(duration: Duration, interrupt: &Interrupt) -> bool {
@@ -1568,5 +1617,94 @@ mod tests {
         );
         interrupt.trigger();
         assert_eq!(fake.send(&req, &interrupt), Err(NetError::Interrupted));
+    }
+
+    #[test]
+    fn in_flight_request_stops_promptly_on_interrupt() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (accepted_tx, accepted_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _ = accepted_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        });
+
+        let interrupt = Interrupt::new();
+        let trigger_flag = interrupt.clone();
+        let trigger = thread::spawn(move || {
+            accepted_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            trigger_flag.trigger();
+        });
+
+        let client =
+            NetClient::new(OfflineFlag::new(false)).with_retry(RetryConfig { max_retries: 0 });
+        let req = HttpRequest::get(ProviderId::Custom, format!("http://{addr}/slow"))
+            .user_source()
+            .allow_http();
+        let start = Instant::now();
+        let result = client.send(&req, &interrupt);
+        let elapsed = start.elapsed();
+
+        let _ = release_tx.send(());
+        trigger.join().unwrap();
+        server.join().unwrap();
+
+        assert_eq!(result, Err(NetError::Interrupted));
+        assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
+    }
+
+    #[test]
+    fn run_interruptible_handles_pre_triggered_slow_ok_spawn_error_and_panic() {
+        fn fail_spawn(_: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+            Err(std::io::Error::from(std::io::ErrorKind::WouldBlock))
+        }
+        fn offline_work() -> Result<HttpResponse, NetError> {
+            Err(NetError::Offline)
+        }
+
+        // Returns Interrupted rather than fail_spawn's Transport error, proving spawn was not called.
+        let triggered = Interrupt::new();
+        triggered.trigger();
+        let res = run_interruptible(&triggered, fail_spawn, Box::new(offline_work));
+        assert_eq!(res, Err(NetError::Interrupted));
+
+        let clear = Interrupt::new();
+        assert_eq!(
+            run_interruptible(&clear, spawn_helper, Box::new(offline_work)),
+            Err(NetError::Offline)
+        );
+        let res = run_interruptible(
+            &clear,
+            spawn_helper,
+            Box::new(|| {
+                thread::sleep(Duration::from_millis(65));
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: b"slow".to_vec(),
+                    final_url: "https://example.test".to_owned(),
+                })
+            }),
+        );
+        assert_eq!(res.unwrap().body, b"slow");
+
+        let res = run_interruptible(&clear, fail_spawn, Box::new(offline_work));
+        assert_eq!(
+            res,
+            Err(NetError::Transport("spawn: WouldBlock".to_owned()))
+        );
+
+        let res = run_interruptible(
+            &clear,
+            spawn_helper,
+            Box::new(|| panic!("boom in helper thread")),
+        );
+        assert_eq!(
+            res,
+            Err(NetError::Transport("request thread stopped".to_owned()))
+        );
     }
 }
