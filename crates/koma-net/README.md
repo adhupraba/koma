@@ -15,7 +15,8 @@ platforms.
 - `DiskCache`, `CachedEntry`, `CacheError` (`cache`): SHA-256-keyed, TTL/LRU on-disk cache with atomic writes. It is
   the JSON cache and, in a folder of its own, the picture store
   ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)): `get` and `put` by key,
-  `name_of` and `get_named` by file name, `put_content` by the hash of the bytes, `sweep` and `clear`. An entry says
+  `name_of` and `get_named` by file name, `put_content` by the hash of the bytes, `sweep` (which ends between two files
+  when its `Interrupt` is triggered) and `clear`. An entry says
   when it was `stored`.
 - `redact_url`, `short_hash` (`redact`): safe URL redaction helpers (ADR-0028). `short_hash` is that of `koma-core`,
   so that one name has one hash in every log line.
@@ -23,7 +24,9 @@ platforms.
 
 ## Invariants
 - `#![forbid(unsafe_code)]`; blocking by design, no Tokio runtime (callers run requests off the UI thread, ADR-0031).
-- Third-party requests default to `SchemePolicy::HttpsOnly` and stop immediately when `OfflineFlag` is enabled.
+- Third-party requests default to `SchemePolicy::HttpsOnly`, and none goes out while `OfflineFlag` is enabled: it is
+  looked at before any pacing, so that the answer is at once, and again before each try and each redirect. A request
+  that is on the way goes on.
 - Redirects are followed manually (at most `MAX_REDIRECTS`), `https` -> `http` downgrades are refused, and
   `Authorization`, `Cookie` and `Proxy-Authorization` are stripped on cross-origin redirects.
 - A cache lists its folder at its first write, after a read removed an entry or `clear` was called, and when the counted size

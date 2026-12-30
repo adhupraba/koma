@@ -31,6 +31,10 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   `queue_old_details(now)`, which queues the matched titles whose details are due
   ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)) and the matched and kept titles without
   saved details that lost their job. Nothing calls it yet.
+- For a refresh: `queue_all_details()` queues the details of every matched and kept title, ready at once with
+  `attempts` and `misses` at 0, leaves the saved details as they are and returns how many titles there are. A job
+  keeps its priority. Titles whose files are missing or left out count too, so the number can be larger than what the
+  library shows. Nothing calls it yet.
 - `Databases::write(now, |batch| ...)`: changes `library.db` in one transaction. `LibraryBatch` has
   - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`;
   - `add_show(key, title, year)`, `add_item(kind, title, year)`, `add_part(item, file, part)`, `film_for_part(file, part)`;
@@ -44,7 +48,7 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
     `save_details(item, metadata, saved)`, `item_is(item, key, state)`, `count_miss(job)`, `item_key(item)`, `enqueue_matches_for_file(path)`, `enqueue_job(target, priority)`, `complete_job(job)` and
     `fail_job(job, expected_attempts, not_before)` (updates only while `attempts` matches `expected_attempts`).
 - `Databases` implements `koma_core::LibraryStore` and `koma_core::JobStore`; `LibraryBatch` implements
-  `koma_core::LibraryWrite` and `koma_core::JobWrite` (converting `DbError` into `koma_core::StoreError`).
+  `koma_core::LibraryWrite` and `koma_core::JobWrite` (converting `DbError` into `koma_core::StoreError`, also with `From`).
 - What the screens show, as ids:
   - `titles(&TitleQuery)`: films and shows by kind, progress, genre and favourite, ordered by added, title, year, rating
     or length; `other_videos()`;
@@ -71,6 +75,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   `koma-core`.
 
 ## Invariants
+- `next_job` reads along the index `jobs_order`, so that its cost is the jobs it steps over and not all that are ready
+  ([measured](../../docs/testing/performance.md#the-next-job-of-step-11-pull-request-7e-1-2026-12-30)).
 - Every call blocks; never call it on the UI thread or directly in async code (ADR-0031). No `unsafe`, no Tokio.
 - `user.db` is never replaced or deleted without a call that says so, and never migrated without a backup. No backup is
   deleted after a migration that failed.
