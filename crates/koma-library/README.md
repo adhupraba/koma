@@ -41,6 +41,10 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   ([step 11 design](../../docs/superpowers/specs/2026-12-28-step11-app-integration-design.md), §4.4) takes the NFO
   file and the pictures beside the video, asks the provider for the details of its match, and saves details and pictures
   ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)).
+- `provider_pause::{ProviderPause, PROVIDER_PAUSE}`: stands before a `TitleSearch` and a `DetailsSource`. After
+  `RateLimited` or `Failed`, or when made closed, it answers `Unavailable` without asking; details without a match or
+  with `local_only` still pass. Offline mode, a missing key and an interrupt close nothing. It holds no clock: who uses
+  it sees `has_failed` and makes the next ones closed for `PROVIDER_PAUSE`, which is `PROVIDER_BACKOFF`.
 - `local`: which picture a file name is beside a video (poster, backdrop, logo, still and others), moved here from
   `koma-artwork`. Which files a job takes, also NFO files, is decided in the private module `beside`.
 - `source_states::{SourceStates, Seen, WatchCall, LONGEST_LOOK, LONGEST_LISTING, LONGEST_WATCH, BETWEEN_REPLACEMENTS}`:
