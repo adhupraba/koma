@@ -29,7 +29,7 @@ Claude with the owner's delegation.
 | [0016](0016-motion-system.md) | Motion system | Accepted |
 | [0017](0017-fonts-and-icons.md) | Fonts and icons | Accepted |
 | [0018](0018-no-telemetry.md) | No telemetry | Accepted |
-| [0019](0019-workspace-and-crate-boundaries.md) | Workspace layout and crate boundaries | Accepted (refined by 0046, 0049) |
+| [0019](0019-workspace-and-crate-boundaries.md) | Workspace layout and crate boundaries | Accepted; superseded in part by 0075 (2026-12-30); refined by 0046, 0049 |
 | [0020](0020-window-chrome-and-resizing.md) | Window chrome and resizing | Accepted |
 | [0021](0021-media-server-libraries.md) | Media servers as library providers | Accepted |
 | [0022](0022-spikes-outside-the-gated-workspace.md) | Spikes outside the gated workspace | Accepted |
@@ -85,3 +85,4 @@ Claude with the owner's delegation.
 | [0072](0072-a-late-artwork-worker-does-not-keep-the-databases-open.md) | A late artwork worker does not keep the databases open; supersedes 0066 in part | Accepted (2026-12-29, Claude under the owner's delegation); extended by 0074 (2026-12-30) |
 | [0073](0073-keep-user-history-until-removed.md) | Keep user history until the user removes it; supersedes 0027 and 0063 in part, refines 0062 | Accepted (2026-12-29, Claude under the owner's delegation) |
 | [0074](0074-late-watch-threads-do-not-keep-the-databases-open.md) | Late watch threads do not keep the databases open; supersedes 0066 in part, extends 0072 | Accepted (2026-12-30, Claude under the owner's delegation) |
+| [0075](0075-interface-logic-without-slint.md) | Interface logic without Slint in a crate of its own, `koma-ui-model`; supersedes 0019 in part | Accepted (2026-12-30, Claude under the owner's delegation) |
