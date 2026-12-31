@@ -80,10 +80,11 @@ artwork-rich library that organises itself, and a fluid, animated UI at high ref
     owner's MacBook Air M5 runs** (a 2026 model ships with macOS 26 or later **[Verify]**), **Linux x86_64**
     (Wayland and X11, Vulkan). Minimum OS versions, GPU APIs and what happens below them:
     [platforms](../../platforms.md).
-  - Best effort (built in CI, not tested on hardware): macOS 14–15 (support status **[Verify]**), Windows 10
-    22H2 (out of Microsoft support), Windows arm64, Linux arm64. Since 2026-12-31, Windows arm64 and Linux arm64
-    are tested and packaged in CI on every pull request and release, without mutation testing and without
-    hardware tests ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)).
+  - Best effort (not tested on hardware): macOS 14–15 (support status **[Verify]**; release builds only,
+    pull-request CI macOS is off), Windows 10 22H2 (out of Microsoft support; not CI-built), Windows arm64,
+    Linux arm64. Since 2026-12-31, Windows arm64 and Linux arm64 are tested and packaged in CI on every pull
+    request and release, without mutation testing and without hardware tests
+    ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)).
   - Not targeted: Intel Macs; macOS ≤ 13.
 - **Process:** trunk-based on `main`; every commit production-ready. **[Owner]**
 - **Validation hardware:** [owner requirements §8](../../requirements/owner-requirements.md#8-owners-test-hardware). No AV
@@ -588,11 +589,12 @@ Full strategy: [docs/testing/strategy.md](../../testing/strategy.md).
   fuzz targets for every parser of untrusted input ([ADR-0026](../../adr/0026-security-model.md)).
 - Local gate before every commit: `cargo xtask ci`, run on whichever OS the work targets — the owner
   switches between Windows 11, Ubuntu and macOS machines for local development and real-hardware tests.
-- CI: GitHub-hosted runners (Linux, Windows, macOS) run the gates on every pull request and every push to
-  `main`; pipeline, schedules and release jobs in [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md).
-  Hosted runners have no usable GPU/HDR/audio hardware, so GPU, HDR and audio checks run locally per the hardware
-  matrix. Changes reach `main` only through short-lived pull requests with the gate required on all three OSes
-  ([ADR-0011](../../adr/0011-trunk-based-development.md), owner decision 2026-12-03). **Current state
+- CI: the original model (owner decision 2026-12-03) used GitHub-hosted runners (Linux, Windows, macOS) to run the
+  gates on every pull request and every push to `main`; pipeline, schedules and release jobs in
+  [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md). Hosted runners have no usable GPU/HDR/audio
+  hardware, so GPU, HDR and audio checks run locally per the hardware matrix. Changes reach `main` only through
+  short-lived pull requests with the gates required (originally on all three OSes;
+  [ADR-0011](../../adr/0011-trunk-based-development.md)). **Current state
   (2026-12-31):** macOS is off in pull-request CI since 2026-12-23 (owner request; release builds still run on
   macOS). Linux and Windows x86_64 and arm64 gate and package jobs exist ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)):
   the committed `.github/rulesets/main-protection.json` lists 11 checks (four gate, two mutants on x86_64 only,

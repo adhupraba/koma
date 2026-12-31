@@ -1,4 +1,5 @@
-# The commit gate on every tier-1 OS and on Linux and Windows arm64 (ADR-0011, ADR-0030, ADR-0077). On x64 the mutants
+# The commit gate on Linux and Windows x86_64 and arm64 (macOS is off in pull-request CI; release.yml builds macOS;
+# ADR-0011, ADR-0030, ADR-0077). On x64 the mutants
 # of a change are split in two shards (ADR-0050): `gate` runs every gate with shard 0/2, `mutants` runs shard 1/2 alone.
 # Arm64 gate jobs skip mutation testing; there are no arm64 mutants jobs. Labels are architecture-qualified. Third-party
 # actions are pinned by commit SHA; the comment names the release.

@@ -35,8 +35,8 @@ The work is not only a matrix addition:
   GPLv2-or-later, which Koma's licence policy excludes. libass 0.17.5 cannot assemble its aarch64 `.S` files with
   `cl.exe`.
 - `cargo xtask ci` always runs the mutation gate, while an arm64 gate job must skip it.
-- The committed `.github/rulesets/main-protection.json` still lists macOS checks while the live ruleset requires
-  seven checks (`gate`, `mutants` and `package` on Linux and Windows, plus `flatpak`).
+- Before this change, the committed `.github/rulesets/main-protection.json` listed macOS checks while the live
+  ruleset required seven checks (`gate`, `mutants` and `package` on Linux and Windows, plus `flatpak`).
 - Microsoft `link.exe` on Windows ARM64 pads `.lprfn` sections so profraw symbol names are empty and the coverage
   gate fails (LLVM #243922, rust#150123, cargo-llvm-cov#436, checked 2026-12-31); the first `gate / windows-arm64`
   run reproduced it.

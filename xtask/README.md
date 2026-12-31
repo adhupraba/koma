@@ -165,7 +165,8 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   cache on `xtask/ffmpeg.toml`.
 - Cold build times on GitHub-hosted runners: Linux x64 4 min 17 s, Windows x64 6 min 56 s, macOS arm64 3 min 46 s.
 - Windows arm64 (facts checked 2026-12-31, [design §2](../docs/superpowers/specs/2026-12-31-arm64-ci-packaging-design.md#2-constraints-and-facts-checked-2026-12-31);
-  to be confirmed by the first arm64 CI run, **[Verify] V-132**, **V-133** and **V-138**): the runner enters Visual
+  partly confirmed by the first arm64 CI runs; **[Verify] V-132**, **V-133** and **V-138** track what remains):
+  the runner enters Visual
   Studio's Developer Shell with `Enter-VsDevShell -DevCmdArguments "-arch=arm64 -host_arch=arm64"`; the MSYS2 base
   runtime stays x86_64 under emulation and provides the same `make`, `nasm`, `patch`, `diffutils` and `pkgconf`; the
   native pkgconf for Meson is `{msys2_root}\clangarm64\bin\pkgconf.exe` from
@@ -173,10 +174,12 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   `--arch=aarch64 --as=clang` from `[configure].windows_arm64`; dav1d builds with `CC=clang-cl` (restored to `CC=cl`
   before FFmpeg); libass's `koma-clang-arm64-asm` patch compiles its aarch64 `.S` files with
   `clang --target=arm64-pc-windows-msvc`. No `gas-preprocessor.pl` is used (GPLv2-or-later). For the coverage gate,
-  Windows arm64 needs `RUSTFLAGS=-C linker=rust-lld`: Microsoft `link.exe` on ARM64 pads `.lprfn` sections and leaves
-  `.profraw` symbol names empty (LLVM #243922, rust#150123, cargo-llvm-cov#436; checked 2026-12-31). The gate sets it
-  only on `gate / windows-arm64`; for a local `cargo xtask ci` on Windows arm64, set
-  `RUSTFLAGS=-C linker=rust-lld` yourself. Linux arm64 uses the unchanged Linux recipe.
+  Windows arm64 needs `RUSTFLAGS=-C linker=rust-lld`: LLVM's Windows runtime padding-handling defect exposed by
+  `link.exe`'s three-byte `.lprfn` gap leaves `.profraw` symbol names empty (LLVM #243922, rust-lang/rust #150123,
+  cargo-llvm-cov#436; checked 2026-12-31). The gate sets it only on `gate / windows-arm64` (not `gate / linux-arm64`);
+  for a local `cargo xtask ci` on Windows arm64, set it yourself: PowerShell
+  `$env:RUSTFLAGS = '-C linker=rust-lld'`, bash `RUSTFLAGS=-C linker=rust-lld`. Package builds do not need it.
+  Linux arm64 uses the unchanged Linux recipe.
 
 ## Platform facts about the libass stack (checked 2026-12-20)
 - Linux builds only libass (autotools) against the system fontconfig, FreeType, HarfBuzz and FriBidi; CI and

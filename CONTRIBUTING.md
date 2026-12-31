@@ -50,8 +50,10 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
     FFmpeg), and libass's aarch64 `.S` files are assembled with `clang --target=arm64-pc-windows-msvc` by Koma's
     `koma-clang-arm64-asm` patch; no GPL `gas-preprocessor.pl` is used
     ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). On Windows arm64, set
-    `RUSTFLAGS=-C linker=rust-lld` for `cargo xtask ci`: Microsoft `link.exe` on ARM64 pads `.lprfn` sections and
-    produces empty profraw symbol names, while `rust-lld` writes readable profiles (V-138).
+    `RUSTFLAGS=-C linker=rust-lld` for `cargo xtask ci` (PowerShell: `$env:RUSTFLAGS = '-C linker=rust-lld'`;
+    bash: `RUSTFLAGS=-C linker=rust-lld`); package builds do not need it. Only the coverage gate fails without it:
+    LLVM's Windows runtime padding-handling defect exposed by `link.exe`'s three-byte `.lprfn` gap leaves profraw
+    symbol names empty, while `rust-lld` writes readable profiles (V-138).
     `ffmpeg-sys-next` runs bindgen, which needs LLVM's libclang: `winget install LLVM.LLVM`, and set `LIBCLANG_PATH`
     to its `bin` folder if bindgen does not find it.
   - libclang is for bindgen, which `ffmpeg-sys-next` runs when `koma-ffmpeg` builds. Sources: the [bindgen requirements](https://rust-lang.github.io/rust-bindgen/requirements.html)

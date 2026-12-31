@@ -1,4 +1,5 @@
-# Builds and verifies the installers on every tier-1 OS and Linux and Windows arm64 (ADR-0034, ADR-0077). Its checks are
+# Builds and verifies the installers on Linux and Windows x86_64 and arm64 (macOS is off in pull-request CI;
+# release.yml packages it; ADR-0034, ADR-0077). Its checks are
 # listed in the committed .github/rulesets/main-protection.json; the live ruleset update for the architecture-qualified
 # names is pending in #188, and the previous package checks have been live since 2026-12-06. The artefacts are kept for
 # 14 days. Third-party actions are pinned by commit SHA; the comment names the release.
