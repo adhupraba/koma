@@ -772,6 +772,9 @@ fn files_add_remove_and_favourite_navigation() {
         ] if *scope == files_scope
     ));
     assert_eq!(shell.pages().unwrap().current(), files_scope);
+    shell.advance(ms(500));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(500));
+    assert!(app.folder_page_mut(folder_scope).is_none());
 
     // Open favourite folder directly from Files.
     let _ = app.files_page_mut().show(&texts, None);
@@ -809,6 +812,10 @@ fn scan_done_fallback_and_returning_to_folder_page() {
         ms(0),
         &texts,
     );
+    assert_eq!(
+        shell.overlays().toast().unwrap().text,
+        "NAS cannot be read right now"
+    );
     let _ = app.on_updates(
         Updates {
             sources: Some(states_now(2, &[(S1, SourceState::Away)])),
@@ -819,7 +826,10 @@ fn scan_done_fallback_and_returning_to_folder_page() {
         ms(5),
         &texts,
     );
-    assert!(shell.overlays().toast().unwrap().text.contains("NAS"));
+    assert_eq!(
+        shell.overlays().toast().unwrap().text,
+        "NAS does not answer"
+    );
 
     // Returning to a previously opened folder page updates its visit cleanly.
     let _ = app.files_page_mut().show(&texts, None);
@@ -828,6 +838,18 @@ fn scan_done_fallback_and_returning_to_folder_page() {
     assert_ne!(folder_scope, files_scope);
     shell.open_page(Route::Library, ms(20));
     let _ = app.on_event(Event::PageChanged, &mut shell, ms(20));
+    // Covered Files tab must not re-render on updates (catches active_scope_of && -> ||).
+    let covered = app.on_updates(
+        Updates {
+            sources: Some(states_now(3, &[(S1, SourceState::Connected)])),
+            ..Updates::default()
+        },
+        &mut shell,
+        ms(22),
+        &texts,
+    );
+    assert!(!covered.iter().any(|a| matches!(a, Action::RenderFiles(_))));
+    assert!(app.folder_page_mut(folder_scope).is_some());
     shell.pop_page(ms(25));
     let actions = app.on_event(Event::PageChanged, &mut shell, ms(25));
     assert!(matches!(
@@ -877,7 +899,7 @@ fn library_page_and_all_message_variants() {
             .is_empty()
     );
 
-    let _ = app.on_updates(
+    let actions = app.on_updates(
         Updates {
             sources: Some(states_now(3, &[(S1, SourceState::Connected)])),
             library_changed: true,
@@ -886,6 +908,11 @@ fn library_page_and_all_message_variants() {
         &mut shell,
         ms(14),
         &texts,
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::Show(View::Library, 1)))
     );
     let actions = app.on_library_chosen(SCAN_NODE, &mut shell, ms(15), &texts);
     assert!(matches!(
@@ -1043,4 +1070,340 @@ fn folder_refusal_messages_show_expected_toasts() {
             false,
         ),
     ]);
+}
+
+#[test]
+fn edge_branches_and_bare_shell_paths() {
+    let texts = strings();
+
+    // Bare shell with no open tab covers `shell.pages() == None` guards cleanly.
+    let mut app = AppState::new(true);
+    let mut bare = Shell::new(TIMINGS, PAGE_TIMINGS);
+    assert!(
+        app.on_event(Event::PageChanged, &mut bare, ms(0))
+            .is_empty()
+    );
+    assert!(app.on_notice_acted(0, &mut bare, ms(1)).is_empty());
+    let _ = app.on_updates(
+        Updates {
+            files: Some(files_data(0, &[(S1, "NAS")], &[])),
+            library_changed: true,
+            ..Updates::default()
+        },
+        &mut bare,
+        ms(2),
+        &texts,
+    );
+    let _ = app.on_files_chosen(Scope(0), "sources/0", &mut bare, ms(3), &texts);
+    assert!(
+        app.on_event(Event::PageChanged, &mut bare, ms(4))
+            .is_empty()
+    );
+    // Confirm RemoveSource on bare shell covers top_folder_of's None guard.
+    let mut app2 = AppState::new(true);
+    let mut open = shell();
+    open.open_tab(Tab::Files, ms(0));
+    let _ = app2.on_event(Event::PageChanged, &mut open, ms(0));
+    let fscope = open.pages().unwrap().current();
+    let _ = app2.on_updates(
+        Updates {
+            files: Some(files_data(1, &[(S1, "NAS")], &[])),
+            sources: Some(states_now(1, &[(S1, SourceState::Away)])),
+            ..Updates::default()
+        },
+        &mut open,
+        ms(5),
+        &texts,
+    );
+    let _ = app2.files_page_mut().show(&texts, None);
+    let _ = app2.on_files_chosen(fscope, "sources/0", &mut open, ms(10), &texts);
+    let folder_scope = open.pages().unwrap().current();
+    let _ = app2
+        .folder_page_mut(folder_scope)
+        .unwrap()
+        .show(&texts, None);
+    let _ = app2.on_files_chosen(folder_scope, "remove", &mut open, ms(15), &texts);
+    let _ = app2.on_confirm_acted(1, &mut bare, ms(20));
+}
+
+#[test]
+fn folder_files_update_stale_state_timeout_and_bad_route() {
+    let texts = strings();
+    // Folder page receiving updated files + stale state + Away try-again timeout toast.
+    let mut app3 = AppState::new(true);
+    let mut sh = shell();
+    let _ = app3.on_event(Event::PageChanged, &mut sh, ms(0));
+    assert!(
+        app3.on_updates(
+            Updates {
+                library_changed: true,
+                ..Updates::default()
+            },
+            &mut sh,
+            ms(1),
+            &texts,
+        )
+        .is_empty()
+    );
+    sh.open_tab(Tab::Files, ms(5));
+    let _ = app3.on_event(Event::PageChanged, &mut sh, ms(5));
+    let fscope = sh.pages().unwrap().current();
+    let _ = app3.on_updates(
+        Updates {
+            files: Some(files_data(2, &[(S1, "NAS")], &[])),
+            sources: Some(states_now(2, &[(S1, SourceState::Away)])),
+            ..Updates::default()
+        },
+        &mut sh,
+        ms(10),
+        &texts,
+    );
+    let _ = app3.files_page_mut().show(&texts, None);
+    let _ = app3.on_files_chosen(fscope, "sources/0", &mut sh, ms(15), &texts);
+    let folder_scope = sh.pages().unwrap().current();
+    let actions = app3.on_updates(
+        Updates {
+            files: Some(files_data(2, &[(S1, "NAS 2")], &[])),
+            sources: Some(states_now(1, &[(S1, SourceState::Connected)])),
+            ..Updates::default()
+        },
+        &mut sh,
+        ms(20),
+        &texts,
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::RenderFolder(s) if *s == folder_scope))
+    );
+    let _ = app3
+        .folder_page_mut(folder_scope)
+        .unwrap()
+        .show(&texts, None);
+    let _ = app3.on_files_chosen(folder_scope, "try-again", &mut sh, ms(25), &texts);
+    let _ = app3.on_tick(&mut sh, ms(3050), &texts);
+    assert!(sh.overlays().toast().is_some());
+
+    // Malformed Route::Folder key returns early cleanly, and library_changed on it skips Show.
+    sh.open_page(Route::Folder("bad".to_owned()), ms(3100));
+    assert!(
+        app3.on_event(Event::PageChanged, &mut sh, ms(3100))
+            .is_empty()
+    );
+    assert!(
+        app3.on_updates(
+            Updates {
+                library_changed: true,
+                ..Updates::default()
+            },
+            &mut sh,
+            ms(3150),
+            &texts,
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn remaining_branch_coverage_guards() {
+    let texts = strings();
+
+    // Open folder and handle messages before any files/states arrive (659, 662, 722, 768, 819, 847).
+    let mut app = AppState::new(true);
+    let mut sh = shell();
+    let _ = app.on_updates(
+        Updates {
+            messages: vec![
+                Message::NotWatched(S1),
+                Message::Damaged,
+                Message::ScanDone(summary(S1, true, true, 0, 0, 0)),
+            ],
+            ..Updates::default()
+        },
+        &mut sh,
+        ms(0),
+        &texts,
+    );
+    sh.open_page(Route::Folder("1".to_owned()), ms(5));
+    let _ = app.on_event(Event::PageChanged, &mut sh, ms(5));
+    let folder_scope = sh.pages().unwrap().current();
+    let _ = app.on_updates(
+        Updates {
+            sources: Some(states_now(1, &[(S1, SourceState::Away)])),
+            folder: Some(FolderData {
+                visit: 99,
+                folders: Vec::new(),
+                titles: Vec::new(),
+                videos: Vec::new(),
+            }),
+            listing: Some(FolderListing {
+                visit: 99,
+                folders: Vec::new(),
+            }),
+            files: Some(files_data(0, &[(S1, "Old")], &[])),
+            settings: Some(SettingsData {
+                offline: false,
+                notice_seen: true,
+            }),
+            ..Updates::default()
+        },
+        &mut sh,
+        ms(10),
+        &texts,
+    );
+    // Second settings update hits notice.is_none() false branch (287).
+    let _ = app.on_updates(
+        Updates {
+            settings: Some(SettingsData {
+                offline: true,
+                notice_seen: true,
+            }),
+            ..Updates::default()
+        },
+        &mut sh,
+        ms(12),
+        &texts,
+    );
+    // Older files update while folder already has files_visit >= 1 (335).
+    let _ = app.on_updates(
+        Updates {
+            files: Some(files_data(2, &[(S1, "New")], &[])),
+            ..Updates::default()
+        },
+        &mut sh,
+        ms(13),
+        &texts,
+    );
+    let _ = app.on_updates(
+        Updates {
+            files: Some(files_data(1, &[(S1, "Older")], &[])),
+            ..Updates::default()
+        },
+        &mut sh,
+        ms(14),
+        &texts,
+    );
+    // Double remove and double refresh hit confirm.ask() == false branches (432, 463).
+    let _ = app
+        .folder_page_mut(folder_scope)
+        .unwrap()
+        .show(&texts, None);
+    let first = app.on_files_chosen(folder_scope, "remove", &mut sh, ms(15), &texts);
+    assert!(matches!(first.as_slice(), [Action::ShowConfirm(_)]));
+    assert!(
+        app.on_files_chosen(folder_scope, "remove", &mut sh, ms(16), &texts)
+            .is_empty()
+    );
+    let _ = app.on_confirm_acted(0, &mut sh, ms(17));
+    sh.open_page(Route::Library, ms(20));
+    let _ = app.on_event(Event::PageChanged, &mut sh, ms(20));
+    let _ = app.on_library_chosen("library-refresh", &mut sh, ms(21), &texts);
+    assert!(
+        app.on_library_chosen("library-refresh", &mut sh, ms(22), &texts)
+            .is_empty()
+    );
+}
+
+#[test]
+fn confirm_remove_on_bare_shell_skips_pop() {
+    let texts = strings();
+    let mut app = AppState::new(true);
+    let mut open = shell();
+    open.open_tab(Tab::Files, ms(0));
+    let _ = app.on_event(Event::PageChanged, &mut open, ms(0));
+    let fscope = open.pages().unwrap().current();
+    let _ = app.on_updates(
+        Updates {
+            files: Some(files_data(1, &[(S1, "NAS")], &[])),
+            sources: Some(states_now(1, &[(S1, SourceState::Away)])),
+            ..Updates::default()
+        },
+        &mut open,
+        ms(5),
+        &texts,
+    );
+    let _ = app.files_page_mut().show(&texts, None);
+    let _ = app.on_files_chosen(fscope, "sources/0", &mut open, ms(10), &texts);
+    let folder_scope = open.pages().unwrap().current();
+    let _ = app
+        .folder_page_mut(folder_scope)
+        .unwrap()
+        .show(&texts, None);
+    // Open confirm sheet on a bare shell (pages() == None) so Confirm::acted returns RemoveSource.
+    let mut bare = Shell::new(TIMINGS, PAGE_TIMINGS);
+    let _ = app.on_files_chosen(folder_scope, "remove", &mut bare, ms(15), &texts);
+    let actions = app.on_confirm_acted(1, &mut bare, ms(20));
+    assert!(matches!(
+        actions.as_slice(),
+        [Action::Change(Change::RemoveSource(S1))]
+    ));
+}
+
+#[test]
+fn sheet_closed_arms_and_top_folder_guard_kill_mutants() {
+    let texts = strings();
+    let mut app = AppState::new(true);
+    let mut sh = shell();
+
+    // Closing an unseen/missing NOTICE_SHEET must not emit NoticeSeen (guard -> true).
+    assert!(
+        app.on_event(Event::SheetClosed(NOTICE_SHEET.to_owned()), &mut sh, ms(0))
+            .is_empty()
+    );
+
+    // Event::SheetClosed(ADD_FILES_SHEET) clears open/picking state even if overlay stays open.
+    let _ = app.on_event(Event::AddFiles, &mut sh, ms(1));
+    let _ = app.on_add_files_choose(&texts);
+    assert!(app.on_add_files_choose(&texts).is_empty());
+    let _ = app.on_event(
+        Event::SheetClosed(ADD_FILES_SHEET.to_owned()),
+        &mut sh,
+        ms(2),
+    );
+    assert!(matches!(
+        app.on_event(Event::AddFiles, &mut sh, ms(3)).as_slice(),
+        [Action::RenderAddFiles]
+    ));
+
+    // Event::SheetClosed(CONFIRM_SHEET) clears confirm state even while overlay stays open.
+    sh.open_tab(Tab::Files, ms(5));
+    let _ = app.on_event(Event::PageChanged, &mut sh, ms(5));
+    let files_scope = sh.pages().unwrap().current();
+    let _ = app.on_updates(
+        Updates {
+            files: Some(files_data(1, &[(S1, "NAS"), (S2, "USB")], &[])),
+            sources: Some(states_now(
+                1,
+                &[(S1, SourceState::Away), (S2, SourceState::Connected)],
+            )),
+            ..Updates::default()
+        },
+        &mut sh,
+        ms(10),
+        &texts,
+    );
+    let _ = app.files_page_mut().show(&texts, None);
+    let _ = app.on_files_chosen(files_scope, "sources/0", &mut sh, ms(15), &texts);
+    let folder_scope = sh.pages().unwrap().current();
+    let _ = app
+        .folder_page_mut(folder_scope)
+        .unwrap()
+        .show(&texts, None);
+    let _ = app.on_files_chosen(folder_scope, "remove", &mut sh, ms(20), &texts);
+    let _ = app.on_event(
+        Event::SheetClosed(CONFIRM_SHEET.to_owned()),
+        &mut sh,
+        ms(21),
+    );
+    assert!(matches!(
+        app.on_files_chosen(folder_scope, "remove", &mut sh, ms(22), &texts)
+            .as_slice(),
+        [Action::ShowConfirm(_)]
+    ));
+    // Push S2 folder on top, then confirm removing S1: S2 must stay on top (top_folder_of).
+    sh.open_page(Route::Folder(folder_route(S2, None)), ms(25));
+    let _ = app.on_event(Event::PageChanged, &mut sh, ms(25));
+    let top_before = sh.pages().unwrap().current();
+    let _ = app.on_confirm_acted(1, &mut sh, ms(30));
+    assert_eq!(sh.pages().unwrap().current(), top_before);
 }

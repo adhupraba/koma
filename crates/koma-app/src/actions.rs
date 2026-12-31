@@ -423,7 +423,6 @@ impl AppState {
                     .folders
                     .get(&scope.0)
                     .map(|slot| slot.page.source_name())
-                    .or_else(|| self.source_name(source))
                     .unwrap_or_default()
                     .to_owned();
                 let prompt = ConfirmPrompt::remove_source(source, &name, strings);
@@ -498,7 +497,15 @@ impl AppState {
         match kind {
             ConfirmKind::RemoveSource(source) => {
                 out.push(Action::Change(Change::RemoveSource(source)));
-                while top_folder_of(shell, source) {
+                let pops = shell.pages().map_or(0, |pages| {
+                    pages
+                        .views()
+                        .iter()
+                        .rev()
+                        .take_while(|view| is_source_folder(&view.route, source))
+                        .count()
+                });
+                for _ in 0..pops {
                     shell.pop_page(now);
                 }
                 self.sync_active_page(shell, now, &mut out);
@@ -632,58 +639,60 @@ impl AppState {
             return;
         }
         self.active_page = Some(current);
-        let Some(view) = views.into_iter().find(|view| view.scope == current) else {
-            return;
-        };
         let visit = self.take_visit();
-        match view.route {
-            Route::Tab(Tab::Files) => {
-                self.files_visit = visit;
-                self.files.visit(visit);
-                out.push(Action::Show(View::Files, visit));
-                out.push(Action::RenderFiles(current));
+        for view in views {
+            if view.scope != current {
+                continue;
             }
-            Route::Folder(key) => {
-                let Some((source, folder)) = parse_folder_route(&key) else {
-                    return;
-                };
-                if let Some(slot) = self.folders.get_mut(&current.0) {
-                    slot.visit = visit;
-                    slot.page.visit(visit, now);
-                } else {
-                    let mut page = FolderPage::new(source, folder.clone(), visit, now);
-                    // Seed name, favourites, and source state before the first render.
-                    if let Some(files) = &self.last_files {
-                        page.files(files);
-                    }
-                    if let Some(states) = &self.last_states {
-                        page.states(states, now);
-                    }
-                    self.folders.insert(
-                        current.0,
-                        FolderSlot {
-                            source,
-                            folder,
-                            visit,
-                            page,
-                        },
-                    );
+            match view.route {
+                Route::Tab(Tab::Files) => {
+                    self.files_visit = visit;
+                    self.files.visit(visit);
+                    out.push(Action::Show(View::Files, visit));
+                    out.push(Action::RenderFiles(current));
                 }
-                let folder = self.folders[&current.0].folder.clone();
-                out.push(Action::Show(View::Folder { source, folder }, visit));
-                out.push(Action::RenderFolder(current));
+                Route::Folder(key) => {
+                    let Some((source, folder)) = parse_folder_route(&key) else {
+                        return;
+                    };
+                    if let Some(slot) = self.folders.get_mut(&current.0) {
+                        slot.visit = visit;
+                        slot.page.visit(visit, now);
+                    } else {
+                        let mut page = FolderPage::new(source, folder.clone(), visit, now);
+                        // Seed name, favourites, and source state before the first render.
+                        if let Some(files) = &self.last_files {
+                            page.files(files);
+                        }
+                        if let Some(states) = &self.last_states {
+                            page.states(states, now);
+                        }
+                        self.folders.insert(
+                            current.0,
+                            FolderSlot {
+                                source,
+                                folder,
+                                visit,
+                                page,
+                            },
+                        );
+                    }
+                    let folder = self.folders[&current.0].folder.clone();
+                    out.push(Action::Show(View::Folder { source, folder }, visit));
+                    out.push(Action::RenderFolder(current));
+                }
+                Route::Library => {
+                    self.library_visit = visit;
+                    self.library.visit(visit);
+                    out.push(Action::Show(View::Library, visit));
+                    out.push(Action::RenderLibrary);
+                }
+                Route::Settings => {
+                    out.push(Action::Show(View::Settings, visit));
+                    out.push(Action::RenderSettings);
+                }
+                _ => {}
             }
-            Route::Library => {
-                self.library_visit = visit;
-                self.library.visit(visit);
-                out.push(Action::Show(View::Library, visit));
-                out.push(Action::RenderLibrary);
-            }
-            Route::Settings => {
-                out.push(Action::Show(View::Settings, visit));
-                out.push(Action::RenderSettings);
-            }
-            _ => {}
         }
     }
 
@@ -692,24 +701,26 @@ impl AppState {
             return;
         };
         let current = pages.current();
-        let Some(view) = pages.views().into_iter().find(|view| view.scope == current) else {
-            return;
-        };
-        match view.route {
-            Route::Tab(Tab::Files) => out.push(Action::Show(View::Files, self.files_visit)),
-            Route::Folder(_) => {
-                if let Some(slot) = self.folders.get(&current.0) {
-                    out.push(Action::Show(
-                        View::Folder {
-                            source: slot.source,
-                            folder: slot.folder.clone(),
-                        },
-                        slot.visit,
-                    ));
-                }
+        for view in pages.views() {
+            if view.scope != current {
+                continue;
             }
-            Route::Library => out.push(Action::Show(View::Library, self.library_visit)),
-            _ => {}
+            match view.route {
+                Route::Tab(Tab::Files) => out.push(Action::Show(View::Files, self.files_visit)),
+                Route::Folder(_) => {
+                    if let Some(slot) = self.folders.get(&current.0) {
+                        out.push(Action::Show(
+                            View::Folder {
+                                source: slot.source,
+                                folder: slot.folder.clone(),
+                            },
+                            slot.visit,
+                        ));
+                    }
+                }
+                Route::Library => out.push(Action::Show(View::Library, self.library_visit)),
+                _ => {}
+            }
         }
     }
 
@@ -819,19 +830,11 @@ fn source_state_of(states: Option<&SourcesNow>, source: SourceId) -> Option<Sour
         .map(|now| now.state)
 }
 
-fn top_folder_of(shell: &Shell, source: SourceId) -> bool {
-    let Some(pages) = shell.pages() else {
-        return false;
-    };
-    let current = pages.current();
-    pages.views().into_iter().any(|view| {
-        view.scope == current
-            && matches!(
-                view.route,
-                Route::Folder(ref key)
-                    if parse_folder_route(key).is_some_and(|(id, _)| id == source)
-            )
-    })
+fn is_source_folder(route: &Route, source: SourceId) -> bool {
+    matches!(
+        route,
+        Route::Folder(key) if parse_folder_route(key).is_some_and(|(id, _)| id == source)
+    )
 }
 
 fn scan_done_fallback(
