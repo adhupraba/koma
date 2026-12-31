@@ -18,7 +18,9 @@ virtual machine without a working Vulkan driver therefore cannot show Koma's int
 | macOS, Apple Silicon | 1 | the version the owner's MacBook Air runs (macOS 26 or later **[Verify]**) | Metal (every Apple Silicon Mac); VideoToolbox | one layer, SDR output; EDR in phase 2 |
 | Linux x86_64, Wayland | 1 | glibc of the oldest Ubuntu LTS still supported at release time for the AppImage **[Call]**; Flatpak with the freedesktop runtime | Vulkan driver (Mesa RADV/ANV, NVIDIA proprietary; minimum versions **[Verify]**); VA-API or Vulkan Video for decoding (NVIDIA: Vulkan Video, S1) | one layer, SDR output; HDR output in phase 2 |
 | Linux x86_64, X11 | 1 | as above | as above | one layer, SDR only (also in phase 2) |
-| macOS 14–15, Windows 10 22H2, Windows arm64, Linux arm64 | best effort | built in CI, not tested on hardware | as above | as above |
+| Windows arm64 | best effort | Windows 11 on Arm (CI runs on `windows-11-arm`); minimum **[Call]** | Direct3D 12 GPU and driver (minimum feature level **[Verify]**); hardware decode not validated | one layer, SDR output; CI builds, tests and packages an arm64 NSIS installer on every pull request and release, no mutation testing, not tested on owner hardware; no hardware-decode, HDR, audio or performance guarantee ([ADR-0077](adr/0077-linux-and-windows-arm64-support.md)) |
+| Linux arm64 | best effort | as Linux x86_64 (CI package jobs on Ubuntu 22.04 arm64) | Vulkan driver as Linux x86_64; hardware decode not validated | one layer, SDR output; CI builds, tests and packages `.deb` and AppImage on every pull request and release, no mutation testing, not tested on owner hardware; no hardware-decode, HDR, audio or performance guarantee ([ADR-0077](adr/0077-linux-and-windows-arm64-support.md)); Flatpak is Linux x86_64 only |
+| macOS 14–15, Windows 10 22H2 | best effort | built in CI, not tested on hardware | as above | as above |
 | Intel Macs, macOS 13 and older | not targeted | — | — | — |
 
 Software decoding is the fallback whenever no hardware decoder handles a stream; it works on every supported

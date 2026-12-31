@@ -4,6 +4,17 @@ Implements [ADR-0023](../adr/0023-release-signing-readiness.md). Until these ste
 unsigned and the signing steps in the release workflow are skipped automatically. Verify prices and portal
 steps at the time of doing them — vendors change them.
 
+## Release matrix
+`release.yml` packages on five jobs: `linux-x64` (`ubuntu-22.04`), `linux-arm64` (`ubuntu-22.04-arm`),
+`windows-x64` (`windows-latest`), `windows-arm64` (`windows-11-arm`) and `macos` (`macos-latest`, Apple Silicon),
+each uploading its installers as `koma-<label>`. The Linux x86_64 packages are `koma_<v>_amd64.deb` and
+`koma_<v>_x86_64.AppImage`; the Linux arm64 packages are `koma_<v>_arm64.deb` and `koma_<v>_aarch64.AppImage`.
+The Windows packages are `koma_<v>_x64-setup.exe` and `koma_<v>_arm64-setup.exe` (the arm64 installer is an x86
+NSIS stub carrying the arm64 payload, [ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)). Flatpak is
+built separately and is x86_64 only. `publish` downloads all `koma-*` artefacts, creates the SBOM on its x86_64
+host for all installers ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)), writes `SHA256SUMS` and
+attests every file.
+
 ## macOS (Developer ID + notarisation)
 1. Enrol in the Apple Developer Program (US$99/year as of 2026-12-01; individuals cannot get a fee waiver).
 2. Create a **Developer ID Application** certificate; export it as `.p12` with a password.
@@ -35,6 +46,13 @@ Choose one:
 Then add the provider's branch to `cargo xtask sign-windows`, add its credentials as secrets of the protected `release`
 environment and run the release workflow.
 
+**signTool discovery.** The `Prepare Windows signing` step looks under
+`%ProgramFiles(x86)%\Windows Kits\10\bin\<version>\<arch>\signtool.exe` (newest installed version first). On an
+x64 runner it looks only for `x64`; when `RUNNER_ARCH` is `ARM64` it prefers `arm64\signtool.exe` and falls back to
+`x64\signtool.exe`. With no `WINDOWS_CERTIFICATE` secret the Windows package stays unsigned; when a certificate is
+set and no signtool is found, the step fails and lists the architectures it looked for. The found path is passed to
+`cargo xtask sign-windows` as `KOMA_SIGNTOOL`.
+
 **Decision (2026-12-06, Claude with the owner's delegation,
 [ADR-0035](../adr/0035-windows-signing-provider.md)):** choose at the first public release, in this order: SignPath Foundation (free), then Artifact Signing, then a CA's cloud-HSM signing service (a classic certificate on
 a token is not usable in hosted CI). Until then the release workflow's PFX branch
@@ -44,7 +62,7 @@ signature. The chosen provider adds its own branch to `cargo xtask sign-windows`
 
 ## Linux
 No signing purchase needed. Flathub submission uses the app ID `io.github.adhupraba.koma`; AppImage builds are
-unsigned (optional GPG signature).
+unsigned (optional GPG signature). Linux arm64 packages use the same unsigned path ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)).
 
 ## Secret names
 All are secrets of the protected `release` environment; the workflow reads them only in the steps that need them.

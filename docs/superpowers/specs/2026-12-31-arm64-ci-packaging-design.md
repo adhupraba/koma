@@ -58,8 +58,10 @@ not validated.
 ### 4.1 Workflows and names
 
 - `ci.yml`: gate matrix adds `ubuntu-24.04-arm` (`linux-arm64`) and `windows-11-arm` (`windows-arm64`);
-  existing entries are labelled `linux-x64` and `windows-x64`. `mutants` jobs stay x86_64 only. Matrix carries an
-  `arch` field (`x64`/`arm64`) used for cargo-mutants install, the `--no-mutants` run and mutation-log upload.
+  existing entries are labelled `linux-x64` and `windows-x64`. `mutants` jobs stay x86_64 only. The matrix has no
+  `arch` field: arm64 is recognised by the `-arm64` label suffix — `!endsWith(matrix.label, '-arm64')` gates the
+  cargo-mutants install and the mutation-log upload, while `endsWith(matrix.label, '-arm64')` sets `NO_MUTANTS`
+  and selects `cargo xtask ci --no-mutants`.
   Windows steps choose pkgconf package and VS DevShell architecture from `RUNNER_ARCH`. The FFmpeg cache keys
   already include `runner.arch`; the Windows FFmpeg artifact becomes `ffmpeg-${matrix.label}-${stamp}`.
 - `package.yml`: matrix has `linux-x64` (`ubuntu-22.04`), `windows-x64` (`windows-latest`), `linux-arm64`
@@ -68,8 +70,10 @@ not validated.
 - `prepare-packaging/action.yml`: same architecture-aware Windows tools and DevShell as `ci.yml`; the FFmpeg
   cache key already includes `runner.arch`.
 - `release.yml`: matrix adds `linux-arm64` and `windows-arm64` next to `linux-x64`, `windows-x64`, `macos`;
-  steps switch from `matrix.label == '...'` to `runner.os == '...'`; Windows signtool discovery prefers arm64;
-  publish's `koma-*` download collects all five package artifacts plus `koma-flatpak`.
+  steps switch from `matrix.label == '...'` to `runner.os == '...'`; Windows signtool discovery searches
+  `%ProgramFiles(x86)%\Windows Kits\10\bin\<version>\<arch>\signtool.exe`, preferring `arm64\signtool.exe` on
+  `RUNNER_ARCH=ARM64` with `x64\signtool.exe` fallback (and `x64` only on x64); publish's `koma-*` download
+  collects all five package artifacts plus `koma-flatpak`.
 - `cross-setup` (`xtask/src/cross/setup.rs`) downloads `ffmpeg-windows-x64-<stamp>`; its error message names
   `gate / windows-x64`.
 - `.github/rulesets/main-protection.json` lists the 11 checks (four gate, two mutants x86_64 only, four package,

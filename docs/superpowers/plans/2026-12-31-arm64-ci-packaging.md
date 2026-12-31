@@ -112,7 +112,9 @@ libass 0.17.5, FreeType/HarfBuzz/FriBidi; LLVM 22.1.8 on the Windows arm64 runne
 **Files:** modify `.github/workflows/ci.yml`, `.github/workflows/package.yml`,
 `.github/actions/prepare-packaging/action.yml`, `xtask/src/cross/setup.rs` (and its tests).
 
-- [x] `ci.yml`: architecture-qualified labels and `arch` field; arm64 gate jobs (`ubuntu-24.04-arm`,
+- [x] `ci.yml`: architecture-qualified labels, with arm64 chosen by the `-arm64` label suffix (no `arch` field:
+  `!endsWith(matrix.label, '-arm64')` for the cargo-mutants install and mutation-log upload,
+  `endsWith(matrix.label, '-arm64')` for `NO_MUTANTS` / `--no-mutants`); arm64 gate jobs (`ubuntu-24.04-arm`,
   `windows-11-arm`); split `taiki-e/install-action` so cargo-mutants is installed on x64 only; Windows pkgconf
   package and VS DevShell architecture selected from `RUNNER_ARCH`; `--no-mutants` on arm64;
   `ffmpeg-${matrix.label}-${stamp}` artifact; mutation logs only on x64.

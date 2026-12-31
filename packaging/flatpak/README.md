@@ -15,6 +15,12 @@ flatpak-builder --user --install --force-clean .flatpak-builder/build packaging/
 flatpak run io.github.adhupraba.koma
 ```
 
+## Scope
+Flatpak is Linux x86_64 only ([ADR-0077](../../docs/adr/0077-linux-and-windows-arm64-support.md)): the manifest
+pins the x86_64 Skia archive (`only-arches: [x86_64]`) and `flatpak.yml` runs on x86_64. An aarch64 Skia asset
+exists upstream, but arm64 Flatpak needs a separate manifest pin, builder setup and verification; it is out of
+scope and needs a new ADR. Linux arm64 ships `.deb` and AppImage.
+
 ## Native libraries and runtime permissions
 The manifest builds pinned `Vulkan-Headers` (`1.4.341.0`), `dav1d` (`1.5.5`), `libass` (`0.17.5` with three upstream
 patches and Koma's own) and LGPL `ffmpeg` (`9.1`, matching `xtask/ffmpeg.toml`) into `/app`, sets

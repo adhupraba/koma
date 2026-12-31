@@ -97,7 +97,8 @@ source builders supply their own; every user can override every key in Settings.
 | External monitor | Samsung **Odyssey G40B** over HDMI (NVIDIA). EDID (2026-12-01): native **1920x1080**, timings at 60, 120 and 239.76 Hz; **HDR10 (SMPTE ST 2084)**, BT.2020, desired max luminance ≈ 400 cd/m². |
 | Windows 11 PC (x86_64) | Available for local development and testing. |
 | MacBook Air M5 (2026, Apple Silicon) | Available for local development and testing. Display capabilities (XDR/EDR headroom, refresh rate) **[Verify]**. |
-| Windows on ARM | **Not available.** |
+| Windows on ARM | **Not available** (CI-only coverage: arm64 build, tests and package, no hardware validation; [ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)). |
+| Linux on arm64 | **Not available** (CI-only coverage as for Windows on ARM). |
 | AV receiver / Dolby Atmos soundbar | **Not available.** |
 
 ## 9. Reference material
@@ -119,7 +120,9 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
 - Ambient mode as a render pass, mid phase.
 - "Show in file manager" per OS.
 - Platforms: tier 1 = Windows 11 x86_64, macOS (Apple Silicon) at the version the owner's MacBook Air runs,
-  Linux x86_64; best effort = macOS 14–15, Windows 10, Windows arm64, Linux arm64; Intel Macs not targeted.
+  Linux x86_64; best effort = macOS 14–15, Windows 10, Windows arm64, Linux arm64 (Windows arm64 and Linux arm64
+  are built, tested and packaged in CI on every pull request and release, with no mutation testing and without
+  owner hardware; [ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)); Intel Macs not targeted.
 - Audio passthrough implemented and spec-tested but labelled **experimental** until verified on real hardware
   (owner has no receiver).
 
@@ -151,6 +154,9 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
    titles are looked up online; → and ← stop at the ends of a row; the scanner may be tried read-only on the owner's own folder,
    with no file name from it in the repository; ADR-0062 is accepted
    ([design doc §18](../superpowers/specs/2026-12-01-koma-design.md#18-resolved-owner-decisions)).
+9. **Owner decision of 2026-12-31:** Linux arm64 and Windows arm64 get tests and packaging on every pull request and
+   release, with mutation testing skipped on arm64; both stay best effort with no owner hardware
+   ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)).
 
 ## 12. Pending owner decisions (raised 2026-12-01)
 Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before

@@ -54,6 +54,9 @@ The work is not only a matrix addition:
      stays `macos`). The required checks are `gate / linux-x64`, `gate / linux-arm64`, `gate / windows-x64`,
      `gate / windows-arm64`, `mutants / linux-x64`, `mutants / windows-x64`, `package / linux-x64`,
      `package / linux-arm64`, `package / windows-x64`, `package / windows-arm64` and `flatpak` (11 checks).
+   - The workflow matrix has no `arch` field: steps recognise arm64 by the `-arm64` label suffix
+     (`endsWith(matrix.label, '-arm64')` selects `--no-mutants`, `!endsWith(matrix.label, '-arm64')` gates the
+     cargo-mutants install and the mutation-log upload).
    - Package artefacts become `koma-<label>` (for example `koma-linux-arm64`). Mutation logs are
      `mutants-logs-<label>-<job>` on x86_64 only. The Windows FFmpeg artifact is
      `ffmpeg-windows-x64-<stamp>` or `ffmpeg-windows-arm64-<stamp>`; `cargo xtask cross-setup` keeps downloading
@@ -90,8 +93,10 @@ The work is not only a matrix addition:
    3.09 zip and plugins are x86-only and the pinned packager supports no native arm64 NSIS template. The pinned
    `WINDOWS_TOOLS` stay unchanged. `cargo xtask package` checks the arm64 filename and PE machine and runs the
    existing silent-install and `--check-runtime` checks.
-7. **Windows signing.** Release discovery prefers `arm64\signtool.exe` on `windows-11-arm` and falls back to
-   `x64\signtool.exe`; `xtask/src/sign.rs` still receives `KOMA_SIGNTOOL` and does not change.
+7. **Windows signing.** Release discovery searches `%ProgramFiles(x86)%\Windows Kits\10\bin\<version>\<arch>\signtool.exe`
+   (newest installed version first): on `windows-11-arm` (`RUNNER_ARCH=ARM64`) it prefers `arm64\signtool.exe` and
+   falls back to `x64\signtool.exe`; on x64 it looks for `x64\signtool.exe` only and fails naming the architectures
+   it looked for when none exists. `xtask/src/sign.rs` still receives `KOMA_SIGNTOOL` and does not change.
 8. **Flatpak stays x86_64 only.** The Flatpak manifest pins an x86_64 Skia archive (`only-arches: [x86_64]`) and
    the Flatpak job runs on x86_64. An aarch64 Skia asset exists upstream, but arm64 Flatpak needs a separate
    manifest pin, builder setup and verification; it is out of scope and needs a new ADR.

@@ -40,11 +40,19 @@ checkout that contains only tracked files. The mutation gate tests the diff from
 CI passes the pull request's base branch) to the working tree: untracked `.rs` files fail the gate, so stage new
 files first; a diff without Rust files skips it; a run over 15 minutes fails, meaning the change should be split.
 In CI the mutants are split in two shards ([ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md),
-keeping the shards of [ADR-0041](../adr/0041-mutation-gate-shards.md)): `gate / <os>` runs
-`cargo xtask ci --shard 0/2` and `mutants / <os>` runs `cargo xtask mutants --shard 1/2` (the mutation gate alone);
-the budget holds for each shard. Shards take every second mutant (`--sharding round-robin`), and an empty shard passes.
-A change that fits CI may exceed the budget locally on a slower machine; `cargo xtask ci --shard 0/2` followed by
-`cargo xtask mutants --shard 1/2` then passes the gate as well.
+keeping the shards of [ADR-0041](../adr/0041-mutation-gate-shards.md)): `gate / <label>` runs
+`cargo xtask ci --shard 0/2` and `mutants / <label>` runs `cargo xtask mutants --shard 1/2` (the mutation gate alone),
+on `linux-x64` and `windows-x64` only; the budget holds for each shard. Shards take every second mutant
+(`--sharding round-robin`), and an empty shard passes. A change that fits CI may exceed the budget locally on a slower
+machine on those systems; `cargo xtask ci --shard 0/2` followed by `cargo xtask mutants --shard 1/2` then passes the
+gate as well.
+The arm64 gate jobs (`gate / linux-arm64`, `gate / windows-arm64`) run `cargo xtask ci --no-mutants`: every gate
+except mutation testing, with no `[skipped]` line. There are no arm64 mutants jobs and no arm64 mutation budget.
+The package jobs cover four OS/architecture combinations (`package / linux-x64`, `package / linux-arm64`,
+`package / windows-x64`, `package / windows-arm64`); macOS is off in pull-request CI by owner request
+([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md), [progress](../progress.md)). Arm64 Linux and Windows
+stay best effort: CI proves compilation, gates, packaging and `--check-runtime`, without owner hardware
+validation.
 CI passes `--in-place` to both shards ([ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md)), so
 cargo-mutants tests mutants directly in the checkout and restores each file after its scenario. Local runs keep the
 default copy mode, because a forced interruption in-place could leave tracked files mutated. In-place runs must not be
@@ -119,6 +127,11 @@ Settings that keep the mutation gate inside its budget on the slower runners:
 | Accessibility | screen-reader pass ([accessibility](../accessibility.md)) | no | per release |
 | Manual | owner hardware matrix ([hardware-matrix.md](hardware-matrix.md)) | no | per release |
 
+CI runs the unit, integration, end-to-end and GPU-reference layers on Linux and Windows x86_64 and arm64, and the
+package/installer checks on all four OS/architecture combinations; the arm64 gate jobs skip mutation testing and
+arm64 is not in the owner hardware matrix ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)). macOS is off
+in pull-request CI by owner request ([progress](../progress.md)).
+
 ### Checks for Windows and macOS on Linux
 `cargo xtask windows --base origin/main` and `cargo xtask macos` find most failures of these systems before a push
 ([ADR-0069](../adr/0069-local-windows-and-macos-checks.md); set up once with `cargo xtask cross-setup`). They are an early
@@ -132,13 +145,15 @@ warning: they replace neither `cargo xtask ci` nor the checks in CI, and a failu
 | Coverage, installers, GPU | no | no |
 
 On the development laptop (2026-12-28, warm build folder) `windows` took 181 s before the mutants, then about 2 s per mutant, and
-`macos` 20 s.
+`macos` 20 s. These local checks remain x86_64 Windows and arm64 macOS only; arm64 Linux and Windows are tested on
+their native CI runners ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)).
 
 ## 4. What "untestable" means here
 Generated code (Slint compiler output in `OUT_DIR`, bindgen bindings) is excluded by path and listed in the
 exclusions file. Spike code is outside the workspace and the gates ([ADR-0022](../adr/0022-spikes-outside-the-gated-workspace.md)).
-Platform-specific code must also be covered: CI runs the gates on Windows, macOS and Linux; real-hardware
-checks follow the [hardware matrix](hardware-matrix.md).
+Platform-specific code must also be covered: CI runs the gates on Linux and Windows x86_64 and arm64 (arm64 without
+mutation testing, [ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)); macOS is off in pull-request CI by
+owner request ([progress](../progress.md)); real-hardware checks follow the [hardware matrix](hardware-matrix.md).
 
 Allowed exclusions: `main.rs` wiring; `extern "C"` shims and the minimal glue around them; OS-API calls
 whose only logic is parameter passing; GPU setup: instance, adapter, device and surface creation. **Not** allowed: anything with `if`/`match`/

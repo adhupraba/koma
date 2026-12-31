@@ -11,7 +11,8 @@ use crate::log::is_stream_limit;
 
 /// The type of the callback's `va_list` parameter, as the bindings' `av_log_set_callback` declares it: on x86-64
 /// Unix `va_list` is a one-element array, which a parameter receives as a pointer to its element; elsewhere
-/// (Windows, Apple and Linux on ARM64) it is passed as `va_list` itself.
+/// (Windows x64 and arm64, Apple arm64 and Linux on ARM64) it is passed as `va_list` itself.
+/// [Verify] V-137: the Windows arm64 and Linux arm64 declarations are confirmed by the first arm64 CI runs.
 #[cfg(all(target_arch = "x86_64", not(windows)))]
 type VaList = *mut sys::__va_list_tag;
 #[cfg(not(all(target_arch = "x86_64", not(windows))))]

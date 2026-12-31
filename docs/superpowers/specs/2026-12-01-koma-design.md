@@ -81,7 +81,9 @@ artwork-rich library that organises itself, and a fluid, animated UI at high ref
     (Wayland and X11, Vulkan). Minimum OS versions, GPU APIs and what happens below them:
     [platforms](../../platforms.md).
   - Best effort (built in CI, not tested on hardware): macOS 14–15 (support status **[Verify]**), Windows 10
-    22H2 (out of Microsoft support), Windows arm64, Linux arm64.
+    22H2 (out of Microsoft support), Windows arm64, Linux arm64. Since 2026-12-31, Windows arm64 and Linux arm64
+    are tested and packaged in CI on every pull request and release, without mutation testing and without
+    hardware tests ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)).
   - Not targeted: Intel Macs; macOS ≤ 13.
 - **Process:** trunk-based on `main`; every commit production-ready. **[Owner]**
 - **Validation hardware:** [owner requirements §8](../../requirements/owner-requirements.md#8-owners-test-hardware). No AV
@@ -554,8 +556,8 @@ Project accounts for these services are registered by the owner when the integra
   configure flags (LGPL compliance).
 - **Packaging/updates:** installable builds from CI for all tier-1 OSes from phase 1, unsigned until release
   time but signing-ready (hardened runtime, ad-hoc signing verified in CI, secret-gated signing steps —
-  [ADR-0023](../../adr/0023-release-signing-readiness.md), [runbook](../../release/signing.md)); `cargo-packager` (NSIS installer, .app/.dmg, AppImage and .deb, per [ADR-0034](../../adr/0034-packaging-and-installers.md)), Flatpak
-  manifest. From phase 1 "Check for updates" shows a notice when GitHub Releases has a newer version
+  [ADR-0023](../../adr/0023-release-signing-readiness.md), [runbook](../../release/signing.md)); `cargo-packager` (NSIS installer, .app/.dmg, AppImage and .deb, per [ADR-0034](../../adr/0034-packaging-and-installers.md)) for Linux and Windows x86_64 and arm64, Flatpak
+  manifest (Linux x86_64 only; Linux arm64 uses `.deb` and AppImage, per [ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)). From phase 1 "Check for updates" shows a notice when GitHub Releases has a newer version
   ([ADR-0026](../../adr/0026-security-model.md)); self-update via Velopack **[Verify]** in phase 3. Skia is fetched
   as prebuilt binaries by its build script; release builds pin them and offline (Flatpak) builds vendor or build
   from source **[Verify]**.
