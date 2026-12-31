@@ -25,6 +25,8 @@ import { PageBridge, PageKind, PageState } from "../ui/shell/bridge.slint";
 import { Grid, Shelf } from "../ui/shell/list.slint";
 import { Page } from "../ui/shell/page.slint";
 import { Screen } from "../ui/pages/screen.slint";
+import { TitleStateUi, TitlesState } from "../ui/pages/bridge.slint";
+import { TitlesScreen } from "../ui/pages/titles.slint";
 import { TopBar } from "../ui/shell/top-bar.slint";
 import { Icons, Palette, Radius, Size, Space, Type } from "../ui/theme/theme.slint";
 export { FocusBridge, KeyUse } from "../ui/focus.slint";
@@ -320,6 +322,20 @@ component TestPage inherits Page {
             scope: root.scope;
             node: "More " + root.page.key;
         }
+    }
+}
+
+// The fallback cell of TitlesScreen, for the tests.
+export component TitlesFallbackProbe inherits Window {
+    in property <TitlesState> state;
+    out property <TitleStateUi> fallback-state: screen.empty-cell.state;
+    out property <color> fallback-placeholder: screen.empty-cell.placeholder;
+
+    screen := TitlesScreen {
+        scope: 97;
+        viewport: root.height;
+        films: true;
+        state: root.state;
     }
 }
 

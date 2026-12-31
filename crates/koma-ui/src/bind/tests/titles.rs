@@ -4,8 +4,11 @@ use super::*;
 use crate::data::{
     PictureRequest, PictureSize, TitleData, TitlesCardsData, TitlesGenresData, TitlesListData,
 };
-use crate::titles::{CardsRequest, ShowFilter, TitleKind, TitlesMode, TitlesPage};
-use koma_core::{Card, CardKind, ItemId, ItemState, MediaTime, Progress};
+use crate::titles::{
+    CardsRequest, ShowFilter, TitleKind, TitlesChoice, TitlesIntent, TitlesMode, TitlesPage,
+    count_label, sort_label,
+};
+use koma_core::{Card, CardKind, ItemId, ItemState, MediaTime, Progress, TitleOrder};
 
 const MINUTE: i64 = 60_000_000_000;
 
@@ -135,17 +138,15 @@ impl TitlesStage {
     }
 
     fn show_with(&self, image: impl Fn(&PictureRequest) -> Option<slint::Image>) {
-        {
-            let mut page = self.page.borrow_mut();
-            self.stage.bridge.show_titles(
-                self.scope,
-                self.kind,
-                &mut page,
-                &Strings::english(),
-                image,
-            );
-        }
+        self.show_without_settling(image);
         self.stage.settle();
+    }
+
+    fn show_without_settling(&self, image: impl Fn(&PictureRequest) -> Option<slint::Image>) {
+        let mut page = self.page.borrow_mut();
+        self.stage
+            .bridge
+            .show_titles(self.scope, self.kind, &mut page, &Strings::english(), image);
     }
 
     fn list(&self, ids: &[ItemId]) {
@@ -206,8 +207,16 @@ impl TitlesStage {
         self.chosen.borrow_mut().clone()
     }
 
+    fn take_chosen(&self) -> Vec<(i32, ui::TitleKindUi, String)> {
+        std::mem::take(&mut *self.chosen.borrow_mut())
+    }
+
     fn visible(&self) -> Vec<(i32, ui::TitleKindUi, i32, i32)> {
         self.visible.borrow_mut().clone()
+    }
+
+    fn take_visible(&self) -> Vec<(i32, ui::TitleKindUi, i32, i32)> {
+        std::mem::take(&mut *self.visible.borrow_mut())
     }
 
     fn opened(&self) -> Vec<(i32, ui::TitleKindUi, [f32; 4])> {
@@ -296,10 +305,8 @@ fn the_grid_shows_only_the_visible_span_of_ten_thousand_titles() {
     stage.list(&list);
     stage.show();
     // The span reports itself once the grid exists.
-    assert!(!stage.visible().is_empty());
+    assert_eq!(stage.visible().len(), 1);
     let request = stage.pending_cards().expect("cards for the visible span");
-    assert!(!request.ids.is_empty());
-    assert!(request.ids.iter().all(|id| list.contains(id)));
     let visible_span = *stage.visible().last().unwrap();
     let (scope, kind, first, end) = visible_span;
     assert_eq!(scope, stage.scope.0);
@@ -307,6 +314,11 @@ fn the_grid_shows_only_the_visible_span_of_ten_thousand_titles() {
     assert_eq!(usize::try_from(first).unwrap(), 0);
     assert!(usize::try_from(end).unwrap() > 0);
     let span_len = usize::try_from(end - first).unwrap();
+    assert_eq!(request.ids, stage.page.borrow().visible_items());
+    assert_eq!(
+        request.ids,
+        list[usize::try_from(first).unwrap()..usize::try_from(end).unwrap()]
+    );
     assert_eq!(stage.built().start, 0);
     assert_eq!(stage.built().end, span_len);
     let cards: Vec<TitleData> = request
@@ -335,7 +347,15 @@ fn the_grid_shows_only_the_visible_span_of_ten_thousand_titles() {
     assert!(moved.2 > 0);
     assert!(moved.3 <= 10_000);
     let request = stage.pending_cards().expect("cards for the new span");
-    assert!(request.ids.iter().all(|id| list.contains(id)));
+    assert_eq!(
+        stage.page.borrow().visible_items(),
+        list[usize::try_from(moved.2).unwrap()..usize::try_from(moved.3).unwrap()]
+    );
+    assert_eq!(
+        request.ids,
+        list[span_len..usize::try_from(moved.3).unwrap()],
+        "only the cards outside the first span are missing"
+    );
     let next: Vec<TitleData> = request
         .ids
         .iter()
@@ -486,11 +506,7 @@ fn header_has_title_count_sort_and_view_buttons() {
     );
     stage.page.borrow_mut().set_view(TitlesMode::List);
     stage.show();
-    assert_eq!(stage.state(), {
-        let mut expected = stage.state();
-        expected.grid = false;
-        expected
-    });
+    assert!(!stage.state().grid);
     let list = stage.stage.find("List view");
     assert_eq!(list.accessible_checked(), Some(true));
     stage.stage.click("Grid view");
@@ -687,6 +703,7 @@ fn sort_submenu_ticks_and_a_filter_close_the_menu() {
     let items = stage.page.borrow().menu_items(&Strings::english());
     assert_eq!(items[0].label, "Recently added");
     assert_eq!(items[0].tick, Some(true));
+    assert!(items[..5].iter().all(|item| item.keep_open));
     assert_eq!(items[6].icon, "funnel");
     assert_eq!(items[7].icon, "tag");
     let menu = open_sort(&stage);
@@ -736,6 +753,73 @@ fn sort_submenu_ticks_and_a_filter_close_the_menu() {
     stage.stage.settle();
     assert!(!stage.stage.exists("All"));
     assert_eq!(stage.state().sort_label, "Recently added, Unwatched");
+    assert_eq!(stage.stage.focused(), "sort");
+}
+
+#[test]
+fn genre_submenu_ticks_and_chooses_a_genre() {
+    let stage = ready(TitleKind::Film, &ids(1..=12));
+    let menu = open_sort(&stage);
+    for _ in 0..6 {
+        stage.stage.press(SlintKey::DownArrow);
+    }
+    assert_eq!(stage.stage.focus(), (menu.0, "0/7".to_owned()));
+    stage.stage.press(SlintKey::RightArrow);
+    assert_eq!(stage.stage.focused(), "1/0");
+    assert_eq!(
+        menu_row(&stage.stage, "Any genre").accessible_checked(),
+        Some(true)
+    );
+    assert_eq!(
+        menu_row(&stage.stage, "Drama").accessible_checked(),
+        Some(false)
+    );
+    stage.stage.press(SlintKey::DownArrow);
+    assert_eq!(stage.stage.focused(), "1/1");
+    assert_eq!(
+        menu_row(&stage.stage, "Drama").accessible_checked(),
+        Some(false)
+    );
+    stage.stage.press(SlintKey::Return);
+    let events = stage.stage.events();
+    let Event::Chosen {
+        menu: chosen_menu,
+        token,
+    } = events[0]
+    else {
+        panic!("a choice of the genre submenu");
+    };
+    assert_eq!(chosen_menu, menu);
+    assert_eq!(token, 101);
+    let choice = stage.page.borrow().menu_choice(token).unwrap();
+    assert_eq!(choice, TitlesChoice::Genre(Some("Drama".to_owned())));
+    assert!(stage.page.borrow_mut().apply(choice));
+    let items = stage.page.borrow().menu_items(&Strings::english());
+    let crate::overlay::ItemKind::Submenu(genres) = &items[7].kind else {
+        panic!("a genre submenu");
+    };
+    assert_eq!(genres[0].label, "Any genre");
+    assert_eq!(genres[0].tick, Some(false));
+    assert_eq!(genres[1].label, "Drama");
+    assert_eq!(genres[1].tick, Some(true));
+    let request = stage
+        .page
+        .borrow_mut()
+        .needs_list()
+        .expect("the genre filter needs a list");
+    let answer = TitlesListData {
+        visit: request.visit,
+        request: request.request,
+        kind: request.kind,
+        ids: vec![ItemId(2), ItemId(4)],
+    };
+    assert!(stage.page.borrow_mut().list(answer));
+    stage.show();
+    stage.stage.pass(300);
+    stage.stage.settle();
+    assert!(!stage.stage.exists("Any genre"));
+    assert!(!stage.stage.exists("Drama"));
+    assert_eq!(stage.state().sort_label, "Recently added, Drama");
     assert_eq!(stage.stage.focused(), "sort");
 }
 
@@ -804,10 +888,13 @@ fn pictures_settle_into_matching_rows() {
     let first_request = requests[0].clone().expect("a request");
     let picture_one = picture(8, 12);
     let before = cells.row_data(0).unwrap();
+    let card = stage.stage.find("Film 1");
     stage
         .stage
         .bridge
         .apply_pictures(&[(first_request.clone(), picture_one.clone())]);
+    assert!(card.is_valid(), "a picture keeps the card's element");
+    assert_eq!(card.accessible_label().as_deref(), Some("Film 1"));
     let after = cells.row_data(0).unwrap();
     assert_eq!(after.source, picture_one);
     assert_eq!(after.title, before.title);
@@ -837,14 +924,667 @@ fn pictures_settle_into_matching_rows() {
     stage.stage.bridge.apply_pictures(&[]);
     assert_eq!(cells.row_data(0).unwrap().source, picture_one);
     // The row was not rebuilt; the element stays.
-    let element = stage.stage.find("Film 1");
     stage.show();
-    assert!(element.is_valid());
+    assert!(card.is_valid());
     // Re-showing with a picture resolver puts the loaded picture back.
     let request_for_two = second_request.clone();
     let loaded = other.clone();
     stage.show_with(move |request| (request == &request_for_two).then(|| loaded.clone()));
     assert_eq!(stage.rows()[1].source, other);
+    assert!(card.is_valid());
+}
+
+#[test]
+fn a_fresh_window_shows_the_default_titles_pages_before_rust_sets_them() {
+    let stage = Stage::new();
+    stage.window.set_titles_screen(true);
+    stage.settle();
+    for (tab, kind, title) in [
+        (Tab::Films, TitleKind::Film, "FILMS"),
+        (Tab::Shows, TitleKind::Show, "SHOWS"),
+    ] {
+        stage.bridge.update(|shell, now| shell.open_tab(tab, now));
+        stage.settle();
+        let bridge = ui::TitlesBridge::get(&stage.window);
+        let view = match kind {
+            TitleKind::Film => bridge.get_films(),
+            TitleKind::Show => bridge.get_shows(),
+        };
+        assert_eq!(view.count, "");
+        assert_eq!(view.sort_label, "Recently added");
+        assert!(view.grid);
+        assert_eq!(view.total, 0);
+        assert!(view.note);
+        assert_eq!(view.note_title, "");
+        assert_eq!(view.note_body, "Looking…");
+        assert_eq!(view.cells.row_count(), 0);
+        assert!(stage.exists(title));
+        assert!(stage.exists("Looking…"));
+        let sort = stage.find("Recently added");
+        assert_eq!(sort.accessible_role(), Some(AccessibleRole::Combobox));
+        assert_eq!(sort.accessible_label().as_deref(), Some("Recently added"));
+        assert_eq!(
+            sort.accessible_description().as_deref(),
+            Some("Sort and filter")
+        );
+        let grid = stage.find("Grid view");
+        assert_eq!(grid.accessible_role(), Some(AccessibleRole::Button));
+        assert_eq!(grid.accessible_label().as_deref(), Some("Grid view"));
+        assert_eq!(grid.accessible_checkable(), Some(true));
+        assert_eq!(grid.accessible_checked(), Some(true));
+        let list = stage.find("List view");
+        assert_eq!(list.accessible_role(), Some(AccessibleRole::Button));
+        assert_eq!(list.accessible_label().as_deref(), Some("List view"));
+        assert_eq!(list.accessible_checkable(), Some(true));
+        assert_eq!(list.accessible_checked(), Some(false));
+    }
+}
+
+#[test]
+fn showing_strings_again_keeps_custom_titles_state() {
+    let stage = ready(TitleKind::Show, &ids(1..=3));
+    let shows_before = stage.state();
+    load_film_tab(&stage);
+    let bridge = ui::TitlesBridge::get(&stage.stage.window);
+    let films_before = bridge.get_films();
+    assert_eq!(shows_before.count, "3 shows");
+    assert_eq!(films_before.count, "1 film");
+    show_strings(&stage.stage.window, &Strings::pseudo());
+    stage.stage.settle();
+    let bridge = ui::TitlesBridge::get(&stage.stage.window);
+    for (before, after) in [
+        (shows_before, bridge.get_shows()),
+        (films_before, bridge.get_films()),
+    ] {
+        assert_eq!(after.count, before.count);
+        assert_eq!(after.sort_label, before.sort_label);
+        assert_eq!(after.total, before.total);
+        assert_eq!(after.note, before.note);
+        assert_eq!(after.note_body, before.note_body);
+        assert_eq!(after.cells.row_count(), before.cells.row_count());
+    }
+    assert!(stage.stage.exists("3 shows"));
+    assert!(stage.stage.exists("Recently added"));
+}
+
+#[test]
+fn the_initial_span_waits_for_layout_and_scrolls_exactly() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&[]);
+    let list: Vec<ItemId> = (0..10_000).map(|index| ItemId(10_000 - index)).collect();
+    stage.list(&list);
+    stage.show_without_settling(no_picture);
+    assert!(
+        stage.take_visible().is_empty(),
+        "no span before the layout turn"
+    );
+    stage.stage.settle();
+    assert_eq!(
+        stage.take_visible(),
+        [(stage.scope.0, ui::TitleKindUi::Films, 0, 16)]
+    );
+    let request = stage.pending_cards().expect("cards for the laid-out span");
+    assert_eq!(request.ids, stage.page.borrow().visible_items());
+    assert_eq!(request.ids, list[..16]);
+    stage.stage.settle();
+    assert!(
+        stage.take_visible().is_empty(),
+        "the initial span is reported once"
+    );
+    let cards: Vec<TitleData> = request
+        .ids
+        .iter()
+        .map(|id| data(rich_film(id.0, &format!("Film {}", id.0), None), None))
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+    assert!(stage.take_visible().is_empty());
+    stage.stage.wheel(480.0, 400.0, -2000.0);
+    let scrolled = stage.take_visible();
+    assert_eq!(scrolled.len(), 1, "one callback as the span moves");
+    let moved = scrolled[0];
+    assert_eq!(moved.0, stage.scope.0);
+    assert_eq!(moved.1, ui::TitleKindUi::Films);
+    assert!(moved.2 > 0);
+    let first = usize::try_from(moved.2).unwrap();
+    let end = usize::try_from(moved.3).unwrap();
+    assert_eq!(stage.page.borrow().visible_items(), list[first..end]);
+    let request = stage.pending_cards().expect("cards for the scrolled span");
+    assert_eq!(request.ids, list[16..end]);
+}
+
+#[test]
+fn switching_from_grid_to_rows_reports_the_row_span() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&[]);
+    let list: Vec<ItemId> = (0..10_000).map(|index| ItemId(10_000 - index)).collect();
+    stage.list(&list);
+    stage.show();
+    assert_eq!(
+        stage.take_visible(),
+        [(stage.scope.0, ui::TitleKindUi::Films, 0, 16)]
+    );
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    let reported = stage.take_visible();
+    assert_eq!(reported.len(), 1, "the rows report one new span");
+    let (scope, kind, first, end) = reported[0];
+    assert_eq!((scope, kind), (stage.scope.0, ui::TitleKindUi::Films));
+    assert_eq!(first, 0);
+    assert_eq!(end, 7);
+    assert_eq!(stage.page.borrow().visible_items(), list[..7]);
+    assert_eq!(stage.built().end, 7);
+    stage.stage.settle();
+    assert!(stage.take_visible().is_empty());
+    stage.stage.wheel(480.0, 400.0, -5000.0);
+    let moved = *stage.take_visible().last().expect("rows after scrolling");
+    assert!(moved.2 > 0);
+    let first = usize::try_from(moved.2).unwrap();
+    let end = usize::try_from(moved.3).unwrap();
+    assert_eq!(stage.page.borrow().visible_items(), list[first..end]);
+}
+
+#[test]
+fn resizing_the_window_reports_the_wider_grid_span() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&[]);
+    let list: Vec<ItemId> = (0..10_000).map(|index| ItemId(10_000 - index)).collect();
+    stage.list(&list);
+    stage.show();
+    assert_eq!(
+        stage.take_visible(),
+        [(stage.scope.0, ui::TitleKindUi::Films, 0, 16)]
+    );
+    stage.stage.window.set_wider(456.0);
+    stage.stage.settle();
+    assert_eq!(
+        stage.take_visible(),
+        [(stage.scope.0, ui::TitleKindUi::Films, 0, 28)]
+    );
+    assert_eq!(stage.built().end, 28);
+    assert_eq!(stage.page.borrow().visible_items(), list[..28]);
+    stage.stage.settle();
+    assert!(stage.take_visible().is_empty());
+    stage.stage.wheel(480.0, 400.0, -2000.0);
+    let moved = *stage
+        .take_visible()
+        .last()
+        .expect("span after resizing and scrolling");
+    assert!(moved.2 > 0);
+    let first = usize::try_from(moved.2).unwrap();
+    let end = usize::try_from(moved.3).unwrap();
+    assert_eq!(stage.page.borrow().visible_items(), list[first..end]);
+}
+
+#[test]
+fn changing_the_count_rearms_span_reporting() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&[]);
+    let list: Vec<ItemId> = (0..10_000).map(|index| ItemId(10_000 - index)).collect();
+    stage.list(&list);
+    stage.show();
+    assert_eq!(
+        stage.take_visible(),
+        [(stage.scope.0, ui::TitleKindUi::Films, 0, 16)]
+    );
+    let few = list[..3].to_vec();
+    stage.page.borrow_mut().clear_filters();
+    stage.list(&few);
+    stage.show();
+    assert_eq!(
+        stage.take_visible(),
+        [(stage.scope.0, ui::TitleKindUi::Films, 0, 3)]
+    );
+    assert_eq!(stage.page.borrow().visible_items(), few);
+    assert_eq!(stage.built(), 0..3);
+    stage.stage.settle();
+    assert!(stage.take_visible().is_empty());
+    stage.page.borrow_mut().clear_filters();
+    stage.list(&list);
+    stage.show();
+    assert_eq!(
+        stage.take_visible(),
+        [(stage.scope.0, ui::TitleKindUi::Films, 0, 16)]
+    );
+    assert_eq!(stage.built(), 0..16);
+    assert!(stage.take_visible().is_empty());
+    stage.stage.wheel(480.0, 400.0, -2000.0);
+    let moved = *stage
+        .take_visible()
+        .last()
+        .expect("span after growing again");
+    assert!(moved.2 > 0);
+}
+
+#[test]
+fn long_header_texts_elide_and_keep_the_controls_inside_the_window() {
+    let stage = ready(TitleKind::Film, &ids(1..=12));
+    let pseudo = Strings::pseudo();
+    let count = count_label(
+        TitleKind::Film,
+        10_000,
+        ShowFilter::InProgress,
+        Some("Animated"),
+        &pseudo,
+    );
+    let sort = sort_label(
+        TitleOrder::Length,
+        ShowFilter::InProgress,
+        Some("Animated"),
+        &pseudo,
+    );
+    let mut view = stage.state();
+    view.count = count.as_str().into();
+    view.sort_label = sort.as_str().into();
+    ui::TitlesBridge::get(&stage.stage.window).set_films(view);
+    stage.stage.settle();
+    stage.stage.window.set_wider(1040.0);
+    stage.stage.settle();
+    let wide_count = stage.stage.find(&count).size().width;
+    let wide_sort = stage.stage.find(&sort).size().width;
+    stage.stage.window.set_wider(0.0);
+    stage.stage.settle();
+    let count_el = stage.stage.find(&count);
+    let sort_el = stage.stage.find(&sort);
+    let grid = stage.stage.find("Grid view");
+    let list = stage.stage.find("List view");
+    assert!(count_el.size().width < wide_count - 0.5);
+    assert!(sort_el.size().width < wide_sort - 0.5);
+    assert!(count_el.absolute_position().x >= 48.0 - 0.5);
+    assert!(
+        count_el.absolute_position().x + count_el.size().width
+            <= sort_el.absolute_position().x + 0.5
+    );
+    for control in [&sort_el, &grid, &list] {
+        let place = control.absolute_position();
+        let size = control.size();
+        assert!(place.x >= 48.0 - 0.5, "{place:?} {size:?}");
+        assert!(
+            place.x + size.width <= 960.0 - 48.0 + 0.5,
+            "{place:?} {size:?}"
+        );
+    }
+    assert!(
+        sort_el.absolute_position().x + sort_el.size().width <= grid.absolute_position().x + 0.5
+    );
+    assert!(grid.absolute_position().x + grid.size().width <= list.absolute_position().x + 0.5);
+}
+
+#[test]
+fn an_out_of_range_cell_shows_a_loading_fallback_card_and_row() {
+    let stage = ready(TitleKind::Film, &ids(1..=4));
+    let probe = ui::TitlesFallbackProbe::new().expect("the fallback probe");
+    assert_eq!(probe.get_fallback_state(), ui::TitleStateUi::Loading);
+    assert_eq!(
+        probe.get_fallback_placeholder(),
+        ui::Palette::get(&probe).get_velvet()
+    );
+    drop(probe);
+    let mut view = stage.state();
+    let first = view.cells.row_data(0).expect("a cell");
+    view.cells = slint::ModelRc::from(Rc::new(slint::VecModel::from(vec![first])));
+    view.total = 64;
+    ui::TitlesBridge::get(&stage.stage.window).set_films(view);
+    stage.stage.settle();
+    let cards: Vec<ElementHandle> =
+        ElementHandle::find_by_element_type_name(&stage.stage.window, "PosterCard").collect();
+    assert!(cards.len() > 1, "{}", cards.len());
+    let card_count = cards.len();
+    let fallbacks: Vec<ElementHandle> = cards
+        .into_iter()
+        .filter(|card| card.accessible_label().as_deref() == Some(""))
+        .collect();
+    assert_eq!(fallbacks.len(), card_count - 1);
+    for card in &fallbacks {
+        assert_eq!(card.accessible_role(), Some(AccessibleRole::Button));
+        assert_eq!(card.accessible_description().as_deref(), Some(""));
+    }
+    let mut view = stage.state();
+    view.grid = false;
+    ui::TitlesBridge::get(&stage.stage.window).set_films(view);
+    stage.stage.settle();
+    let rows: Vec<ElementHandle> =
+        ElementHandle::find_by_element_type_name(&stage.stage.window, "TitleListRow").collect();
+    assert!(rows.len() > 1, "{}", rows.len());
+    let row_count = rows.len();
+    let fallback_rows: Vec<ElementHandle> = rows
+        .into_iter()
+        .filter(|row| row.accessible_label().as_deref() == Some(""))
+        .collect();
+    assert_eq!(fallback_rows.len(), row_count - 1);
+    for row in &fallback_rows {
+        assert_eq!(row.accessible_role(), Some(AccessibleRole::ListItem));
+        assert_eq!(row.accessible_description().as_deref(), Some(""));
+        let status = row
+            .query_descendants()
+            .match_id("TitleListRow::status")
+            .find_first()
+            .expect("the status column");
+        assert!(
+            status
+                .query_descendants()
+                .match_type_name("Label")
+                .find_all()
+                .is_empty(),
+            "a loading row has no status label"
+        );
+    }
+}
+
+/// Answers the cards that the visible span asked for.
+fn answer_pending_cards(stage: &TitlesStage) {
+    let Some(request) = stage.pending_cards() else {
+        return;
+    };
+    let cards: Vec<TitleData> = request
+        .ids
+        .iter()
+        .map(|id| data(rich_film(id.0, &format!("Film {}", id.0), None), None))
+        .collect();
+    stage.put_cards(&request, cards);
+}
+
+/// A forty-film page scrolled down, with cards answered and shown.
+fn scrolled_films_stage() -> TitlesStage {
+    let stage = ready(TitleKind::Film, &ids(1..=40));
+    stage.stage.wheel(480.0, 400.0, -1660.0);
+    answer_pending_cards(&stage);
+    stage.show();
+    stage
+}
+
+#[test]
+fn clicking_or_pressing_enter_on_grid_cards_chosen_their_global_index() {
+    let stage = scrolled_films_stage();
+    let list = ids(1..=40);
+    let visible = *stage.visible().last().expect("the scrolled span");
+    let first = usize::try_from(visible.2).unwrap();
+    assert!(first > 0, "{visible:?}");
+    let rows = stage.rows();
+    let offset = (0..rows.len())
+        .find(|offset| {
+            let label = &rows[*offset].title;
+            stage.stage.exists(label) && {
+                let card = stage.stage.find(label);
+                let place = card.absolute_position();
+                let size = card.size();
+                let (x, y) = (place.x + size.width / 2.0, place.y + size.height / 2.0);
+                (0.0..960.0).contains(&x) && (68.0..600.0).contains(&y)
+            }
+        })
+        .expect("a visible card");
+    let global = first + offset;
+    let id = list[global];
+    assert_eq!(rows[offset].title, format!("Film {}", id.0));
+    let label = rows[offset].title.clone();
+    stage.stage.click(&label);
+    let expected = (
+        stage.scope.0,
+        ui::TitleKindUi::Films,
+        format!("titles/{global}"),
+    );
+    assert_eq!(
+        stage.take_chosen().as_slice(),
+        std::slice::from_ref(&expected)
+    );
+    assert_eq!(
+        stage.page.borrow().chosen(&expected.2),
+        Some(TitlesIntent::Activate(id))
+    );
+    stage.stage.press(SlintKey::Return);
+    assert_eq!(stage.take_chosen(), [expected]);
+    assert_eq!(
+        stage
+            .stage
+            .bridge
+            .0
+            .shell
+            .borrow()
+            .pages()
+            .unwrap()
+            .current(),
+        stage.scope
+    );
+}
+
+#[test]
+fn clicking_or_pressing_enter_on_list_rows_chosen_their_global_index() {
+    let stage = scrolled_films_stage();
+    let list = ids(1..=40);
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    answer_pending_cards(&stage);
+    stage.show();
+    let page_ids = stage.page.borrow().visible_items();
+    let rows = stage.rows();
+    assert_eq!(rows.len(), page_ids.len());
+    let offset = (0..rows.len())
+        .find(|offset| {
+            let label = &rows[*offset].title;
+            stage.stage.exists(label) && {
+                let row = stage.stage.find(label);
+                let place = row.absolute_position();
+                let size = row.size();
+                let y = place.y + size.height / 2.0;
+                (68.0..600.0).contains(&y)
+            }
+        })
+        .expect("a visible row");
+    let id = page_ids[offset];
+    let global = list.iter().position(|each| *each == id).expect("a list id");
+    assert!(global > 0);
+    let label = rows[offset].title.clone();
+    assert_eq!(label, format!("Film {}", id.0));
+    stage.stage.click(&label);
+    let expected = (
+        stage.scope.0,
+        ui::TitleKindUi::Films,
+        format!("titles/{global}"),
+    );
+    assert_eq!(
+        stage.take_chosen().as_slice(),
+        std::slice::from_ref(&expected)
+    );
+    assert_eq!(
+        stage.page.borrow().chosen(&expected.2),
+        Some(TitlesIntent::Activate(id))
+    );
+    stage.stage.press(SlintKey::Return);
+    assert_eq!(stage.take_chosen(), [expected]);
+}
+
+#[test]
+fn the_grid_takes_the_focus_on_sort_and_moves_by_tab_and_arrows() {
+    let stage = ready(TitleKind::Film, &ids(1..=40));
+    assert_eq!(stage.stage.focus().0, stage.scope.0);
+    assert_eq!(stage.stage.focused(), "sort");
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "grid-view");
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "list-view");
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "titles/0");
+    assert!(stage.stage.ring());
+    let card = stage.stage.find("Film 1");
+    let place = card.absolute_position();
+    let art = card
+        .query_descendants()
+        .match_id("PosterCard::art")
+        .find_first()
+        .expect("the artwork");
+    let ring = ring_near(&stage.stage, place.x, art.absolute_position().y, 252.0);
+    assert!(near(ring.size().width, 168.0));
+    stage.stage.press(SlintKey::RightArrow);
+    assert_eq!(stage.stage.focused(), "titles/1");
+    stage.stage.press(SlintKey::DownArrow);
+    assert_eq!(stage.stage.focused(), "titles/5");
+    stage.stage.press(SlintKey::LeftArrow);
+    assert_eq!(stage.stage.focused(), "titles/4");
+    stage.stage.press(SlintKey::UpArrow);
+    assert_eq!(stage.stage.focused(), "titles/0");
+    stage.stage.press(SlintKey::Backtab);
+    assert_eq!(stage.stage.focused(), "list-view");
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "titles/0");
+}
+
+#[test]
+fn the_list_takes_the_focus_on_sort_and_moves_by_tab_and_arrows() {
+    let stage = ready(TitleKind::Film, &ids(1..=40));
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    assert_eq!(stage.stage.focus().0, stage.scope.0);
+    assert_eq!(stage.stage.focused(), "sort");
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "grid-view");
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "list-view");
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "titles/0");
+    assert!(stage.stage.ring());
+    let row = stage.stage.find("Film 1");
+    let row_place = row.absolute_position();
+    let row_size = row.size();
+    let ring = ring_near(&stage.stage, row_place.x, row_place.y, 92.0);
+    assert!(near(ring.size().width, row_size.width));
+    stage.stage.press(SlintKey::DownArrow);
+    assert_eq!(stage.stage.focused(), "titles/1");
+    stage.stage.press(SlintKey::UpArrow);
+    assert_eq!(stage.stage.focused(), "titles/0");
+    stage.stage.press(SlintKey::Backtab);
+    assert_eq!(stage.stage.focused(), "list-view");
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "titles/0");
+}
+
+/// Four films whose first, second and fourth share a poster key, rendered in a grid.
+fn shared_key_stage() -> TitlesStage {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&[]);
+    stage.list(&ids(10..=13));
+    stage.show();
+    let request = stage.pending_cards().expect("cards");
+    let cards: Vec<TitleData> = request
+        .ids
+        .iter()
+        .map(|id| {
+            let poster = if id.0 == 12 { "other" } else { "shared" };
+            let card = rich_film(id.0, &format!("Film {}", id.0), Some(poster));
+            let placeholder = [u8::try_from(id.0).unwrap(), 2, 3];
+            data(card, Some(placeholder))
+        })
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+    stage
+}
+
+/// The picture requests of the stage's grid, in row order.
+fn row_requests(stage: &TitlesStage) -> Vec<PictureRequest> {
+    let model = stage.stage.bridge.0.titles.borrow();
+    model
+        .films
+        .requests
+        .iter()
+        .map(|request| request.clone().expect("a request"))
+        .collect()
+}
+
+#[test]
+fn pictures_match_shared_keys_and_sizes_keeping_grid_elements() {
+    let stage = shared_key_stage();
+    let list = ids(10..=13);
+    let elements: Vec<ElementHandle> = list
+        .iter()
+        .map(|id| stage.stage.find(&format!("Film {}", id.0)))
+        .collect();
+    let requests = row_requests(&stage);
+    let shared: Vec<_> = requests
+        .iter()
+        .enumerate()
+        .filter_map(|(index, request)| (request.key == "shared").then_some(index))
+        .collect();
+    assert_eq!(shared, [0, 1, 3]);
+    let mut row_size = requests[0].clone();
+    row_size.size = PictureSize::Row;
+    let row_only = picture(2, 3);
+    stage.stage.bridge.apply_pictures(&[(row_size, row_only)]);
+    assert!(
+        stage
+            .rows()
+            .iter()
+            .all(|row| row.source == slint::Image::default()),
+        "another size does not match"
+    );
+    let shared_image = picture(8, 12);
+    let duplicate = picture(16, 24);
+    let unknown = PictureRequest {
+        key: "unknown".to_owned(),
+        item: ItemId(999),
+        size: PictureSize::Grid,
+    };
+    stage.stage.bridge.apply_pictures(&[
+        (requests[0].clone(), shared_image.clone()),
+        (requests[1].clone(), duplicate.clone()),
+        (unknown, picture(3, 4)),
+    ]);
+    let rows = stage.rows();
+    for index in &shared {
+        assert_eq!(rows[*index].source, shared_image, "shared row {index}");
+        assert_eq!(rows[*index].placeholder, {
+            let id = 10 + i64::try_from(*index).unwrap();
+            slint::Color::from_rgb_u8(u8::try_from(id).unwrap(), 2, 3)
+        });
+    }
+    assert_eq!(rows[2].source, slint::Image::default(), "another key");
+    for element in &elements {
+        assert!(
+            element.is_valid(),
+            "a row element stays after apply_pictures"
+        );
+    }
+    let other = picture(9, 14);
+    let other_duplicate = picture(11, 15);
+    stage.stage.bridge.apply_pictures(&[
+        (requests[2].clone(), other.clone()),
+        (requests[2].clone(), other_duplicate),
+    ]);
+    let rows = stage.rows();
+    assert_eq!(rows[2].source, other, "the first duplicate picture wins");
+    for index in &shared {
+        assert_eq!(rows[*index].source, shared_image);
+    }
+    for element in &elements {
+        assert!(element.is_valid());
+    }
+}
+
+#[test]
+fn list_rows_match_shared_pictures_by_row_size() {
+    let stage = shared_key_stage();
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    let list_row = stage.stage.find("Film 12");
+    let requests = row_requests(&stage);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.size == PictureSize::Row)
+    );
+    let row_image = picture(5, 7);
+    stage
+        .stage
+        .bridge
+        .apply_pictures(&[(requests[2].clone(), row_image.clone())]);
+    assert!(list_row.is_valid(), "a list row element stays");
+    assert_eq!(stage.rows()[2].source, row_image);
+    let mut grid_request = requests[2].clone();
+    grid_request.size = PictureSize::Grid;
+    stage
+        .stage
+        .bridge
+        .apply_pictures(&[(grid_request, picture(1, 1))]);
+    assert_eq!(stage.rows()[2].source, row_image, "grid size is ignored");
 }
 
 #[test]
@@ -934,7 +1674,6 @@ fn cards_show_their_states_and_described_bulbs() {
         card.accessible_description().as_deref(),
         Some("1994, Unwatched")
     );
-    let _ = ElementHandle::find_by_element_id(&stage.stage.window, "BulbRow");
     // The bullets inside the cards add no progress indicator.
     let indicators = ElementQuery::from_root(&stage.stage.window)
         .match_accessible_role(AccessibleRole::ProgressIndicator)
@@ -1164,6 +1903,11 @@ fn a_long_list_creates_only_the_visible_rows() {
     let span = *stage.visible().last().unwrap();
     assert_eq!(usize::try_from(span.2).unwrap(), 0);
     assert!(usize::try_from(span.3).unwrap() < 40);
+    assert_eq!(request.ids, stage.page.borrow().visible_items());
+    assert_eq!(
+        request.ids,
+        list[usize::try_from(span.2).unwrap()..usize::try_from(span.3).unwrap()]
+    );
     let cards = request
         .ids
         .iter()
@@ -1182,9 +1926,10 @@ fn a_long_list_creates_only_the_visible_rows() {
     assert!(moved.2 > 0);
     let request = stage.pending_cards().expect("cards for the new rows");
     assert!(request.ids.len() < 40);
+    assert_eq!(request.ids, stage.page.borrow().visible_items());
     assert_eq!(
-        stage.page.borrow().visible_items().len(),
-        usize::try_from(moved.3 - moved.2).unwrap()
+        request.ids,
+        list[usize::try_from(moved.2).unwrap()..usize::try_from(moved.3).unwrap()]
     );
     // Scrolling to the end clamps.
     stage.stage.wheel(480.0, 400.0, -1e7);
@@ -1244,6 +1989,7 @@ fn list_rows_align_columns_and_show_episodes_when_there_are_no_seasons() {
     assert_eq!(rows[1].length, "3 episodes");
     assert_eq!(rows[1].description, "3 episodes, Unwatched");
     let first_row = stage.stage.find(&rows[0].title);
+    let second_row = stage.stage.find("Short");
     assert!(near(first_row.size().width, 864.0));
     assert_eq!(first_row.accessible_role(), Some(AccessibleRole::ListItem));
     assert_eq!(
@@ -1268,6 +2014,29 @@ fn list_rows_align_columns_and_show_episodes_when_there_are_no_seasons() {
             second[index].absolute_position().x
         );
     }
+    // The status column is 150 wide and keeps its right edge on both rows.
+    let status = |row: &ElementHandle| {
+        row.query_descendants()
+            .match_id("TitleListRow::status")
+            .find_first()
+            .expect("the status column")
+    };
+    let first_status = status(&first_row);
+    let second_status = status(&second_row);
+    assert!(near(first_status.size().width, 150.0));
+    assert!(near(second_status.size().width, 150.0));
+    assert!(near(
+        first_status.absolute_position().x,
+        second_status.absolute_position().x
+    ));
+    assert!(near(
+        first_status.absolute_position().x + first_status.size().width,
+        first_row.absolute_position().x + first_row.size().width - 12.0
+    ));
+    assert!(near(
+        second_status.absolute_position().x + second_status.size().width,
+        second_row.absolute_position().x + second_row.size().width - 12.0
+    ));
 }
 
 fn ring_near(stage: &Stage, x: f32, y: f32, height: f32) -> ElementHandle {

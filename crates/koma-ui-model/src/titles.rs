@@ -454,14 +454,14 @@ pub struct CardsRequest {
     pub request: u64,
     /// Which kind of title the cards are.
     pub kind: TitleKind,
-    /// The ids of the cards that are not in the cache, in span order.
+    /// The ids of the cards that are missing or stale, in span order.
     pub ids: Vec<ItemId>,
 }
 
 /// What changed when the visible span of a titles page moved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisibleChange {
-    /// The cards to request, or `None` when nothing is missing or a request is in flight.
+    /// The cards to request, or `None` when nothing is missing or stale, or a request is in flight.
     pub cards: Option<CardsRequest>,
     /// The ids in the clamped span, in order.
     pub items: Vec<ItemId>,
@@ -733,8 +733,8 @@ impl TitlesPage {
         })
     }
 
-    /// The next cards request the page needs for its visible span, or `None` when nothing is missing or a request is
-    /// in flight.
+    /// The next cards request the page needs for its visible span, or `None` when nothing is missing or stale, or a
+    /// request is in flight.
     pub fn needs_cards(&mut self) -> Option<CardsRequest> {
         let missing = self.missing_cards();
         if missing.is_empty() {

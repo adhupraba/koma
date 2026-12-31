@@ -9,7 +9,9 @@ use koma_ui::data::{PictureRequest, TitleData, TitlesCardsData, TitlesGenresData
 use koma_ui::focus::{Rect, Scope};
 use koma_ui::nav::Tab;
 use koma_ui::shell::Anchor;
-use koma_ui::titles::{ShowFilter, TitlesChoice, TitlesIntent, TitlesMode, TitlesPage};
+use koma_ui::titles::{
+    CardsRequest, ShowFilter, TitlesChoice, TitlesIntent, TitlesMode, TitlesPage,
+};
 use slint::{ComponentHandle, Global, Image, Model};
 use std::cell::RefCell;
 use std::io::Write as _;
@@ -153,6 +155,30 @@ struct State {
     mode: Mode,
     scope: Scope,
     menu: Option<Scope>,
+    /// The last span that the screen reported.
+    span: Option<(usize, usize)>,
+}
+
+impl State {
+    /// Gives the page the last reported span and answers the cards that its list asks for.
+    fn answer_cards(&mut self) {
+        let Some((first, end)) = self.span else {
+            return;
+        };
+        let change = self.page.visible(first, end);
+        if let Some(request) = change.cards {
+            self.put_cards(&request);
+        }
+    }
+
+    fn put_cards(&mut self, request: &CardsRequest) {
+        let cards = request.ids.iter().map(|id| data(*id)).collect();
+        self.page.cards(TitlesCardsData {
+            request: request.request,
+            kind: request.kind,
+            cards,
+        });
+    }
 }
 
 fn page_for(visit: u64, mode: Mode) -> TitlesPage {
@@ -181,6 +207,7 @@ fn state() -> State {
         mode: Mode::Grid,
         scope: Scope(0),
         menu: None,
+        span: None,
     }
 }
 
@@ -227,6 +254,7 @@ impl Demo {
             state.mode = mode;
             state.menu = None;
             state.page = page_for(state.visit, mode);
+            state.answer_cards();
         }
         let scope = current(&self.bridge);
         self.show(scope);
@@ -253,15 +281,8 @@ impl Demo {
         }
         let mut state = self.state.borrow_mut();
         state.scope = scope;
-        let change = state.page.visible(whole(first), whole(end));
-        if let Some(request) = change.cards {
-            let cards = request.ids.iter().map(|id| data(*id)).collect();
-            state.page.cards(TitlesCardsData {
-                request: request.request,
-                kind: request.kind,
-                cards,
-            });
-        }
+        state.span = Some((whole(first), whole(end)));
+        state.answer_cards();
         let mode = state.mode;
         drop(state);
         if mode != Mode::Loading {
@@ -292,6 +313,7 @@ impl Demo {
                     let mut state = self.state.borrow_mut();
                     state.page.clear_filters();
                     answer_list(&mut state.page, None);
+                    state.answer_cards();
                 }
                 self.show(scope);
             }
@@ -350,6 +372,7 @@ impl Demo {
             let mut state = self.state.borrow_mut();
             state.page.apply(choice);
             answer_list(&mut state.page, None);
+            state.answer_cards();
             let scope = state.scope;
             if !order {
                 state.menu = None;

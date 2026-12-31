@@ -66,6 +66,19 @@ export component TitlesScreen inherits VerticalLayout {
     in property <TitlesState> state;
 
     property <TitleKindUi> kind: root.films ? TitleKindUi.films : TitleKindUi.shows;
+    // The cell shown when the model has no row for a visible index.
+    out property <TitleCardCell> empty-cell: {
+        title: "",
+        line: "",
+        genres: "",
+        year: "",
+        length: "",
+        score: "",
+        state: TitleStateUi.loading,
+        lit: 0,
+        placeholder: Palette.velvet,
+        description: "",
+    };
 
     alignment: start;
     padding-bottom: Space.page-bottom;
@@ -207,7 +220,7 @@ export component TitlesScreen inherits VerticalLayout {
                 TitlesBridge.visible(root.scope, root.kind, first, end);
             }
             for index[i] in grid.cells: PosterCard {
-                property <TitleCardCell> cell: root.state.cells[i];
+                property <TitleCardCell> cell: i < root.state.cells.length ? root.state.cells[i] : root.empty-cell;
                 x: grid.cell-x(index);
                 y: grid.cell-y(index);
                 width: Size.poster-grid-width;
@@ -240,7 +253,7 @@ export component TitlesScreen inherits VerticalLayout {
                 TitlesBridge.visible(root.scope, root.kind, first, end);
             }
             for index[i] in rows.cells: TitleListRow {
-                property <TitleCardCell> cell: root.state.cells[i];
+                property <TitleCardCell> cell: i < root.state.cells.length ? root.state.cells[i] : root.empty-cell;
                 x: rows.cell-x(index);
                 y: rows.cell-y(index);
                 width: rows.cell-width;

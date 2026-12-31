@@ -115,8 +115,9 @@ impl Bridge {
         self.move_focus_to(scope, moved);
     }
 
-    /// Puts the pictures that have arrived into the rows that asked for them. Requests that match no row, and
-    /// repeated requests, are ignored; every other field of a row stays.
+    /// Puts the pictures that have arrived into the rows that asked for them. Rows match a picture by its key and
+    /// size, so titles that share a poster key all receive it. Requests that match no row, and repeated requests, are
+    /// ignored; every other field of a row stays.
     pub fn apply_pictures(&self, pictures: &[(PictureRequest, slint::Image)]) {
         let titles = self.0.titles.borrow();
         for model in [&titles.films, &titles.shows] {
@@ -124,7 +125,10 @@ impl Bridge {
                 let Some(request) = request else {
                     continue;
                 };
-                let Some((_, image)) = pictures.iter().find(|(each, _)| each == request) else {
+                let Some((_, image)) = pictures
+                    .iter()
+                    .find(|(each, _)| each.key == request.key && each.size == request.size)
+                else {
                     continue;
                 };
                 let Some(mut cell) = model.cells.row_data(index) else {
