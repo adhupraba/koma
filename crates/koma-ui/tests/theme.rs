@@ -1104,6 +1104,10 @@ fn every_icon_has_a_size() {
         ("plus", icons.get_plus()),
         ("keyboard", icons.get_keyboard()),
         ("info", icons.get_info()),
+        ("squares-four", icons.get_squares_four()),
+        ("list", icons.get_list()),
+        ("funnel", icons.get_funnel()),
+        ("tag", icons.get_tag()),
     ] {
         assert!(icon.size().width > 0, "{name}");
     }
@@ -1114,6 +1118,8 @@ fn every_icon_has_a_size() {
         "plus",
         "keyboard",
         "info",
+        "funnel",
+        "tag",
     ] {
         assert!(icons.invoke_named(name.into()).size().width > 0, "{name}");
     }
@@ -1185,4 +1191,45 @@ fn library_add_files_and_settings_tokens_match_spec() {
         &group_title,
         (DISPLAY, 22.0, 700, 1.0, 0.0, false),
     );
+}
+
+#[test]
+fn title_card_and_list_tokens_match_spec() {
+    let probe = probe();
+    let space = probe.global::<Space>();
+    let size = probe.global::<Size>();
+    let radius = probe.global::<Radius>();
+    let palette = probe.global::<Palette>();
+    let elevation = probe.global::<Elevation>();
+
+    assert!(close(space.get_card_bulbs_gap(), 8.0));
+    assert!(close(space.get_bulb_corner_inset(), 9.0));
+    assert!(close(space.get_list_top(), 24.0));
+
+    assert!(close(size.get_bulb_corner_ring(), 13.0));
+    assert!(close(size.get_list_status_gap(), 6.0));
+    assert!(close(size.get_title_row_height(), 92.0));
+    assert!(close(size.get_list_poster_width(), 48.0));
+    assert!(close(size.get_list_poster_height(), 72.0));
+    assert!(close(size.get_poster_texts_height(), 50.0));
+    assert!(close(size.get_title_list_year(), 120.0));
+    assert!(close(size.get_title_list_length(), 120.0));
+    assert!(close(size.get_title_list_score(), 72.0));
+    assert!(close(size.get_title_list_status(), 150.0));
+
+    assert!(close(radius.get_list_poster(), 3.0));
+
+    let list_meta = probe.global::<Type>().get_list_meta();
+    assert_style("list-meta", &list_meta, (TEXT, 14.0, 400, 1.0, 0.0, false));
+    let list_score = probe.global::<Type>().get_list_score();
+    assert_style(
+        "list-score",
+        &list_score,
+        (DISPLAY, 20.0, 700, 1.0, 0.0, false),
+    );
+
+    assert_eq!(palette.get_corner_bulb_ring(), colour(0x1A_0F14, 55.0));
+    let glow_corner = elevation.get_glow_corner();
+    assert!(close(glow_corner.offset_y, 0.0) && close(glow_corner.blur, 10.0));
+    assert_eq!(glow_corner.color, colour(0xE8_B04B, 100.0));
 }

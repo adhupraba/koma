@@ -67,7 +67,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 ## Fonts and icons
 `assets/` holds the files with their licences ([ADR-0017](../../docs/adr/0017-fonts-and-icons.md),
 [notices](../../THIRD_PARTY_NOTICES.md)); `ui/theme/theme.slint` imports the fonts. The nine
-icons of the Files and folder pages were fetched on 2026-12-30, the rest on 2026-12-23.
+icons of the Files and folder pages were fetched on 2026-12-30, `squares-four.svg`, `list.svg`,
+`funnel.svg` and `tag.svg` for the Films and Shows pages on 2026-12-31, the rest on 2026-12-23.
 
 | File | Source | SHA-256 |
 |---|---|---|
@@ -78,6 +79,8 @@ icons of the Files and folder pages were fetched on 2026-12-30, the rest on 2026
 - The fonts are from `https://github.com/google/fonts` at commit `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9` (OFL 1.1).
 - The icons are from the npm package `@phosphor-icons/core` 2.1.1 (MIT), whose archive has the SHA-256
   `313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd`. Only those in use are copied, with LF line ends.
+  On 2026-12-31 that hash and the four new files (`squares-four.svg`, `list.svg`, `funnel.svg`, `tag.svg`) were checked
+  against the archive, from its `assets/regular/` folder.
 
 ## Invariants
 - Each message of `koma-ui-model`'s `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order
