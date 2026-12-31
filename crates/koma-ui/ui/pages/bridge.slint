@@ -1,5 +1,6 @@
 // What Rust says about the Files page and the folder pages (files.rs), and what they report.
 import { Place } from "../overlays/bridge.slint";
+import { Strings } from "../strings.slint";
 
 export struct SourceCell {
     name: string,
@@ -134,8 +135,31 @@ export struct TitlesState {
 }
 
 export global TitlesBridge {
-    in property <TitlesState> films;
-    in property <TitlesState> shows;
+    // Until Rust sets the states, both tabs are loading their first list.
+    in property <TitlesState> films: {
+        count: "",
+        sort-label: Strings.sort-added,
+        grid: true,
+        total: 0,
+        note: true,
+        note-title: "",
+        note-body: Strings.titles-looking,
+        note-clear-filters: false,
+        note-add-files: false,
+        cells: [],
+    };
+    in property <TitlesState> shows: {
+        count: "",
+        sort-label: Strings.sort-added,
+        grid: true,
+        total: 0,
+        note: true,
+        note-title: "",
+        note-body: Strings.titles-looking,
+        note-clear-filters: false,
+        note-add-files: false,
+        cells: [],
+    };
     callback open-sort(scope: int, kind: TitleKindUi, anchor: Place);
     callback chosen(scope: int, kind: TitleKindUi, node: string);
     callback visible(scope: int, kind: TitleKindUi, first: int, end: int);

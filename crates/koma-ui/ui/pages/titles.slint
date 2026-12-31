@@ -11,26 +11,49 @@ import { Strings } from "../strings.slint";
 import { Icons, Palette, Size, Space, Type } from "../theme/theme.slint";
 import { TitleCardCell, TitleKindUi, TitleStateUi, TitlesBridge, TitlesState } from "bridge.slint";
 
-// The grid and the list lie in conditionals, so they report their span from inside, at the start and whenever it moves.
+// The grid and the list lie in conditionals, so they report their span from inside: after the first layout
+// and whenever it moves. Before layout the span is not real yet, so the first report waits a turn.
 component TitlesGrid inherits Grid {
     callback span-moved(first: int, end: int);
     property <Span> seen: root.span;
+    property <bool> pending;
     init => {
-        root.span-moved(root.seen.first, root.seen.end);
+        root.pending = true;
     }
     changed seen => {
-        root.span-moved(root.seen.first, root.seen.end);
+        if !root.pending {
+            root.span-moved(root.seen.first, root.seen.end);
+        }
+    }
+    Timer {
+        interval: 0ms;
+        running: root.pending;
+        triggered => {
+            root.pending = false;
+            root.span-moved(root.seen.first, root.seen.end);
+        }
     }
 }
 
 component TitlesRows inherits Rows {
     callback span-moved(first: int, end: int);
     property <Span> seen: root.span;
+    property <bool> pending;
     init => {
-        root.span-moved(root.seen.first, root.seen.end);
+        root.pending = true;
     }
     changed seen => {
-        root.span-moved(root.seen.first, root.seen.end);
+        if !root.pending {
+            root.span-moved(root.seen.first, root.seen.end);
+        }
+    }
+    Timer {
+        interval: 0ms;
+        running: root.pending;
+        triggered => {
+            root.pending = false;
+            root.span-moved(root.seen.first, root.seen.end);
+        }
     }
 }
 
@@ -64,6 +87,7 @@ export component TitlesScreen inherits VerticalLayout {
                 style: Type.meta;
                 text: root.state.count;
                 color: Palette.text-secondary;
+                overflow: elide;
             }
         }
         Rectangle {
