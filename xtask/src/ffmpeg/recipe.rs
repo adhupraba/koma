@@ -2,7 +2,7 @@
 //! functions.
 
 use super::pins::{Archive, Pins};
-use crate::tools::HostOs;
+use crate::tools::{HostArch, HostOs};
 
 /// Downloaded archives, relative to the workspace root.
 pub const DOWNLOADS: &str = ".ffmpeg/downloads";
@@ -16,8 +16,39 @@ pub const INSTALL: &str = ".ffmpeg/install";
 pub const STAMP: &str = ".ffmpeg/install/koma-ffmpeg.stamp";
 /// The programs the Windows build runs through MSYS2's shell.
 pub const WINDOWS_MSYS_PROGRAMS: [&str; 4] = ["make", "nasm", "patch", "pkgconf"];
-/// The pacman advice for the native MSYS2 UCRT64 `pkgconf` that Meson uses on Windows.
-pub const WINDOWS_UCRT64_PKGCONF_HINT: &str = "pacman -S mingw-w64-ucrt-x86_64-pkgconf";
+
+/// The native MSYS2 `pkgconf.exe` that Meson uses on Windows for `arch`, under `msys2_root`.
+///
+/// Meson on Windows uses the native `pkgconf.exe` because MSYS's `msys-2.0` pkgconf splits
+/// `PKG_CONFIG_PATH` on `:` and cannot read Windows `.pc` paths. [Verify] V-105: the x64 `ucrt64`
+/// pkgconf path. [Verify] V-132: the arm64 `clangarm64` pkgconf path.
+#[must_use]
+pub fn windows_pkgconf_path(arch: HostArch, msys2_root: &str) -> String {
+    let environment = match arch {
+        HostArch::X64 => "ucrt64",
+        HostArch::Arm64 => "clangarm64",
+    };
+    format!(r"{msys2_root}\{environment}\bin\pkgconf.exe")
+}
+
+/// The pacman advice for the native MSYS2 `pkgconf` Meson uses on Windows for `arch`.
+///
+/// `[Verify] V-105`: the x64 UCRT64 package. `[Verify] V-132`: the arm64 `clangarm64` package.
+#[must_use]
+pub fn windows_pkgconf_hint(arch: HostArch) -> &'static str {
+    match arch {
+        HostArch::X64 => "pacman -S mingw-w64-ucrt-x86_64-pkgconf",
+        HostArch::Arm64 => "pacman -S mingw-w64-clang-aarch64-pkgconf",
+    }
+}
+
+/// The C compiler environment dav1d's Meson setup needs on `os` and `arch`, if any.
+///
+/// Windows arm64 compiles dav1d with `clang-cl`; every other target uses the default compiler.
+#[must_use]
+pub fn dav1d_cc(os: HostOs, arch: HostArch) -> Option<&'static str> {
+    (os == HostOs::Windows && arch == HostArch::Arm64).then_some("clang-cl")
+}
 
 /// One command to run: a program and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,8 +209,8 @@ pub fn install_name_step(root: &str, name: &str) -> Step {
 /// path form, so no unpinned wrap or host package is picked up.
 ///
 /// [Verify] V-105: the Windows Meson libass build uses `--wrap-mode=nofallback`, `-Dauto_features=disabled`,
-/// the native `--pkg-config-path` and the native UCRT64 `pkgconf.exe` selected by `PKG_CONFIG`, and its options
-/// build under MSVC.
+/// the native `--pkg-config-path` and the native `pkgconf.exe` selected by architecture (`ucrt64` on x64,
+/// `clangarm64` on arm64), and its options build under MSVC.
 fn meson_stack_steps(archive: &Archive, options: &[String], name: &str, root: &str) -> Vec<Step> {
     let build = below(root, &format!("{BUILD}/{name}"));
     let source = format!(
@@ -385,7 +416,14 @@ pub fn zlib_static_name(lib_listing: &[String]) -> Option<String> {
 
 /// The commands that configure, build and install FFmpeg.
 #[must_use]
-pub fn ffmpeg_steps(os: HostOs, pins: &Pins, root: &str, jobs: usize, shell: &Shell) -> Vec<Step> {
+pub fn ffmpeg_steps(
+    os: HostOs,
+    arch: HostArch,
+    pins: &Pins,
+    root: &str,
+    jobs: usize,
+    shell: &Shell,
+) -> Vec<Step> {
     let source = format!(
         "{}{}{}",
         below(root, SRC),
@@ -406,7 +444,7 @@ pub fn ffmpeg_steps(os: HostOs, pins: &Pins, root: &str, jobs: usize, shell: &Sh
         configure.extend(["env".to_owned(), format!("PKG_CONFIG_PATH={pkg_config}")]);
     }
     configure.extend(["./configure".to_owned(), format!("--prefix={prefix}")]);
-    configure.extend(pins.configure_for(os));
+    configure.extend(pins.configure_for(os, arch));
     if windows {
         // FFmpeg's configure evaluates its arguments, which would eat backslashes.
         let slashed = install.replace('\\', "/");
@@ -745,15 +783,15 @@ pub fn libass_bin_problems(os: HostOs, listing: &[String]) -> Vec<String> {
     problems
 }
 
-/// The programs the build needs on `os` (MSYS2's are checked separately).
+/// The programs the build needs on `os` and `arch` (MSYS2's are checked separately).
 #[must_use]
-pub fn required_tools(os: HostOs) -> Vec<Tool> {
+pub fn required_tools(os: HostOs, arch: HostArch) -> Vec<Tool> {
     let tool = |program, hint| Tool {
         program,
         version_arg: "--version",
         hint,
     };
-    match os {
+    let mut tools = match os {
         HostOs::Linux => {
             let apt = "sudo apt install nasm meson ninja-build patch";
             vec![
@@ -798,7 +836,13 @@ pub fn required_tools(os: HostOs) -> Vec<Tool> {
                 tool("ninja", pip),
             ]
         }
+    };
+    if os == HostOs::Windows && arch == HostArch::Arm64 {
+        let llvm = "install LLVM's clang and add it to PATH";
+        tools.push(tool("clang", llvm));
+        tools.push(tool("clang-cl", llvm));
     }
+    tools
 }
 
 #[cfg(test)]
@@ -862,7 +906,7 @@ mod tests {
     fn ffmpeg_steps_configure_with_prefix_and_os_options() {
         let pins = pins();
         let sh = shell(HostOs::Linux, "");
-        let steps = ffmpeg_steps(HostOs::Linux, &pins, "/ws", 4, &sh);
+        let steps = ffmpeg_steps(HostOs::Linux, HostArch::X64, &pins, "/ws", 4, &sh);
         assert_eq!(steps.len(), 3);
         let configure = &steps[0];
         assert_eq!(configure.program, "sh");
@@ -884,13 +928,13 @@ mod tests {
         );
         assert_eq!(
             configure.args.len(),
-            6 + pins.configure_for(HostOs::Linux).len()
+            6 + pins.configure_for(HostOs::Linux, HostArch::X64).len()
         );
         assert_eq!(steps[1].args[4..], strings(&["make", "-j4"])[..]);
         assert_eq!(steps[2].args[4..], strings(&["make", "install"])[..]);
 
         let sh = shell(HostOs::Windows, r"C:\msys64");
-        let steps = ffmpeg_steps(HostOs::Windows, &pins, r"C:\ws", 8, &sh);
+        let steps = ffmpeg_steps(HostOs::Windows, HostArch::X64, &pins, r"C:\ws", 8, &sh);
         let args = &steps[0].args;
         assert_eq!(args[..2], strings(&["-l", "-c"])[..]);
         assert_eq!(args[4], "/c/ws/.ffmpeg/src/ffmpeg-9.1");
@@ -931,8 +975,21 @@ mod tests {
             )
         );
 
+        let arm64 = ffmpeg_steps(HostOs::Windows, HostArch::Arm64, &pins, r"C:\ws", 8, &sh);
+        let args = &arm64[0].args;
+        assert!(!steps[0].args.contains(&"--arch=aarch64".to_owned()));
+        assert!(!steps[0].args.contains(&"--as=clang".to_owned()));
+        let arch_at = args.iter().position(|arg| arg == "--arch=aarch64").unwrap();
+        assert_eq!(args[arch_at + 1], "--as=clang");
+        let toolchain_at = args
+            .iter()
+            .position(|arg| arg == "--toolchain=msvc")
+            .unwrap();
+        assert!(toolchain_at < arch_at);
+        assert!(args.contains(&"--enable-w32threads".to_owned()));
+
         let sh = shell(HostOs::MacOs, "");
-        let steps = ffmpeg_steps(HostOs::MacOs, &pins, "/Users/x", 2, &sh);
+        let steps = ffmpeg_steps(HostOs::MacOs, HostArch::Arm64, &pins, "/Users/x", 2, &sh);
         assert!(
             steps[0]
                 .args
@@ -1460,7 +1517,7 @@ Load command 15
     #[test]
     fn required_tools_differ_per_os() {
         let names = |os| {
-            required_tools(os)
+            required_tools(os, HostArch::X64)
                 .iter()
                 .map(|t| t.program)
                 .collect::<Vec<_>>()
@@ -1498,14 +1555,14 @@ Load command 15
             names(HostOs::Windows),
             ["curl", "cl", "cmake", "meson", "ninja"]
         );
-        let linux = required_tools(HostOs::Linux);
+        let linux = required_tools(HostOs::Linux, HostArch::X64);
         assert!(linux.iter().all(|t| t.version_arg == "--version"));
         assert!(
             linux
                 .iter()
                 .any(|t| t.hint.contains("nasm meson ninja-build"))
         );
-        let macos = required_tools(HostOs::MacOs);
+        let macos = required_tools(HostOs::MacOs, HostArch::X64);
         assert!(
             macos
                 .iter()
@@ -1513,7 +1570,7 @@ Load command 15
         );
         assert_eq!(macos.last().unwrap().program, "otool");
         assert!(macos.iter().all(|t| t.version_arg == "--version"));
-        let windows = required_tools(HostOs::Windows);
+        let windows = required_tools(HostOs::Windows, HostArch::X64);
         assert!(windows[1].hint.contains("Developer PowerShell"));
         assert_eq!(windows[1].version_arg, "/?");
         assert!(windows.iter().any(|t| t.hint == "pip install meson ninja"));
@@ -1521,14 +1578,14 @@ Load command 15
 
     #[test]
     fn required_tools_include_patch() {
-        let linux = required_tools(HostOs::Linux);
+        let linux = required_tools(HostOs::Linux, HostArch::X64);
         let patch = linux.iter().find(|t| t.program == "patch").unwrap();
         assert_eq!(patch.hint, "sudo apt install nasm meson ninja-build patch");
         for name in ["nasm", "meson", "ninja"] {
             let tool = linux.iter().find(|t| t.program == name).unwrap();
             assert!(tool.hint.contains("patch"), "{name}");
         }
-        let macos = required_tools(HostOs::MacOs);
+        let macos = required_tools(HostOs::MacOs, HostArch::X64);
         let patch = macos.iter().find(|t| t.program == "patch").unwrap();
         assert_eq!(patch.hint, "xcode-select --install");
         assert!(macos.iter().all(|t| t.program != "nasm"));
@@ -1542,8 +1599,43 @@ Load command 15
         assert!(WINDOWS_MSYS_PROGRAMS.contains(&"patch"));
         assert!(WINDOWS_MSYS_PROGRAMS.contains(&"pkgconf"));
         assert_eq!(
-            WINDOWS_UCRT64_PKGCONF_HINT,
+            windows_pkgconf_hint(HostArch::X64),
             "pacman -S mingw-w64-ucrt-x86_64-pkgconf"
+        );
+        assert_eq!(
+            windows_pkgconf_path(HostArch::X64, r"C:\msys64"),
+            r"C:\msys64\ucrt64\bin\pkgconf.exe"
+        );
+        assert_eq!(
+            windows_pkgconf_hint(HostArch::Arm64),
+            "pacman -S mingw-w64-clang-aarch64-pkgconf"
+        );
+        assert_eq!(
+            windows_pkgconf_path(HostArch::Arm64, r"D:\msys"),
+            r"D:\msys\clangarm64\bin\pkgconf.exe"
+        );
+        assert_eq!(dav1d_cc(HostOs::Windows, HostArch::Arm64), Some("clang-cl"));
+        for (os, arch) in [
+            (HostOs::Windows, HostArch::X64),
+            (HostOs::Linux, HostArch::X64),
+            (HostOs::Linux, HostArch::Arm64),
+            (HostOs::MacOs, HostArch::Arm64),
+        ] {
+            assert_eq!(dav1d_cc(os, arch), None, "{os:?} {arch:?}");
+        }
+        let windows_arm64 = required_tools(HostOs::Windows, HostArch::Arm64);
+        let names: Vec<&str> = windows_arm64.iter().map(|t| t.program).collect();
+        assert_eq!(
+            names,
+            ["curl", "cl", "cmake", "meson", "ninja", "clang", "clang-cl"]
+        );
+        for tool in &windows_arm64[5..] {
+            assert_eq!(tool.version_arg, "--version");
+            assert_eq!(tool.hint, "install LLVM's clang and add it to PATH");
+        }
+        assert_eq!(
+            required_tools(HostOs::Windows, HostArch::X64)[..],
+            windows_arm64[..5]
         );
     }
 
@@ -1576,7 +1668,7 @@ Load command 15
         let pins = pins();
         let sh = shell(HostOs::Linux, "");
         let steps = libass_steps(HostOs::Linux, &pins, "/ws", 7, &sh);
-        assert_eq!(steps.len(), 7);
+        assert_eq!(steps.len(), 8);
         assert!(steps.iter().all(|step| step.program == "sh"));
         assert!(steps.iter().all(|step| step.program != "meson"));
         for step in &steps {
@@ -1585,7 +1677,7 @@ Load command 15
                     .contains(&"/ws/.ffmpeg/src/libass-0.17.5".to_owned())
             );
         }
-        let configure = &steps[4].args;
+        let configure = &steps[5].args;
         for flag in [
             "./configure",
             "--prefix=/ws/.ffmpeg/install",
@@ -1596,8 +1688,8 @@ Load command 15
         ] {
             assert!(configure.contains(&flag.to_owned()), "{flag}");
         }
-        assert_eq!(steps[5].args[4..], strings(&["make", "-j7"])[..]);
-        assert_eq!(steps[6].args[4..], strings(&["make", "install"])[..]);
+        assert_eq!(steps[6].args[4..], strings(&["make", "-j7"])[..]);
+        assert_eq!(steps[7].args[4..], strings(&["make", "install"])[..]);
     }
 
     #[test]
@@ -1723,9 +1815,9 @@ Load command 15
             }
         }
         let steps = libass_steps(HostOs::MacOs, &pins, "/ws", 5, &sh);
-        assert_eq!(steps.len(), 7);
+        assert_eq!(steps.len(), 8);
         assert!(steps.iter().all(|step| step.program == "sh"));
-        let configure = &steps[4].args;
+        let configure = &steps[5].args;
         let configure_start = configure
             .iter()
             .position(|arg| arg == "./configure")
@@ -1744,8 +1836,8 @@ Load command 15
         ] {
             assert!(configure.contains(&flag.to_owned()), "{flag}");
         }
-        assert_eq!(steps[5].args[4..], strings(&["make", "-j5"])[..]);
-        assert_eq!(steps[6].args[4..], strings(&["make", "install"])[..]);
+        assert_eq!(steps[6].args[4..], strings(&["make", "-j5"])[..]);
+        assert_eq!(steps[7].args[4..], strings(&["make", "install"])[..]);
         assert_eq!(
             install_name_step("/ws", "libass.9.dylib"),
             Step {
@@ -1781,7 +1873,7 @@ Load command 15
         let linux = shell(HostOs::Linux, "");
         let steps = libass_patch_steps(HostOs::Linux, &pins, "/ws", &linux);
         assert_eq!(steps.len(), pins.libass_patches.len());
-        assert_eq!(steps.len(), 4);
+        assert_eq!(steps.len(), 5);
         for (step, patch) in steps.iter().zip(&pins.libass_patches) {
             assert_eq!(step.program, "sh");
             assert!(
@@ -1820,7 +1912,7 @@ Load command 15
         );
         let windows = shell(HostOs::Windows, r"C:\msys64");
         let steps = libass_patch_steps(HostOs::Windows, &pins, r"C:\ws", &windows);
-        assert_eq!(steps.len(), 4);
+        assert_eq!(steps.len(), 5);
         for (step, patch) in steps.iter().zip(&pins.libass_patches) {
             assert_eq!(step.program, r"C:\msys64\usr\bin\bash.exe");
             assert!(

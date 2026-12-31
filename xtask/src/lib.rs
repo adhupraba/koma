@@ -64,9 +64,9 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull { shard } => tools::HostOs::current()
             .and_then(|os| gates::mutants_full(os, sys, out, shard.as_deref())),
-        cli::Command::FfmpegBuild => {
-            tools::HostOs::current().and_then(|os| ffmpeg::build(os, sys, out))
-        }
+        cli::Command::FfmpegBuild => tools::HostOs::current().and_then(|os| {
+            tools::HostArch::current().and_then(|arch| ffmpeg::build(os, arch, sys, out))
+        }),
         cli::Command::FfmpegEnv => tools::HostOs::current().map(|os| {
             let _ = write!(out, "{}", ffmpeg::render(os, &ffmpeg::environment(os, sys)));
             true

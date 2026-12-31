@@ -11,7 +11,7 @@
 # cross-check is [Verify] V-100). The build itself checks only the hashes.
 # LGPL only: never add the GPL, version 3 or nonfree switches.
 
-revision = 5
+revision = 6
 
 [ffmpeg]
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
@@ -51,6 +51,7 @@ linux = [
 ]
 macos = ["--enable-pthreads", "--install-name-dir=@rpath", "--extra-ldsoflags=-Wl,-rpath,@loader_path"]
 windows = ["--toolchain=msvc", "--enable-w32threads"]
+windows_arm64 = ["--arch=aarch64", "--as=clang"]
 
 # Windows and macOS only: FreeType 2.15.0 under the FreeType Licence (FTL); SHA-256 checked 2026-12-20 against
 # the SourceForge digest and detached `.sig` by Werner Lemberg. libass loads glyphs without colour bitmaps, so
@@ -89,10 +90,15 @@ options = ["-Ddocs=false", "-Dbin=false", "-Dtests=false", "-Dauto_features=disa
 # asset digest and the detached `.asc` signature by Oneric. Windows uses Meson + MSVC; Linux and macOS use
 # the autotools build against the system libraries (Linux) or the pinned shared stack (macOS). The three
 # upstream commits carried as patches until 0.17.6 are listed in order below; each sha256 is the SHA-256 of
-# xtask/patches/libass/<commit>.patch. The last entry is Koma's own patch (`local`, ADR-0068), which bounds the
-# memory libass can take, in xtask/patches/libass/<local>.patch. Each upstream file is the upstream commit as `git format-patch` output with only the
-# author's e-mail address removed from the `From:` header (AGENTS.md section 1, privacy); the diff is unchanged and
-# applies to the 0.17.5 tarball with `patch -p1 --forward --batch --fuzz=0` (checked 2026-12-20).
+# xtask/patches/libass/<commit>.patch. Each upstream file is the upstream commit as `git format-patch` output
+# with only the author's e-mail address removed from the `From:` header (AGENTS.md section 1, privacy); the
+# diff is unchanged and applies to the 0.17.5 tarball with `patch -p1 --forward --batch --fuzz=0` (checked
+# 2026-12-20).
+# The last two entries are Koma's own patches (`local`): `koma-memory-bounds` (ADR-0068) bounds the memory
+# libass can take, in xtask/patches/libass/koma-memory-bounds.patch; `koma-clang-arm64-asm` compiles libass's
+# aarch64 `.S` files with clang on Windows arm64 (ADR-0077), in
+# xtask/patches/libass/koma-clang-arm64-asm.patch, which applies cleanly to the 0.17.5 tarball with
+# `patch -p1 --forward --batch --fuzz=0` (checked 2026-12-31).
 [libass]
 url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
 sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
@@ -116,4 +122,5 @@ patches = [
   { commit = "be773a5a24dcc678fe6c5c89abb8f0468da5cf22", sha256 = "3f80dfaacf650989d2226545663391992c0cfa66c585e4b2dd4a6def23398d76" },
   { commit = "587bec52029c73d8f9a5fd8ce1663939d7991639", sha256 = "d7c745ae17eb54aa6ed3a65c087c075665bc17aa24e86fdfea81ba6d3dd1f873" },
   { local = "koma-memory-bounds", sha256 = "61418a120c53fbaf4ad5569ba8aa0842d2393333d60237c476f6c7183c5748b6" },
+  { local = "koma-clang-arm64-asm", sha256 = "1fbf970ae454ad9531149ad1c4c2df6d67bdac200488ddafb92d5c8fd47c62ba" },
 ]

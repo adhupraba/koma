@@ -3,7 +3,7 @@
 //! [Verify] V-100: the GPG fingerprints of the pinned tarballs belong on the projects' own pages (the keys were
 //! checked from keyservers only, and `HarfBuzz` and `FriBidi` publish no signature).
 
-use crate::tools::{HostOs, sha256_hex};
+use crate::tools::{HostArch, HostOs, sha256_hex};
 use anyhow::anyhow;
 
 /// The pin file, relative to the workspace root.
@@ -90,6 +90,8 @@ pub struct Pins {
     pub configure_macos: Vec<String>,
     /// Extra configure options on Windows.
     pub configure_windows: Vec<String>,
+    /// Extra configure options on Windows arm64.
+    pub configure_windows_arm64: Vec<String>,
     /// Meson options for dav1d.
     pub dav1d_options: Vec<String>,
     /// `FreeType` (built on Windows and macOS only).
@@ -117,15 +119,19 @@ pub struct Pins {
 }
 
 impl Pins {
-    /// The configure options for `os`: the common ones, then the OS's own.
+    /// The configure options for `os` and `arch`: the common ones, then the OS's own, then the Windows arm64 ones.
     #[must_use]
-    pub fn configure_for(&self, os: HostOs) -> Vec<String> {
+    pub fn configure_for(&self, os: HostOs, arch: HostArch) -> Vec<String> {
         let own = match os {
             HostOs::Linux => &self.configure_linux,
             HostOs::MacOs => &self.configure_macos,
             HostOs::Windows => &self.configure_windows,
         };
-        self.configure.iter().chain(own).cloned().collect()
+        let mut options: Vec<String> = self.configure.iter().chain(own).cloned().collect();
+        if os == HostOs::Windows && arch == HostArch::Arm64 {
+            options.extend(self.configure_windows_arm64.iter().cloned());
+        }
+        options
     }
 }
 
@@ -161,6 +167,7 @@ pub fn parse_pins(text: &str) -> anyhow::Result<Pins> {
         configure_linux: strings(&table, "configure", "linux")?,
         configure_macos: strings(&table, "configure", "macos")?,
         configure_windows: strings(&table, "configure", "windows")?,
+        configure_windows_arm64: strings(&table, "configure", "windows_arm64")?,
         dav1d_options: strings(&table, "dav1d", "options")?,
         freetype: archive(&table, "freetype")?,
         harfbuzz: archive(&table, "harfbuzz")?,
@@ -408,11 +415,16 @@ mod tests {
                 "be773a5a24dcc678fe6c5c89abb8f0468da5cf22",
                 "587bec52029c73d8f9a5fd8ce1663939d7991639",
                 "koma-memory-bounds",
+                "koma-clang-arm64-asm",
             ]
         );
         assert_eq!(
             pins.libass_patches[3].path(),
             "xtask/patches/libass/koma-memory-bounds.patch"
+        );
+        assert_eq!(
+            pins.libass_patches[4].path(),
+            "xtask/patches/libass/koma-clang-arm64-asm.patch"
         );
         for forbidden in ["--enable-gpl", "--enable-nonfree", "--enable-version3"] {
             assert!(!REAL.contains(forbidden));
@@ -625,7 +637,7 @@ mod tests {
     #[test]
     fn configure_for_puts_common_options_first() {
         let pins = parse_pins(REAL).unwrap();
-        let linux = pins.configure_for(HostOs::Linux);
+        let linux = pins.configure_for(HostOs::Linux, HostArch::X64);
         assert_eq!(&linux[..pins.configure.len()], pins.configure.as_slice());
         assert!(linux.contains(&"--enable-pthreads".to_owned()));
         assert!(linux.contains(&"--enable-vulkan".to_owned()));
@@ -633,14 +645,24 @@ mod tests {
         assert!(linux.contains(&"--enable-libdrm".to_owned()));
         assert!(linux.contains(&r"--extra-ldsoflags=-Wl,-rpath,\\\$\$\$\$ORIGIN".to_owned()));
         assert!(!linux.contains(&"--toolchain=msvc".to_owned()));
-        let windows = pins.configure_for(HostOs::Windows);
+        assert_eq!(linux, pins.configure_for(HostOs::Linux, HostArch::Arm64));
+        let windows = pins.configure_for(HostOs::Windows, HostArch::X64);
         assert!(windows.contains(&"--toolchain=msvc".to_owned()));
+        assert!(!windows.contains(&"--arch=aarch64".to_owned()));
+        assert!(!windows.contains(&"--as=clang".to_owned()));
         assert!(!windows.contains(&"--enable-pthreads".to_owned()));
         assert!(!windows.contains(&"--enable-vulkan".to_owned()));
-        let macos = pins.configure_for(HostOs::MacOs);
+        let windows_arm64 = pins.configure_for(HostOs::Windows, HostArch::Arm64);
+        assert_eq!(&windows_arm64[..windows.len()], windows.as_slice());
+        assert_eq!(
+            &windows_arm64[windows.len()..],
+            ["--arch=aarch64", "--as=clang"]
+        );
+        let macos = pins.configure_for(HostOs::MacOs, HostArch::Arm64);
         assert!(macos.contains(&"--install-name-dir=@rpath".to_owned()));
         assert!(!macos.contains(&"--toolchain=msvc".to_owned()));
         assert!(!macos.contains(&"--enable-vaapi".to_owned()));
+        assert!(!macos.contains(&"--arch=aarch64".to_owned()));
     }
 
     #[test]
@@ -681,6 +703,13 @@ mod tests {
                 .to_string()
                 .contains("configure.windows")
         );
+        let text = REAL.replace("windows_arm64 = [", "windows_arm64 = 5\nold = [");
+        assert!(
+            parse_pins(&text)
+                .unwrap_err()
+                .to_string()
+                .contains("configure.windows_arm64")
+        );
         let text = REAL.replace(&revision_line(), "revision = \"1\"");
         assert!(
             parse_pins(&text)
@@ -711,6 +740,11 @@ mod tests {
             ("linux = [", "linuxx = [", "configure.linux"),
             ("macos = [", "macosx = [", "configure.macos"),
             ("windows = [", "windowsx = [", "configure.windows"),
+            (
+                "windows_arm64 = [",
+                "windows_arm64x = [",
+                "configure.windows_arm64",
+            ),
             ("common = [", "commonx = [", "configure.common"),
             ("options = [", "optionsx = [", "dav1d.options"),
         ] {
