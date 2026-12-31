@@ -27,7 +27,7 @@ dependencies exist on one system only.
 - The weekly full run (`cargo xtask mutants-full` in `scheduled.yml`) runs on Ubuntu only, so `windows.rs` and
   `macos.rs` get no full run: a mutant that a later change to other code or tests lets through is not found there.
 - While macOS is off in CI, a `macos.rs` is mutated nowhere. The catch-up run that turning macOS on again needs
-  ([progress](../progress.md#in-flight)) must include every `macos.rs`.
+  ([progress](../progress.md)) must include every `macos.rs`.
 - A file with one of these names must not hold code that other systems compile too: its mutants would be tested on one
   system only. `check-os-files` finds a declaration without the `cfg`; it does not follow `#[path]`. One correct declaration of a file is enough for it, and it skips files at the repository root.
 

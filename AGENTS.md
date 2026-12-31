@@ -29,7 +29,7 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
    and reaches `main` only through a squash-merged pull request. Batch related plan tasks into PRs sized for
    the per-shard mutation budget ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md),
    [ADR-0054](docs/adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)). Eleven CI checks are listed in the
-   committed `.github/rulesets/main-protection.json` (the live ruleset update is pending in #188):
+   committed `.github/rulesets/main-protection.json` and the live ruleset (updated 2026-12-31, id 28830149):
    `gate` and `package` on Linux and Windows x86_64 and arm64; `mutants` on Linux x86_64 and Windows x86_64
    only (the arm64 gate jobs run `cargo xtask ci --no-mutants`, and the x64 gate jobs run it with `--shard 0/2`);
    and `flatpak`

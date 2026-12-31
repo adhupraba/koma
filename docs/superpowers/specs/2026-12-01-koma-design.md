@@ -597,9 +597,9 @@ Full strategy: [docs/testing/strategy.md](../../testing/strategy.md).
   [ADR-0011](../../adr/0011-trunk-based-development.md)). **Current state
   (2026-12-31):** macOS is off in pull-request CI since 2026-12-23 (owner request; release builds still run on
   macOS). Linux and Windows x86_64 and arm64 gate and package jobs exist ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)):
-  the committed `.github/rulesets/main-protection.json` lists 11 checks (four gate, two mutants on x86_64 only,
-  four package, `flatpak`), and the live ruleset update is pending in #188
-  ([docs/progress.md](../../progress.md)).
+  the committed `.github/rulesets/main-protection.json` and the live `main protection` ruleset (id 28830149,
+  updated 2026-12-31) list the same 11 checks (four gate, two mutants on x86_64 only, four package, `flatpak`;
+  [docs/progress.md](../../progress.md)).
 
 ## 14. Roadmap and spikes
 Phases: [docs/roadmap.md](../../roadmap.md). Spikes live in a git-ignored `spikes/` folder outside the
@@ -728,7 +728,7 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
    two rulesets on `main` and CODEOWNERS review for sensitive paths (disabled since 2026-12-06, ADR-0036); still trunk-based
    ([ADR-0011](../../adr/0011-trunk-based-development.md)). *Historical owner decision; current state (2026-12-31):*
    macOS is off in pull-request CI since 2026-12-23 and arm64 Linux/Windows gates and packages were added on
-   2026-12-31; the committed ruleset lists 11 checks and the live ruleset update is pending in #188
+   2026-12-31; the committed and live rulesets (updated 2026-12-31, id 28830149) list the same 11 checks
    ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md), [docs/progress.md](../../progress.md)).
 10. **Slint licence (2026-12-03):** official binaries keep Slint's Royalty-free 2.0 terms; Koma is described as
     open-source (MIT) code with the binary terms stated ([ADR-0010](../../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).

@@ -20,8 +20,9 @@ pub const WINDOWS_MSYS_PROGRAMS: [&str; 4] = ["make", "nasm", "patch", "pkgconf"
 /// The native MSYS2 `pkgconf.exe` that Meson uses on Windows for `arch`, under `msys2_root`.
 ///
 /// Meson on Windows uses the native `pkgconf.exe` because MSYS's `msys-2.0` pkgconf splits
-/// `PKG_CONFIG_PATH` on `:` and cannot read Windows `.pc` paths. [Verify] V-105: the x64 `ucrt64`
-/// pkgconf path. [Verify] V-132: the arm64 `clangarm64` pkgconf path.
+/// `PKG_CONFIG_PATH` on `:` and cannot read Windows `.pc` paths. V-105 (confirmed 2026-12-21, PR #74
+/// run 50774081272): the x64 `ucrt64` pkgconf path. V-132 (confirmed 2026-12-31, CI run
+/// 52979423655): the arm64 `clangarm64` pkgconf path.
 #[must_use]
 pub fn windows_pkgconf_path(arch: HostArch, msys2_root: &str) -> String {
     let environment = match arch {
@@ -33,7 +34,8 @@ pub fn windows_pkgconf_path(arch: HostArch, msys2_root: &str) -> String {
 
 /// The pacman advice for the native MSYS2 `pkgconf` Meson uses on Windows for `arch`.
 ///
-/// `[Verify] V-105`: the x64 UCRT64 package. `[Verify] V-132`: the arm64 `clangarm64` package.
+/// V-105 (confirmed 2026-12-21, PR #74 run 50774081272): the x64 UCRT64 package. V-132 (confirmed
+/// 2026-12-31, CI run 52979423655): the arm64 `clangarm64` package.
 #[must_use]
 pub fn windows_pkgconf_hint(arch: HostArch) -> &'static str {
     match arch {
@@ -208,9 +210,11 @@ pub fn install_name_step(root: &str, name: &str) -> Step {
 /// Every Meson setup disables wraps and auto features and receives the prefix's pkg-config directory in native
 /// path form, so no unpinned wrap or host package is picked up.
 ///
-/// [Verify] V-105: the Windows Meson libass build uses `--wrap-mode=nofallback`, `-Dauto_features=disabled`,
-/// the native `--pkg-config-path` and the x64 `ucrt64` `pkgconf.exe`, and its options build under MSVC.
-/// [Verify] V-132: the arm64 `clangarm64` `pkgconf.exe` path (build outcome [Verify] V-133).
+/// V-105 (confirmed 2026-12-21, PR #74 run 50774081272): the Windows Meson libass build uses
+/// `--wrap-mode=nofallback`, `-Dauto_features=disabled`, the native `--pkg-config-path` and the x64
+/// `ucrt64` `pkgconf.exe`, and its options build under MSVC. V-132 (confirmed 2026-12-31, CI run
+/// 52979423655): the arm64 `clangarm64` `pkgconf.exe` path. V-133 (confirmed 2026-12-31, CI run
+/// 52979423655): the Windows arm64 stack builds with clang assembly.
 fn meson_stack_steps(archive: &Archive, options: &[String], name: &str, root: &str) -> Vec<Step> {
     let build = below(root, &format!("{BUILD}/{name}"));
     let source = format!(

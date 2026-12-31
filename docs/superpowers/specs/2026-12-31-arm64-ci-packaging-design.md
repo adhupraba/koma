@@ -1,6 +1,6 @@
 # Linux and Windows arm64 CI and packaging design
 
-**Status:** Implemented in progress by the arm64 support pull request, 2026-12-31.
+**Status:** Implemented in pull request #188, 2026-12-31; arm64 gates and packages are green (run 52979423655, 52979423584).
 
 **Decision record:** [ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)
 
@@ -80,7 +80,8 @@ not validated.
 - `cross-setup` (`xtask/src/cross/setup.rs`) downloads `ffmpeg-windows-x64-<stamp>`; its error message names
   `gate / windows-x64`.
 - `.github/rulesets/main-protection.json` lists the 11 checks (four gate, two mutants x86_64 only, four package,
-  flatpak); stale macOS rows removed. Live ruleset updated via `gh api --method PUT` once new check names exist.
+  flatpak); stale macOS rows removed. The live ruleset (id 28830149) was updated via `gh api --method PUT` on
+  2026-12-31 to these 11 checks and verified by API (active, no bypass actors).
 
 ### 4.2 CLI and host architecture
 
@@ -121,7 +122,9 @@ not validated.
 - Local gates on Linux x86_64 (`cargo xtask ci --base origin/main`), `cargo xtask windows --base origin/main`
   and `cargo xtask macos` prove x86_64 and code structure before pushing. Remote PR jobs prove arm64 on
   `ubuntu-24.04-arm`, `ubuntu-22.04-arm` and `windows-11-arm`; a release dry run (`workflow_dispatch`) proves the
-  five-job release matrix and publish path.
+  five-job release matrix and publish path. A dry run attempted on `feat/arm64-support` (run 52982560062,
+  2026-12-31) was rejected by the `release` environment rules, which allow only `main` and `v*`; it remains to be
+  run on `main` after merge.
 - Verify register gains V-132 (Windows arm64 runner toolchain), V-133 (Windows arm64 FFmpeg/dav1d/libass/stub
   stack and FFI ABI), V-134 (Windows arm64 NSIS install and PE machines), V-135 (Windows arm64 signing), V-136
   (Linux arm64 packages/tools), V-137 (arm64 libass/FFmpeg callback and `VaList` ABI) and V-138 (Windows arm64
@@ -130,7 +133,10 @@ not validated.
 
 ## 5. Open items
 
-Only a real arm64 CI run confirms the Windows arm64 DevShell arguments, `clang` assembly paths, native pkgconf
-with MSVC, the `rust-lld` coverage linker workaround (V-138), NSIS silent install under emulation, signtool
-discovery, arm64 timings/disk and the Linux arm64
-packages. Each is recorded in the verify register and the ADR fallback applies to assembly failures.
+The arm64 CI runs on 2026-12-31 confirmed the Windows arm64 DevShell arguments, `clang` assembly paths, native
+pkgconf with MSVC, the `rust-lld` coverage linker workaround (V-138), NSIS silent install under emulation, and the
+Linux arm64 packages (V-132, V-133, V-134, V-136, V-137, V-138 closed; no assembly fallback was needed). Warm
+times were 12m17s and 12m46s for the gates and 2m40s and 5m46s for the packages; cold first runs were 15m14s,
+17m48s (Windows arm64 gate failed only coverage before the fix), 7m1s and 16m39s. Still open: arm64 signing with
+a certificate (V-135, no certificate secret) and the release dry run (V-46) on `main` after merge, since the
+`release` environment blocks feature branches.

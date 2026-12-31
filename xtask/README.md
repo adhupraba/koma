@@ -165,7 +165,7 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   cache on `xtask/ffmpeg.toml`.
 - Cold build times on GitHub-hosted runners: Linux x64 4 min 17 s, Windows x64 6 min 56 s, macOS arm64 3 min 46 s.
 - Windows arm64 (facts checked 2026-12-31, [design §2](../docs/superpowers/specs/2026-12-31-arm64-ci-packaging-design.md#2-constraints-and-facts-checked-2026-12-31);
-  partly confirmed by the first arm64 CI runs; **[Verify] V-132**, **V-133** and **V-138** track what remains):
+  confirmed by the arm64 CI runs on 2026-12-31: gates in run 52979423655, packages in run 52979423584):
   the runner enters Visual
   Studio's Developer Shell with `Enter-VsDevShell -DevCmdArguments "-arch=arm64 -host_arch=arm64"`; the MSYS2 base
   runtime stays x86_64 under emulation and provides the same `make`, `nasm`, `patch`, `diffutils` and `pkgconf`; the
@@ -176,10 +176,13 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   `clang --target=arm64-pc-windows-msvc`. No `gas-preprocessor.pl` is used (GPLv2-or-later). For the coverage gate,
   Windows arm64 needs `RUSTFLAGS=-C linker=rust-lld`: LLVM's Windows runtime padding-handling defect exposed by
   `link.exe`'s three-byte `.lprfn` gap leaves `.profraw` symbol names empty (LLVM #243922, rust-lang/rust #150123,
-  cargo-llvm-cov#436; checked 2026-12-31). The gate sets it only on `gate / windows-arm64` (not `gate / linux-arm64`);
-  for a local `cargo xtask ci` on Windows arm64, set it yourself: PowerShell
-  `$env:RUSTFLAGS = '-C linker=rust-lld'`, bash `RUSTFLAGS=-C linker=rust-lld`. Package builds do not need it.
-  Linux arm64 uses the unchanged Linux recipe.
+  cargo-llvm-cov#436; checked 2026-12-31); `rust-lld` produced readable profiles in run 52979423655. The gate sets it
+  only on `gate / windows-arm64` (not `gate / linux-arm64`); for a local `cargo xtask ci` on Windows arm64, set it
+  yourself: PowerShell `$env:RUSTFLAGS = '-C linker=rust-lld'`, bash `RUSTFLAGS=-C linker=rust-lld`. Package builds
+  do not need it. Linux arm64 uses the unchanged Linux recipe. Measured times: warm `gate / linux-arm64` 12m17s and
+  `gate / windows-arm64` 12m46s; warm `package / linux-arm64` 2m40s and `package / windows-arm64` 5m46s; the cold
+  first arm64 runs were 15m14s, 17m48s (the Windows arm64 gate failed only coverage before the `rust-lld` fix;
+  V-138), 7m1s and 16m39s. `V-132`, `V-133` and `V-138` are closed.
 
 ## Platform facts about the libass stack (checked 2026-12-20)
 - Linux builds only libass (autotools) against the system fontconfig, FreeType, HarfBuzz and FriBidi; CI and
@@ -196,11 +199,12 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   prefix>/lib/pkgconfig` and the library's pinned option list. `build.rs` sets native Meson's
   `PKG_CONFIG=C:\msys64\ucrt64\bin\pkgconf.exe` on x64 (UCRT64 `pkgconf`; `pacman -S mingw-w64-ucrt-x86_64-pkgconf`)
   or `C:\msys64\clangarm64\bin\pkgconf.exe` on arm64 (`pacman -S mingw-w64-clang-aarch64-pkgconf`), while
-  MSYS2 `pkgconf` and MSYS-form `PKG_CONFIG_PATH` serve FFmpeg's MSYS shell. **[Verify] V-105**: UCRT64 `pkgconf`
-  on Windows `.pc` paths and the libass MSVC options are confirmed by the first green Windows 6b-1a CI run;
-  **[Verify] V-132**: the arm64 `clangarm64` `pkgconf` path and toolchain. On Windows arm64 the `koma-clang-arm64-asm`
-  patch compiles libass's aarch64 `.S` files with `clang --target=arm64-pc-windows-msvc` (no `gas-preprocessor.pl`,
-  [ADR-0077](../docs/adr/0077-linux-and-windows-arm64-support.md), **[Verify] V-133**).
+  MSYS2 `pkgconf` and MSYS-form `PKG_CONFIG_PATH` serve FFmpeg's MSYS shell. V-105 (confirmed 2026-12-21, PR #74
+  run 50774081272): UCRT64 `pkgconf` on Windows `.pc` paths and the libass MSVC options. V-132 and V-133 (confirmed
+  2026-12-31, CI run 52979423655): the arm64 `clangarm64` `pkgconf` path and toolchain, and the Windows arm64 build.
+  On Windows arm64 the `koma-clang-arm64-asm` patch compiles libass's aarch64 `.S` files with
+  `clang --target=arm64-pc-windows-msvc` (no `gas-preprocessor.pl`,
+  [ADR-0077](../docs/adr/0077-linux-and-windows-arm64-support.md)).
 - macOS builds FreeType, HarfBuzz and FriBidi with Meson and libass with its autotools `./configure`, in that order
   and before dav1d and FFmpeg. Each installed stack dylib gets an `@rpath/<name>` install name with
   `install_name_tool` on the versioned file before the next library links it; libass configure adds
@@ -219,7 +223,7 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   -Dtests=disabled -Ddocs=disabled -Dintrospection=disabled -Dutilities=disabled -Dbenchmark=disabled
   -Dsubset=disabled -Draster=disabled -Dvector=disabled -Dgpu=disabled -Dgpu_demo=disabled
   -Dauto_features=disabled`; **[Verify] V-98** until the MSVC and macOS CI jobs build with these options (Windows
-  arm64 builds FreeType, HarfBuzz and FriBidi under MSVC ARM64, **[Verify] V-133**). FriBidi
+  arm64 builds FreeType, HarfBuzz and FriBidi under MSVC ARM64, confirmed 2026-12-31, CI run 52979423655). FriBidi
   options: `-Ddocs=false -Dbin=false -Dtests=false -Dauto_features=disabled` (shared library only).
 - libass patches: `xtask/patches/libass/<commit>.patch` carries upstream commits `89cc0f4e45...`, `be773a5a24...`
   and `587bec52029...` until libass 0.17.6; each is upstream `git format-patch` output with only the author's e-mail

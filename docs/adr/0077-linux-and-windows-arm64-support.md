@@ -65,8 +65,8 @@ The work is not only a matrix addition:
      `ffmpeg-windows-x64-<stamp>` or `ffmpeg-windows-arm64-<stamp>`; `cargo xtask cross-setup` keeps downloading
      the x86_64 one for Wine.
    - `.github/rulesets/main-protection.json` is reconciled with the live ruleset: the stale macOS contexts are
-     removed and the 11 checks above are listed. The live ruleset is updated through the GitHub API when the
-     new check names exist.
+     removed and the 11 checks above are listed. The live ruleset (id 28830149) was updated on 2026-12-31
+     through the GitHub API to the same 11 checks and verified active with no bypass actors.
 3. **`cargo xtask ci --no-mutants`.** An explicit flag skips only the mutation gate; it conflicts with `--shard`
    and `--in-place`. No `[skipped]` line is printed. `cargo xtask mutants` is unchanged.
 4. **Host architecture in `xtask`.** A `HostArch` (`X64`, `Arm64`) value is resolved once in the command
@@ -90,7 +90,8 @@ The work is not only a matrix addition:
    - **Fallback:** if a clang-assembly path fails on the arm64 runner, assembly is disabled for that library
      only (`--disable-asm` for FFmpeg, `-Denable_asm=false` for dav1d, `-Dasm=disabled` for libass) with the
      affected checks relaxed, and the loss is recorded here and in the verify register. The whole-stack build
-     must not depend on `gas-preprocessor.pl`.
+     must not depend on `gas-preprocessor.pl`. No fallback was needed: the clang-assembly stack built on the
+     first arm64 run (2026-12-31, runs 52975979597 and 52979423655).
 6. **Windows arm64 packaging.** `cargo-packager` 0.11.8 emits an x86 NSIS stub/installer containing the arm64
    payload (`koma_<version>_arm64-setup.exe`), which Windows 11 on Arm runs under x86 emulation; Tauri's NSIS
    3.09 zip and plugins are x86-only and the pinned packager supports no native arm64 NSIS template. The pinned
@@ -115,8 +116,8 @@ The work is not only a matrix addition:
     Microsoft `link.exe` on Windows ARM64 pads three bytes between `.lprfn$A` and `.lprfn$M`, leaving empty
     profraw symbol names (`malformed instrumentation profile data: symbol name is empty`; LLVM issue #243922,
     rust#150123, cargo-llvm-cov#436, checked 2026-12-31). `rust-lld` links readable profiles; x86_64 and Linux
-    arm64 keep the default linker, and package jobs do not set it (no coverage). To be confirmed by the first
-    `gate / windows-arm64` run after the fix (V-138).
+    arm64 keep the default linker, and package jobs do not set it (no coverage). Confirmed by `gate / windows-arm64`
+    in run 52979423655 (2026-12-31, 12m46s); V-138 is closed.
 11. **Documentation and records.** Update `docs/platforms.md`, `docs/testing/hardware-matrix.md`,
     `docs/testing/strategy.md`, `docs/requirements/owner-requirements.md`, the design doc, `xtask/README.md`,
     `CONTRIBUTING.md`, `AGENTS.md` §1.5, `docs/progress.md`, `docs/roadmap.md`, `docs/release/signing.md`, the
@@ -128,16 +129,18 @@ The work is not only a matrix addition:
 - Every pull request and release produces working Linux arm64 (`.deb`, AppImage) and Windows arm64 (NSIS)
   packages next to the x86_64 ones, with the same review, ruleset and attestation trail.
 - CI adds two gate jobs (without cargo-mutants) and two package jobs per push, and releases build two more
-  packages; cache entries and artefacts are separated by `runner.arch` and the label. Arm64 gate/package times
-  and runner disk use are measured on the first runs (V-132, V-136).
+  packages; cache entries and artefacts are separated by `runner.arch` and the label. Arm64 gate and package
+  times on the final green run (52979423655, 52979423584, 2026-12-31): gates 12m17s (`linux-arm64`) and 12m46s
+  (`windows-arm64`); packages 2m40s and 5m46s; cold first runs 15m14s, 17m48s (Windows arm64 gate, failed only
+  coverage before the `rust-lld` fix), 7m1s and 16m39s (V-132, V-136, V-138 closed).
 - The Windows arm64 build depends on LLVM's `clang`/`clang-cl` in the Visual Studio Developer Shell in addition
   to MSVC. The x86_64 build path is unchanged.
-- The Windows arm64 gate uses `rust-lld` so coverage profiles have readable symbol names (V-138); x86_64 and
-  release packages keep the default linker.
+- The Windows arm64 gate uses `rust-lld` so coverage profiles have readable symbol names (V-138, closed
+  2026-12-31); x86_64 and release packages keep the default linker.
 - Arm64-only code is not mutation-tested by decision; there is no arm64-specific production Rust code today
   (only `cfg(target_arch)` type aliases in FFI and build-script paths), which the arm64 gates compile and test.
 - Required-check names change, so all open pull requests and the live ruleset must move together during the
-  implementing pull request.
+  implementing pull request (live ruleset updated 2026-12-31, id 28830149).
 - The Windows arm64 installer is an x86 (32-bit) NSIS executable wrapping an arm64 application; a native arm64
   installer waits for `cargo-packager`/Tauri NSIS tooling with arm64 stubs and plugins.
 - Flatpak remains x86_64-only; Linux arm64 users have the `.deb` and AppImage.

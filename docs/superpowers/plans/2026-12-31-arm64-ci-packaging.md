@@ -138,9 +138,10 @@ libass 0.17.5, FreeType/HarfBuzz/FriBidi; LLVM 22.1.8 on the Windows arm64 runne
 - [x] Replace required contexts with the 11 checks (x64 and arm64 gates and packages, x64 mutants, flatpak;
   remove stale macOS rows).
 - [x] Commit `ci(ruleset): require arm64 checks`.
-- [ ] Push the branch, wait for the new check names to appear, apply the live ruleset
+- [x] Push the branch, wait for the new check names to appear, apply the live ruleset
   (`gh api --method PUT repos/adhupraba/koma/rulesets/28830149 --input .github/rulesets/main-protection.json`),
-  verify with `gh api`, and record the date/id in `docs/progress.md`.
+  verify with `gh api`, and record the date/id in `docs/progress.md`: live updated 2026-12-31 (id 28830149),
+  verified active with no bypass actors and 11 required contexts.
 
 ### Task 8: Documentation, arm64 CI evidence and pull request
 **Files:** modify `docs/platforms.md`, `docs/testing/hardware-matrix.md`, `docs/testing/strategy.md`,
@@ -152,15 +153,24 @@ libass 0.17.5, FreeType/HarfBuzz/FriBidi; LLVM 22.1.8 on the Windows arm64 runne
 - [x] Update platform tier wording (best effort: CI-tested and packaged, no mutants, no owner hardware), hardware
   matrix, testing strategy gates/layers, owner requirements, design doc note, signing runbook, xtask README
   (command, API, invariants, platform facts, revision 6), CONTRIBUTING/AGENTS check counts (11 checks, macOS off,
-  arm64 no mutants), roadmap/progress, FFI ABI comments and Flatpak scope note.
-- [ ] Push the branch; iterate until `gate / linux-arm64`, `gate / windows-arm64`, `package / linux-arm64` and
-  `package / windows-arm64` are green (fixing real arm64 issues; apply the ADR assembly fallback if needed and
-  record it). Run a release `workflow_dispatch` dry run on the branch; confirm all five package jobs, publish,
-  SBOM/checksums/attestations and arm64 artefact names.
-- [ ] Update verify register closed rows/rows with run IDs, dates and timings; finalize `docs/progress.md` with
-  measured arm64 results and the ruleset update.
-- [ ] Run local gates: `cargo xtask ci --base origin/main`, `cargo xtask windows --base origin/main` and
-  `cargo xtask macos`; record actual output.
+  arm64 no mutants), roadmap/progress, FFI ABI comments and Flatpak scope note (confirmed run references added
+  2026-12-31).
+- [x] Push the branch; iterate until `gate / linux-arm64` (12m17s), `gate / windows-arm64` (12m46s),
+  `package / linux-arm64` (2m40s) and `package / windows-arm64` (5m46s) are green (runs 52979423655 and
+  52979423584, 2026-12-31; the first arm64 run 52975979597/52975979768 failed `gate / windows-arm64` only on
+  coverage, fixed by `rust-lld` in `d6857b4`; no assembly fallback was needed). All 11 checks were green on
+  `723708d`/`0b1e620`.
+- [ ] Run a release `workflow_dispatch` dry run: attempted on `feat/arm64-support` (run 52982560062,
+  2026-12-31) but rejected immediately by the `release` environment protection rules, which allow only `main` and
+  `v*` tags; run on `main` after merge and confirm all five package jobs, publish, SBOM/checksums/attestations
+  and arm64 artefact names.
+- [x] Update verify register closed rows/rows with run IDs, dates and timings; finalize `docs/progress.md` with
+  measured arm64 results and the ruleset update: V-132, V-133, V-134, V-136, V-137 and V-138 closed 2026-12-31;
+  V-43, V-44, V-46, V-121 and V-135 updated; results and live ruleset recorded in `docs/progress.md`.
+- [x] Run local gates: `cargo xtask ci --base origin/main` (fmt 1.2s, clippy 5.6s, deny 2.4s, coverage 123.4s at
+  100.00% lines/regions, doc tests 8.3s, 66 mutants: 58 caught, 8 unviable, 0 missed, 81.7s),
+  `cargo xtask windows --base origin/main` (clippy 25.4s, tests 144.9s, doc tests 4.4s, 66 mutants: 58 caught,
+  8 unviable, 0 missed, 140.2s) and `cargo xtask macos` (clippy 6.4s) all passed on 2026-12-31.
 - [ ] Open the PR with the gate summary (including arm64 jobs), request/post the independent whole-branch review
   comment (ADR-0036), address findings, confirm all 11 required checks green, squash-merge, sync `main`, clean
-  scratch and send the owner notification.
+  scratch and send the owner notification: PR #188 is open; independent review and squash-merge pending.

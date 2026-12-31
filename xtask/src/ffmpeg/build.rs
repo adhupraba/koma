@@ -105,8 +105,9 @@ fn try_build(os: HostOs, arch: HostArch, sys: &mut dyn System) -> anyhow::Result
     if os == HostOs::Windows {
         // Meson on Windows uses the native pkgconf for its architecture because MSYS's msys-2.0 pkgconf
         // splits PKG_CONFIG_PATH on ':' and cannot read Windows `.pc` paths; FFmpeg's MSYS shell keeps its own
-        // pkgconf and PKG_CONFIG_PATH. [Verify] V-105: x64 `ucrt64` pkgconf. [Verify] V-132: arm64
-        // `clangarm64` pkgconf.
+        // pkgconf and PKG_CONFIG_PATH. V-105 (confirmed 2026-12-21, PR #74 run 50774081272): x64
+        // `ucrt64` pkgconf. V-132 (confirmed 2026-12-31, CI run 52979423655): arm64 `clangarm64`
+        // pkgconf.
         sys.set_child_env("PKG_CONFIG", &windows_pkgconf_path(arch, &msys2_root));
     }
     let jobs = sys.parallelism();

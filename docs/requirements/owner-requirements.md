@@ -72,8 +72,9 @@
   on Linux, Windows and macOS (owner decision 2026-12-03, §11). **Current state (2026-12-31):** macOS is off in
   pull-request CI since 2026-12-23 (owner request; release builds still run on macOS), and arm64 Linux and Windows
   gates and packages were added on 2026-12-31 ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)); the
-  committed `.github/rulesets/main-protection.json` lists 11 checks (four gate, two x86_64 mutants, four package,
-  `flatpak`) and the live ruleset update is pending in #188 ([docs/progress.md](../progress.md)).
+  committed `.github/rulesets/main-protection.json` and the live `main protection` ruleset (id 28830149, updated
+  2026-12-31) list the same 11 checks (four gate, two x86_64 mutants, four package, `flatpak`;
+  [docs/progress.md](../progress.md)).
 - **Name**: **Koma** (コマ, Japanese for a single film frame; `koma` was free on crates.io on 2026-12-01).
 - **No hallucination; capture everything; review all docs with another agent** (owner instruction).
 - **Legal caution** (owner concern, 2026-12-01): public docs don't name or reference other commercial products

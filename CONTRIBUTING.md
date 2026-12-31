@@ -53,7 +53,8 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
     `RUSTFLAGS=-C linker=rust-lld` for `cargo xtask ci` (PowerShell: `$env:RUSTFLAGS = '-C linker=rust-lld'`;
     bash: `RUSTFLAGS=-C linker=rust-lld`); package builds do not need it. Only the coverage gate fails without it:
     LLVM's Windows runtime padding-handling defect exposed by `link.exe`'s three-byte `.lprfn` gap leaves profraw
-    symbol names empty, while `rust-lld` writes readable profiles (V-138).
+    symbol names empty, while `rust-lld` writes readable profiles (confirmed 2026-12-31 in run 52979423655,
+    12m46s; V-138 closed).
     `ffmpeg-sys-next` runs bindgen, which needs LLVM's libclang: `winget install LLVM.LLVM`, and set `LIBCLANG_PATH`
     to its `bin` folder if bindgen does not find it.
   - libclang is for bindgen, which `ffmpeg-sys-next` runs when `koma-ffmpeg` builds. Sources: the [bindgen requirements](https://rust-lang.github.io/rust-bindgen/requirements.html)
@@ -105,8 +106,9 @@ once: `cargo install --locked cargo-packager@0.11.8`. Besides it, the command ca
   mutation testing, with no arm64 mutants jobs ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). On
   x86_64 the mutants are split in two shards ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)):
   `gate / linux-x64` and `gate / windows-x64` run every gate with the first shard, `mutants / linux-x64` and
-  `mutants / windows-x64` run `cargo xtask mutants` with the second. The committed ruleset lists four gate checks
-  and two mutants checks. macOS is off in pull-request CI since 2026-12-23 by owner request (see
+  `mutants / windows-x64` run `cargo xtask mutants` with the second. The committed and live rulesets list the same
+  eleven checks: four gate checks, two mutants checks on x86_64 only, four package checks and `flatpak`. macOS is
+  off in pull-request CI since 2026-12-23 by owner request (see
   [docs/progress.md](docs/progress.md)); `release.yml` still builds on macOS for tags and dry runs.
 - `.github/workflows/package.yml` runs `cargo xtask package` on `linux-x64` (`ubuntu-22.04`), `linux-arm64`
   (`ubuntu-22.04-arm`), `windows-x64` (`windows-latest`) and `windows-arm64` (`windows-11-arm`) (setup in
@@ -118,8 +120,8 @@ once: `cargo install --locked cargo-packager@0.11.8`. Besides it, the command ca
   (`package` per OS under the previous names) have been required since 2026-12-06, `mutants` (per OS,
   [ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) and `flatpak` since 2026-12-13. The
   architecture-qualified names and arm64 checks were added to the committed `.github/rulesets/main-protection.json`
-  on 2026-12-31 ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)); the live ruleset update is pending
-  in #188 ([docs/progress.md](docs/progress.md)).
+  and applied to the live ruleset (id 28830149) on 2026-12-31 ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md));
+  the API verified 11 required contexts.
 - `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue), and weekly
   runs `cargo xtask mutants-full` in six shards and each fuzz target for 10 minutes (crashing inputs are uploaded as the
   `fuzz-artifacts` artefact).
@@ -135,16 +137,18 @@ Two rulesets protect `main` ([ADR-0047](docs/adr/0047-pr-branch-workflow.md), su
   resolved review threads, and eleven checks from GitHub Actions (app 15368), run on the latest base:
   `gate / linux-x64`, `gate / linux-arm64`, `gate / windows-x64`, `gate / windows-arm64`,
   `mutants / linux-x64`, `mutants / windows-x64`, `package / linux-x64`, `package / linux-arm64`,
-  `package / windows-x64`, `package / windows-arm64`, and `flatpak`. The committed ruleset lists these eleven checks;
-  the live ruleset update for the architecture-qualified names is pending in #188
-  ([docs/progress.md](docs/progress.md)). The live ruleset still has the previous seven checks (`gate`, `mutants`
-  and `package` on Linux and Windows, plus `flatpak`; required from 2026-12-06 for `gate` and `package` per OS,
-  and from 2026-12-13 for `mutants` ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) and
-  `flatpak` ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md))). The arm64 checks and
-  architecture-qualified names are in the committed ruleset since 2026-12-31
-  ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). macOS checks are not in the ruleset while macOS
-  CI is off; to restore them, add `gate / macos`, `mutants / macos` and `package / macos` back and uncomment the
-  macOS matrix entries ([docs/progress.md](docs/progress.md)).
+  `package / windows-x64`, `package / windows-arm64`, and `flatpak`. The committed ruleset lists these eleven checks
+  and matches the live `main protection` ruleset (id 28830149), updated on 2026-12-31 and verified through the API
+  (active, no bypass actors, 11 required contexts). Previously the live ruleset required seven checks (`gate`,
+  `mutants` and `package` on Linux and Windows, plus `flatpak`; required from 2026-12-06 for `gate` and `package`
+  per OS, and from 2026-12-13 for `mutants`
+  ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) and
+  `flatpak` ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md))); the architecture-qualified names
+  and the arm64 gate and package checks were applied on 2026-12-31
+  ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). macOS checks are not in the committed or live
+  ruleset while macOS CI is off; to restore them, add `gate / macos`, `mutants / macos` and `package / macos` to
+  the committed ruleset, move the live ruleset, and uncomment the macOS matrix entries
+  ([docs/progress.md](docs/progress.md)).
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
   `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the
   bypass never covers the checks of `main-protection.json`. **It is disabled since 2026-12-06**

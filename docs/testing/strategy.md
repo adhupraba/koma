@@ -49,8 +49,9 @@ gate as well.
 The arm64 gate jobs (`gate / linux-arm64`, `gate / windows-arm64`) run `cargo xtask ci --no-mutants`: every gate
 except mutation testing, with no `[skipped]` line. There are no arm64 mutants jobs and no arm64 mutation budget.
 The Windows arm64 gate sets `RUSTFLAGS=-C linker=rust-lld` because Microsoft `link.exe` on ARM64 pads `.lprfn`
-sections and produces empty `.profraw` symbol names; `rust-lld` writes readable profiles ([LLVM #243922](https://github.com/llvm/llvm-project/issues/243922),
-V-138). x86_64 and Linux arm64 keep the default linker.
+sections and produces empty `.profraw` symbol names; `rust-lld` wrote readable profiles and the gate passed in run
+52979423655 (2026-12-31, 12m46s; [LLVM #243922](https://github.com/llvm/llvm-project/issues/243922), V-138 closed).
+x86_64 and Linux arm64 keep the default linker.
 The package jobs cover four OS/architecture combinations in pull-request CI (`package / linux-x64`,
 `package / linux-arm64`, `package / windows-x64`, `package / windows-arm64`); release CI also packages macOS
 (`package / macos`), five package jobs in all. macOS is off in pull-request CI by owner request
