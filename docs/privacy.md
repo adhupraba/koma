@@ -41,8 +41,7 @@ notice says that titles are looked up online, names TMDB and Fanart.tv and point
   ([ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md)). The pictures lie in the folder `artwork` of the
   cache folder, at most 2 GiB; a copy of your own picture files is kept there too, without a time limit. The TMDB
   numbers in the keys of `library.db` and `user.db` stay. The 180 days hold only while Koma runs and sweeps the
-  cache: what has grown old on a computer where Koma is not started stays there. The app itself does not fetch, store
-  or sweep any of this yet (step 11).
+  cache: what has grown old on a computer where Koma is not started stays there.
 - Logs and crash reports, with file names, titles, addresses and secrets redacted
   ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)).
 - Passwords and tokens in the OS credential store, never in the database ([ADR-0029](adr/0029-network-tls-and-credentials.md)).

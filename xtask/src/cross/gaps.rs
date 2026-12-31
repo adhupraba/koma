@@ -30,6 +30,12 @@ pub const GAPS: &[Gap] = &[
         reason: WATCH,
     },
     Gap {
+        test: "folder_to_pictures_and_back",
+        file: "crates/koma-app/tests/library.rs",
+        also: &[],
+        reason: WATCH,
+    },
+    Gap {
         test: "local::tests::listing_skips_a_name_that_is_not_unicode",
         file: "crates/koma-sources/src/local.rs",
         also: &[],
@@ -209,7 +215,7 @@ pub(crate) mod tests {
         let tests: BTreeSet<&str> = GAPS.iter().map(|gap| gap.test).collect();
         assert_eq!(tests.len(), GAPS.len());
         assert!(GAPS.iter().all(|gap| !gap.reason.is_empty()));
-        assert_eq!(GAPS.len(), 16);
+        assert_eq!(GAPS.len(), 17);
     }
 
     #[test]
@@ -226,6 +232,7 @@ pub(crate) mod tests {
         assert_eq!(
             files(),
             [
+                "crates/koma-app/tests/library.rs",
                 "crates/koma-library/src/watch.rs",
                 "crates/koma-player/src/frames.rs",
                 "crates/koma-player/src/player.rs",

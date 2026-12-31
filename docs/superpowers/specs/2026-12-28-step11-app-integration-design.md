@@ -180,6 +180,13 @@ Read in the code on 2026-12-28. Each gap is closed in the pull request that firs
 > follow in pull request 6b.
 >
 > **Note, 2026-12-29:** pull request 6b copies them in the rendering notifier, which closes the gap of step 6.
+>
+> **Note, 2026-12-31:** pull request 7 (sources, scans and jobs) is split into 7a–7i; 7a–7h are built (`7h-1` #184,
+> `7h-2a` #185, `7h-2b` in flight). Local folder picking on Linux uses `org.freedesktop.portal.FileChooser` directly
+> over `zbus` (not `rfd`, which remains an option for the future Windows and macOS pickers per D27). `window.rs` now
+> wires `koma-store`, `koma-scan`, `koma-watch-<n>`, `koma-jobs`, `Artwork::missing`/`retry`, the 128 MiB `answers`
+> cache, the first-start notice, the offline-mode switch, and the Files, Folder, Library and Settings pages through
+> `koma-app::actions`.
 
 **Schema.** `schema.rs` says that version 1 may still change because no released Koma opens the files. That ends with pull request 1: a developer's or tester's real `user.db` exists from
 then on. Every later change of either file is a new numbered migration with a fixture test ([ADR-0027](../../adr/0027-data-lifecycle.md)) **[Call]**.
@@ -235,8 +242,9 @@ Pull request 9 is early for the same reason: if real cards miss the frame budget
 | A hybrid laptop starts on the GPU that does not drive the display | Wayland assigns a `wl_output` only after surface mapping; `VK_LAYER_MESA_device_select` enumerates the compositor's default GPU first, which `koma_render::open_device()` preserves; Settings GPU override (pull request 20) picks a secondary GPU (V-120 closed) |
 
 ## 8. Still to verify
-- **[Verify]** (V-116) `rfd` opens a folder picker through the desktop portal on Linux, its licence and dependencies pass `cargo deny`, and a folder chosen inside Flatpak
-  stays readable after a restart. For pull request 7.
+- **[Verify]** (V-116) On Linux, `org.freedesktop.portal.FileChooser` opens a folder picker through the desktop portal
+  (Windows and macOS remain stubs until `rfd` or native pickers are added, D27); confirm inside Flatpak that the chosen
+  document-portal path stays readable after a restart, keeps the same path, and delivers inotify events.
 - **[Verify]** (V-117) Flatpak gives the program an `XDG_STATE_HOME` of its own that stays between runs. For pull request 2; without it, logs go to the default folder in the sandbox and may be lost.
 - **[Verify]** (V-118) A second launch can raise the window of the first on GNOME Wayland: the activation token of the new process reaches winit. For pull request 2.
 - **[Verify]** (V-119) Inside Flatpak the program may own its application ID as a D-Bus name without a further permission. For a machine with `flatpak`.

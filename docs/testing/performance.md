@@ -1341,3 +1341,39 @@ and indefinitely in Load D. Switching `Databases::library` to `parking_lot::Fair
 eliminates starvation while keeping all three background writers advancing (Load D per run: 50 clean-up steps,
 952–1,111 matches, 1,897–2,221 scan batches). Native Windows confirmation awaits the Windows PC (Wine translates locks
 onto Linux futexes).
+
+## Step 11, pull request 7h (2026-12-31)
+Measured on the Linux development laptop (AMD Ryzen 7 7840HS, release builds, unprivileged warm page cache;
+`max_user_watches` = 65,536). Temporary benchmark examples (`measure_7h.rs`, `measure_7h_app.rs`) were removed after
+recording these numbers. Already-measured rows from earlier pull requests are cited alongside: `list_with_stat`
+(1.30 ms warm for 1,000 videos, [5c](#the-enrichment-job-of-step-11-pull-request-5c-2026-12-29)), `next_job`
+([7e-1](#the-next-job-of-step-11-pull-request-7e-1-2026-12-30)), `queue_all_details`
+(42.8–60.6 ms at 50,000 titles, [refresh](#the-lock-time-of-a-refresh)), and `set_playing`
+([FairMutex](#set_playing-lock-contention-2026-12-30)). Quiet-minute wake-ups (`<= 5/min` per idle watch thread) are
+enforced by unit test `watch_thread::tests::a_quiet_minute_has_few_wake_ups`.
+
+| What | Dataset / setup | Result (ms) | Budget **[Call]** | Status |
+|---|---|---|---|---|
+| UI message `change` | 50k writes + 1,000 updates/s (500 calls) | p50 0.0011, p99 0.0029, max 0.0201 | 0.1 p99 | pass |
+| UI message `show` | same | p50 0.0008, p99 0.0013, max 0.0015 | 0.1 p99 | pass |
+| UI message `scan` | same | p50 0.0010, p99 0.0022, max 0.0029 | 0.1 p99 | pass |
+| UI message `take` | same | p50 0.0003, p99 0.0010, max 0.0439 | 0.1 p99 | pass |
+| Initial scan of 10,000 videos | 2,000 folders (unsorted; one with 3,000 files) | 4,126.96 | noted | noted |
+| Warm unchanged scan of 10,000 videos | same tree, 3 runs | p50 44.71, max 46.52 | 1,000 warm | pass |
+| Scan of 16 folders in 50,000 library | 25 videos/folder, 5 runs | p50 28.73, p95 28.85, max 72.50 | 200 | pass |
+| `FolderWatcher::new` (2,000 folders) | local SSD, warm | 27.00 | 500 | pass |
+| `FolderWatcher::new` (20,000 folders) | local SSD, warm (`max_user_watches` 65,536) | 299.86 | noted | noted |
+| `WatchPlan::push_event` (100,000 events) | 500 folders in one burst | 38.71 (`FullRescan`) | <= 16 folders kept | pass |
+| `Files` view read under writes | 50,000 items, continuous 64-file batches | p50 2.68, p95 2.82, max 3.16 | 50 p95 | pass |
+| `Folder` view read under writes | same | p50 0.50, p95 0.55, max 1.91 | 50 p95 | pass |
+| `Library` view read under writes | same | p50 16.86, p95 17.32, max 18.20 | 50 p95 | pass |
+| `clean_up` 10,000 removed source | 50 steps of 200, second source shares half | total 2,368.56; step p50 43.31, p99 75.30, max 75.57 | 100 p99 / step | pass |
+| `clean_up` 50,000 removed source | 250 steps of 200, second source shares half | total 12,245.40; step p50 42.27, p99 85.40, max 96.71 | 100 p99 / step | pass |
+| `continue_watching` with 50,000 orphans | 100 calls, limit 60 | p50 8.49, p95 8.99, max 15.11 | 30 p95 | pass |
+| `retry_source` | 50,000 items, 5 runs | p50 23.75, p95 24.25, max 25.47 | 200 | pass |
+| `DiskCache::sweep` upkeep | 30,000 entries, warm | 199.79 | noted | noted |
+| Stage 3 shutdown during scan | 50 tries, local SSD | p50 34.45, p99 37.27, max 39.09 | 500 | pass |
+| Stage 3 shutdown during clean-up | 50 tries, local SSD | p50 12.38, p99 13.10, max 13.52 | 500 | pass |
+| Stage 3 shutdown during in-flight HTTP | 50 tries, slow loopback server (`NetClient`) | p50 17.36, p99 18.31, max 18.43 | 500 | pass |
+
+Cold-cache scans (dropping the Linux page cache requires root privileges) and dead network mounts were not measured.

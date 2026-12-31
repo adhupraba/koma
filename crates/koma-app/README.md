@@ -14,10 +14,12 @@ for a picture yet.
 
 Pull request 7 ([plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)) adds the thread
 `koma-store`, which saves what the user changes and reads what the pages show. The program starts it once the databases
-are open and ends it at shutdown. After the first frame it starts the thread `koma-scan`, which scans the sources, the thread `koma-jobs`, which runs
-background library jobs and cache upkeep, and one thread `koma-watch-<n>` for each source
-([below](#scanning-and-watching)). The interface is not connected to any of them yet. Pull request 7 also repairs
-damaged databases at the next start ([below](#damaged-databases)).
+are open and ends it at shutdown. After the first frame it starts the thread `koma-scan`, which scans the sources, the
+thread `koma-jobs`, which runs background library jobs and cache upkeep, and one thread `koma-watch-<n>` for each source
+([below](#scanning-and-watching)). Since 7h (`actions.rs`, `window.rs`), the Files, Folder, Library and Settings pages,
+the Add files, Confirm and first-start Notice sheets, `Artwork::missing`/`retry`, the 128 MiB `answers` cache, and the
+detached Linux folder picker are all wired to these workers. Pull request 7 also repairs damaged databases at the next
+start ([below](#damaged-databases)).
 
 It also verifies that its bundled native libraries (`koma-ffmpeg`, `koma-subs`, and `koma-audio`) load at run time
 (`--check-runtime`), so that packaging, signing and releases can be built and verified
@@ -47,41 +49,46 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `cli::{parse, Action, Launch, UsageError}` — the command line.
 - `run::{run, run_headless, finish, Host, SessionContext, Ended}` — folders, crash hook, single-instance lock with
   second-launch hand-over (`Ended::HandedOver` exits 0 silently), log, session marker, session runner, end of the marker (kept on `Ended::Unjoined`), end of log, and
-  lock release (kept held on `Ended::Unjoined` per ADR-0066). `SessionContext.pictures` is the store of pictures, a
-  `DiskCache` in the folder `artwork` of the cache folder, or `None` when that cannot be used. The cache folder is made
-  for the user only when it is not there yet.
+  lock release (kept held on `Ended::Unjoined` per ADR-0066). `SessionContext.pictures` is the store of pictures
+  (`artwork` in the cache folder) and `SessionContext.answers` is the 128 MiB provider response cache (`answers`), each
+  opened independently and `None` when it cannot be used. The cache folder is made for the user only when it is not there
+  yet.
 - `artwork::{Artwork, Bin, Loaded, load_picture, warn_first}` — the artwork service. `Artwork::start(load, wake, missing)` starts
   `koma-art-1` and `koma-art-2`. `warn_first(told, step, result)` logs a failure the first time. A page calls `want(page, pictures)` and `picture(id)`; the rendering notifier calls
   `on_phase(phase, upload, retire)`, which is `before_frame` before a frame and `clear` at teardown; `retry(item)` asks
   again after an item was enriched; `bin()` gives a way to drop something on a worker; `stop` and `join_within(limit)`
   end the threads. `load_picture` reads, decodes, scales and stages one picture, and asks for the interrupt before each
   step.
-- `outbox::{Outbox, Updates, Message}` — the one way from the worker threads to the interface: the latest snapshot of
-  each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures again for, at
-  most eight toasts (including `Message::CannotRefresh` when a refresh is requested offline or without a key,
-  `Message::LibraryNotSaved` after three consecutive library write failures on `koma-jobs`,
-  `Message::CannotPickFolder`, and `Message::FolderRefused(Refused)`), and one open wake-up until
-  `take`.
-- `new_source::{Refused, check_root}` — validates a chosen local folder off the UI thread (UTF-8, readable directory,
-  not the filesystem root, not inside or containing another source, allowing the same root to rename it) and returns
-  the canonical stored path.
-- `workers::{Workers, Times}` — what the worker threads share, and how often a watch thread looks (30 s) and scans
-  (6 h, or 1 h for a source that cannot be watched). `databases_open` starts `koma-store`, unless
-  `stop` was called or the thread is there; `koma-store` starts `koma-scan`, `koma-jobs` and the watch threads after
-  `first_frame_drawn`; `picture_missing(item)` and `refresh_details()` queue wishes for `koma-jobs` (after damage,
-  `refresh_details` sends `Message::Damaged`); `stop` ends the watch threads, the scans and the jobs; `finish_store` returns when every waiting
-  change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
-  `damaged`, from any worker thread, notes a damaged database for the next start and tells the user once;
-  `first_frame_drawn(sound)` calls it when the check after the first frame found damage, and lets the threads that read
-  the folders start.
+- `actions::{AppState, Action, RefreshGate, REFRESH_INTERVAL, folder_route, parse_folder_route}` — pure UI-thread
+  coordinator translating `Shell` events, page intents, `Outbox::take` updates and timers into view-model renders and
+  side-effect `Action`s, throttling `library_changed` refreshes to once per second (leading + trailing).
+- `outbox::{Outbox, Updates, Message, PickedFolder}` — the one way from the worker threads to the interface: the latest
+  snapshot of each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures
+  again for, the redacted `PickedFolder` outcome of the folder picker, at most eight toasts (including
+  `Message::CannotRefresh` when a refresh is requested offline or without a key, `Message::LibraryNotSaved` after three
+  consecutive library write failures on `koma-jobs`, `Message::CannotPickFolder`, and `Message::FolderRefused(Refused)`),
+  and one open wake-up until `take`.
+- `new_source::{Refused, check_root, default_source_name}` — validates a chosen local folder off the UI thread (UTF-8,
+  readable directory, not the filesystem root, not inside or containing another source, allowing the same root to rename
+  it), returns the canonical stored path, and derives its default display name.
+- `workers::{Workers, Times}` — what the worker threads share, and how often a watch thread looks (30 s), settles
+  changed folders (`Times::settle`), and scans (6 h, or 1 h for a source that cannot be watched). `databases_open`
+  starts `koma-store`, unless `stop` was called or the thread is there; `koma-store` starts `koma-scan`, `koma-jobs`
+  and the watch threads after `first_frame_drawn`; `scan`, `look_again`, `list`, `picture_missing(item)`,
+  `refresh_details()` and detached `pick_folder(title, pick)` forward UI requests (after damage, `scan` and
+  `refresh_details` send `Message::Damaged`); `set_playing`/`is_playing` pause timed scans and watcher renewals during
+  playback; `stop` ends the watch threads, the scans and the jobs; `finish_store` returns when every waiting change is
+  done, and drops them, logging how many, when no thread ever ran. Call it from one thread only. `damaged`, from any
+  worker thread, notes a damaged database for the next start and tells the user once; `first_frame_drawn(sound)` calls
+  it when the check after the first frame found damage, and lets the threads that read the folders start.
 - `threads::ThreadGroup` — starts and joins a group of named worker threads under one shared limit.
 - `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
 - `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
-  `pictures` caches, built via `JobParts::new(&online, pictures)`) and the inbox/loop (`job_thread::run`) that runs
-  one job per step, gates requests on the notice, key, online switch and picture store, pauses a failing provider for
-  five minutes (`ProviderPause`), handles missing pictures and refreshes, and runs monotonic upkeep (after 5 minutes,
-  then every 24 hours when idle).
+  `pictures` caches, built via `JobParts::new(&online, answers, pictures)`) and the inbox/loop (`job_thread::run`) that
+  runs one job per step, gates requests on the notice, key, online switch and picture store, pauses a failing provider
+  for five minutes (`ProviderPause`), handles missing pictures and refreshes, and runs monotonic upkeep (after
+  5 minutes, then every 24 hours when idle).
 - `source_root::{SourceRoot, SourceMaker, LocalRoot, local_roots}` — what the threads do with the folder of a source:
   look, list, watch and scan. A trait, so that the tests can put a folder in memory in its place, which can hang.
 - `damage::{is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
@@ -220,6 +227,8 @@ set aside, written or removed is logged and does not stop the start.
 - `icons/` holds placeholders ([icons/README.md](icons/README.md)).
 
 ## How to test
-`eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-app`; `cargo run -p koma-app -- --check-runtime` checks the
-loaded FFmpeg, libass and audio backend. To try a run without touching your own data, set `XDG_DATA_HOME`,
+`eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-app`; `cargo test -p koma-app --test library` runs the full
+source-to-picture lifecycle with real files, databases, watchers, caches and a fake HTTP provider (skipped under Wine
+10.0 in `xtask/src/cross/gaps.rs` due to its subfolder-watching gap); `cargo run -p koma-app -- --check-runtime`
+checks the loaded FFmpeg, libass and audio backend. To try a run without touching your own data, set `XDG_DATA_HOME`,
 `XDG_CACHE_HOME` and `XDG_STATE_HOME` to empty folders (Linux). Packages: `cargo xtask package`.
