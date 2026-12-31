@@ -2,11 +2,16 @@
 //! from its [`Card`] and the Fluent texts; nothing here names a Slint type or reads a clock.
 #![forbid(unsafe_code)]
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::rc::Rc;
 
-use koma_core::{Card, CardKind, Progress, TitleKind, TitleOrder, TitleQuery};
+use koma_core::{Card, CardKind, ItemId, Progress, TitleKind, TitleOrder, TitleQuery};
 
-use crate::data::{PictureRequest, PictureSize};
+use crate::data::{
+    PictureRequest, PictureSize, TitleData, TitlesCardsData, TitlesGenresData, TitlesListData,
+};
+use crate::files::Moved;
 use crate::overlay::Item;
 use crate::strings::Strings;
 
@@ -20,6 +25,20 @@ const SHOW_IN_PROGRESS: i32 = 12;
 const GENRE_ANY: i32 = 100;
 /// The token of the Genre submenu's first genre.
 const GENRE_FIRST: i32 = 101;
+
+/// The node of the sort button.
+const SORT_NODE: &str = "sort";
+/// The node of the grid view button.
+const GRID_VIEW_NODE: &str = "grid-view";
+/// The node of the list view button.
+const LIST_VIEW_NODE: &str = "list-view";
+/// The node of the Clear filters link.
+const CLEAR_FILTERS_NODE: &str = "clear-filters";
+/// The node of the Add files button.
+const ADD_FILES_NODE: &str = "add-files";
+
+/// The most cards a titles page keeps in its cache.
+pub const CARD_CACHE: usize = 512;
 
 /// How the Films or Shows page shows its titles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,6 +406,755 @@ pub fn menu_choice(token: i32, genres: &[String]) -> Option<TitlesChoice> {
         }
         _ => None,
     }
+}
+
+/// What the user asks for on a Films or Shows page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitlesIntent {
+    /// Show the titles in this view.
+    SetView(TitlesMode),
+    /// Clear the Show and Genre filters.
+    ClearFilters,
+    /// Open this title.
+    Activate(ItemId),
+    /// Open the Add files sheet.
+    AddFiles,
+}
+
+/// A request for the ids of the titles that match a query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListRequest {
+    /// The visit of the page that asks.
+    pub visit: u64,
+    /// The serial of the request.
+    pub request: u64,
+    /// Which kind of title the ids are.
+    pub kind: TitleKind,
+    /// The query to answer.
+    pub query: TitleQuery,
+}
+
+/// A request for the genres of a kind of title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GenresRequest {
+    /// The visit of the page that asks.
+    pub visit: u64,
+    /// The serial of the request.
+    pub request: u64,
+    /// Which kind of title the genres belong to.
+    pub kind: TitleKind,
+}
+
+/// A request for the cards of a span of titles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardsRequest {
+    /// The serial of the request.
+    pub request: u64,
+    /// Which kind of title the cards are.
+    pub kind: TitleKind,
+    /// The ids of the cards that are not in the cache, in span order.
+    pub ids: Vec<ItemId>,
+}
+
+/// What changed when the visible span of a titles page moved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisibleChange {
+    /// The cards to request, or `None` when nothing is missing or a request is in flight.
+    pub cards: Option<CardsRequest>,
+    /// The ids in the clamped span, in order.
+    pub items: Vec<ItemId>,
+    /// Whether the span or its cells changed.
+    pub changed: bool,
+}
+
+/// One visible row of a Films or Shows page.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TitleCell {
+    /// The index of the title in the full list.
+    pub index: usize,
+    /// Whether its card has been loaded.
+    pub loaded: bool,
+    /// Its title.
+    pub title: String,
+    /// The line under its title: a year or a show's seasons or episodes.
+    pub line: String,
+    /// Its genres joined with `", "`.
+    pub genres: String,
+    /// Its year, empty when unknown.
+    pub year: String,
+    /// Its length, or a show's subtitle.
+    pub length: String,
+    /// Its score as `NN%`, empty when unknown.
+    pub score: String,
+    /// How far the user is with it.
+    pub state: TitleState,
+    /// The picture to request for it, or `None` without a poster or before its card loads.
+    pub picture: Option<PictureRequest>,
+    /// The dark placeholder colour behind its artwork.
+    pub placeholder: Option<[u8; 3]>,
+    /// What a screen reader says for the card or row.
+    pub description: String,
+}
+
+impl fmt::Debug for TitleCell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TitleCell")
+            .field("index", &self.index)
+            .field("loaded", &self.loaded)
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a titles page says in place of its list.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Note {
+    /// The heading; empty for none.
+    pub title: String,
+    /// The text below it.
+    pub body: String,
+    /// Whether the Clear filters link is offered.
+    pub clear_filters: bool,
+    /// Whether the Add files button is offered.
+    pub add_files: bool,
+}
+
+impl fmt::Debug for Note {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Note")
+            .field("clear_filters", &self.clear_filters)
+            .field("add_files", &self.add_files)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a Films or Shows page shows.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TitlesView {
+    /// The count line, empty before the first list arrives.
+    pub count: String,
+    /// The sort button's text, including the active filters.
+    pub sort_label: String,
+    /// Whether the titles are shown in a grid.
+    pub grid: bool,
+    /// How many titles the last list has.
+    pub total: usize,
+    /// The cells of the visible span, in order.
+    pub cells: Rc<Vec<TitleCell>>,
+    /// What is said in place of a list, if anything.
+    pub note: Option<Note>,
+}
+
+impl fmt::Debug for TitlesView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TitlesView")
+            .field("grid", &self.grid)
+            .field("total", &self.total)
+            .field("cells", &self.cells.len())
+            .field("has_note", &self.note.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The titles of the last accepted list and the filters that asked for them.
+struct Listed {
+    ids: Vec<ItemId>,
+    show: ShowFilter,
+    genre: Option<String>,
+}
+
+/// A list request that is in flight and the query that asked for it.
+struct ListSent {
+    request: u64,
+    query: TitleQuery,
+    show: ShowFilter,
+}
+
+/// The state of one Films or Shows page: its query, request serials, list, cards and focus.
+pub struct TitlesPage {
+    kind: TitleKind,
+    visit: u64,
+    mode: TitlesMode,
+    order: TitleOrder,
+    show: ShowFilter,
+    genre: Option<String>,
+    listed: Option<Listed>,
+    genres: Vec<String>,
+    list_serial: u64,
+    list_due: bool,
+    list_in_flight: Option<ListSent>,
+    genres_serial: u64,
+    genres_due: bool,
+    genres_in_flight: Option<u64>,
+    cards: HashMap<ItemId, TitleData>,
+    cards_order: VecDeque<ItemId>,
+    cards_serial: u64,
+    cards_in_flight: Option<u64>,
+    cards_requested: Vec<ItemId>,
+    span: (usize, usize),
+    visible_ids: Vec<ItemId>,
+    shown: Vec<String>,
+}
+
+impl fmt::Debug for TitlesPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TitlesPage")
+            .field("kind", &self.kind)
+            .field("visit", &self.visit)
+            .field("mode", &self.mode)
+            .field("order", &self.order)
+            .field("show", &self.show)
+            .field("has_genre", &self.genre.is_some())
+            .field("ids", &self.listed.as_ref().map(|listed| listed.ids.len()))
+            .field("genres", &self.genres.len())
+            .field("cards", &self.cards.len())
+            .field("span", &self.span)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TitlesPage {
+    /// The page of `kind` in visit `visit`, asking for its list and genres.
+    #[must_use]
+    pub fn new(kind: TitleKind, visit: u64) -> Self {
+        let mut page = Self {
+            kind,
+            visit,
+            mode: TitlesMode::Grid,
+            order: TitleOrder::default(),
+            show: ShowFilter::default(),
+            genre: None,
+            listed: None,
+            genres: Vec::new(),
+            list_serial: 0,
+            list_due: false,
+            list_in_flight: None,
+            genres_serial: 0,
+            genres_due: false,
+            genres_in_flight: None,
+            cards: HashMap::new(),
+            cards_order: VecDeque::new(),
+            cards_serial: 0,
+            cards_in_flight: None,
+            cards_requested: Vec::new(),
+            span: (0, 0),
+            visible_ids: Vec::new(),
+            shown: Vec::new(),
+        };
+        page.need_list();
+        page.need_genres();
+        page
+    }
+
+    /// Which kind of title the page shows.
+    #[must_use]
+    pub fn kind(&self) -> TitleKind {
+        self.kind
+    }
+
+    /// The visit the page is on.
+    #[must_use]
+    pub fn visit_number(&self) -> u64 {
+        self.visit
+    }
+
+    /// Starts a new visit: all request serials move on and the list and genres are asked for again. The old grid, note
+    /// and cards stay until the answers arrive.
+    pub fn visit(&mut self, visit: u64) {
+        self.visit = visit;
+        self.need_list();
+        self.need_genres();
+        self.cards_serial += 1;
+        self.cards_in_flight = None;
+        self.cards_requested.clear();
+    }
+
+    /// Asks for the list and genres again in the same visit, keeping the old grid until the answers arrive.
+    pub fn refresh(&mut self) {
+        self.need_list();
+        self.need_genres();
+    }
+
+    fn need_list(&mut self) {
+        self.list_serial += 1;
+        self.list_due = true;
+        self.list_in_flight = None;
+    }
+
+    fn need_genres(&mut self) {
+        self.genres_serial += 1;
+        self.genres_due = true;
+        self.genres_in_flight = None;
+    }
+
+    /// The next list request the page needs, or `None` while one is in flight.
+    pub fn needs_list(&mut self) -> Option<ListRequest> {
+        if !self.list_due {
+            return None;
+        }
+        self.list_due = false;
+        let query = query(self.kind, self.order, self.show, self.genre.as_deref());
+        self.list_in_flight = Some(ListSent {
+            request: self.list_serial,
+            query: query.clone(),
+            show: self.show,
+        });
+        Some(ListRequest {
+            visit: self.visit,
+            request: self.list_serial,
+            kind: self.kind,
+            query,
+        })
+    }
+
+    /// The next genres request the page needs, or `None` while one is in flight.
+    pub fn needs_genres(&mut self) -> Option<GenresRequest> {
+        if !self.genres_due {
+            return None;
+        }
+        self.genres_due = false;
+        self.genres_in_flight = Some(self.genres_serial);
+        Some(GenresRequest {
+            visit: self.visit,
+            request: self.genres_serial,
+            kind: self.kind,
+        })
+    }
+
+    /// The next cards request the page needs for its visible span, or `None` when nothing is missing or a request is
+    /// in flight.
+    pub fn needs_cards(&mut self) -> Option<CardsRequest> {
+        let missing = self.missing_cards();
+        if missing.is_empty() {
+            self.cards_in_flight = None;
+            self.cards_requested.clear();
+            return None;
+        }
+        if self.cards_in_flight.is_some() && self.cards_requested == missing {
+            return None;
+        }
+        self.cards_serial += 1;
+        self.cards_in_flight = Some(self.cards_serial);
+        self.cards_requested.clone_from(&missing);
+        Some(CardsRequest {
+            request: self.cards_serial,
+            kind: self.kind,
+            ids: missing,
+        })
+    }
+
+    fn missing_cards(&self) -> Vec<ItemId> {
+        let Some(listed) = &self.listed else {
+            return Vec::new();
+        };
+        let (start, end) = clamp_span(listed.ids.len(), self.span.0, self.span.1);
+        listed.ids[start..end]
+            .iter()
+            .copied()
+            .filter(|id| !self.cards.contains_key(id))
+            .collect()
+    }
+
+    /// A list answer. One for another visit or serial is dropped.
+    pub fn list(&mut self, data: TitlesListData) -> bool {
+        if data.visit != self.visit {
+            return false;
+        }
+        let sent = match self.list_in_flight.take() {
+            Some(sent) if sent.request == data.request => sent,
+            other => {
+                self.list_in_flight = other;
+                return false;
+            }
+        };
+        self.prune_cards(&data.ids);
+        self.listed = Some(Listed {
+            ids: data.ids,
+            show: sent.show,
+            genre: sent.query.genre,
+        });
+        true
+    }
+
+    fn prune_cards(&mut self, ids: &[ItemId]) {
+        let keep: HashSet<ItemId> = ids.iter().copied().collect();
+        self.cards.retain(|id, _| keep.contains(id));
+        self.cards_order.retain(|id| keep.contains(id));
+    }
+
+    /// A genres answer. One for another visit or serial is dropped. If the chosen genre is no longer there, it is
+    /// cleared and a new list is needed.
+    pub fn genres(&mut self, data: TitlesGenresData) -> bool {
+        if data.visit != self.visit || self.genres_in_flight != Some(data.request) {
+            return false;
+        }
+        self.genres_in_flight = None;
+        let mut names = data.names;
+        names.sort();
+        let missing = self
+            .genre
+            .as_ref()
+            .is_some_and(|genre| !names.contains(genre));
+        self.genres = names;
+        if missing {
+            self.genre = None;
+            self.need_list();
+        }
+        true
+    }
+
+    /// A cards answer. One for another serial is dropped. The cards are merged into the bounded LRU cache, never
+    /// dropping a title in the current span.
+    pub fn cards(&mut self, data: TitlesCardsData) -> bool {
+        if self.cards_in_flight != Some(data.request) {
+            return false;
+        }
+        self.cards_in_flight = None;
+        self.cards_requested.clear();
+        let protect = self.visible_items();
+        for card in data.cards {
+            self.insert_card(card, &protect);
+        }
+        true
+    }
+
+    fn insert_card(&mut self, data: TitleData, protect: &[ItemId]) {
+        let id = data.card.id;
+        self.cards.insert(id, data);
+        self.touch_card(id);
+        while self.cards.len() > CARD_CACHE {
+            let Some(position) = self.cards_order.iter().position(|id| !protect.contains(id))
+            else {
+                break;
+            };
+            let evicted = self.cards_order[position];
+            let _ = self.cards_order.remove(position);
+            self.cards.remove(&evicted);
+        }
+    }
+
+    fn touch_card(&mut self, id: ItemId) {
+        self.cards_order.retain(|&each| each != id);
+        self.cards_order.push_back(id);
+    }
+
+    /// The visible span moved to `first..end`. It is clamped to the ids the page has, and the missing cards of the new
+    /// span are requested.
+    pub fn visible(&mut self, first: usize, end: usize) -> VisibleChange {
+        let len = self.listed.as_ref().map_or(0, |listed| listed.ids.len());
+        let (start, end) = clamp_span(len, first, end);
+        let items = match &self.listed {
+            Some(listed) => listed.ids[start..end].to_vec(),
+            None => Vec::new(),
+        };
+        let changed = (start, end) != self.span || items != self.visible_ids;
+        if changed {
+            self.cards_in_flight = None;
+            self.cards_requested.clear();
+        }
+        self.span = (start, end);
+        self.visible_ids.clone_from(&items);
+        for id in &items {
+            if self.cards.contains_key(id) {
+                self.touch_card(*id);
+            }
+        }
+        let cards = self.needs_cards();
+        VisibleChange {
+            cards,
+            items,
+            changed,
+        }
+    }
+
+    /// What the element with this node name asks for, if anything.
+    #[must_use]
+    pub fn chosen(&self, node: &str) -> Option<TitlesIntent> {
+        match node {
+            "grid-view" => Some(TitlesIntent::SetView(TitlesMode::Grid)),
+            "list-view" => Some(TitlesIntent::SetView(TitlesMode::List)),
+            "clear-filters" => Some(TitlesIntent::ClearFilters),
+            "add-files" => Some(TitlesIntent::AddFiles),
+            _ => {
+                let text = node.strip_prefix("titles/")?;
+                if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                let index: usize = text.parse().ok()?;
+                let id = self.listed.as_ref()?.ids.get(index)?;
+                Some(TitlesIntent::Activate(*id))
+            }
+        }
+    }
+
+    /// Shows the titles as a grid or a list.
+    pub fn set_view(&mut self, mode: TitlesMode) {
+        self.mode = mode;
+    }
+
+    /// Clears the Show and Genre filters without changing the order, and needs a new list.
+    pub fn clear_filters(&mut self) {
+        self.show = ShowFilter::All;
+        self.genre = None;
+        self.need_list();
+    }
+
+    /// Applies a sort menu choice. A genre that is not in the current genres is ignored. Returns whether the query
+    /// changed.
+    pub fn apply(&mut self, choice: TitlesChoice) -> bool {
+        let changed = match choice {
+            TitlesChoice::Order(order) => {
+                if order == self.order {
+                    false
+                } else {
+                    self.order = order;
+                    true
+                }
+            }
+            TitlesChoice::Show(show) => {
+                if show == self.show {
+                    false
+                } else {
+                    self.show = show;
+                    true
+                }
+            }
+            TitlesChoice::Genre(None) => {
+                if self.genre.is_none() {
+                    false
+                } else {
+                    self.genre = None;
+                    true
+                }
+            }
+            TitlesChoice::Genre(Some(genre)) => {
+                if !self.genres.contains(&genre) || self.genre.as_deref() == Some(genre.as_str()) {
+                    false
+                } else {
+                    self.genre = Some(genre);
+                    true
+                }
+            }
+        };
+        if changed {
+            self.need_list();
+        }
+        changed
+    }
+
+    /// The items of the sort menu with the current ticks.
+    #[must_use]
+    pub fn menu_items(&self, strings: &Strings) -> Vec<Item> {
+        menu_items(
+            self.order,
+            self.show,
+            self.genre.as_deref(),
+            &self.genres,
+            strings,
+        )
+    }
+
+    /// What a menu token chooses, with the current genres.
+    #[must_use]
+    pub fn menu_choice(&self, token: i32) -> Option<TitlesChoice> {
+        menu_choice(token, &self.genres)
+    }
+
+    /// What the page shows, and where the focus goes from `focused`.
+    pub fn show(&mut self, strings: &Strings, focused: Option<&str>) -> (TitlesView, Moved) {
+        let grid = self.mode == TitlesMode::Grid;
+        let sort = sort_label(self.order, self.show, self.genre.as_deref(), strings);
+        let count = self.count_text(strings);
+        let total = self.listed.as_ref().map_or(0, |listed| listed.ids.len());
+        let note = self.note(strings);
+        let (start, _) = self.clamped_span();
+        let span_ids = self.visible_items();
+        let mut cells = Vec::with_capacity(span_ids.len());
+        for (offset, id) in span_ids.into_iter().enumerate() {
+            let index = start + offset;
+            if self.cards.contains_key(&id) {
+                self.touch_card(id);
+            }
+            if let Some(data) = self.cards.get(&id) {
+                cells.push(loaded_cell(index, data, grid, strings));
+            } else {
+                cells.push(unloaded_cell(index));
+            }
+        }
+        let mut entries = vec![
+            SORT_NODE.to_owned(),
+            GRID_VIEW_NODE.to_owned(),
+            LIST_VIEW_NODE.to_owned(),
+        ];
+        if note.as_ref().is_some_and(|note| note.clear_filters) {
+            entries.push(CLEAR_FILTERS_NODE.to_owned());
+        }
+        if note.as_ref().is_some_and(|note| note.add_files) {
+            entries.push(ADD_FILES_NODE.to_owned());
+        }
+        let moved = moved_from(&self.shown, &entries, focused);
+        self.shown = entries;
+        let view = TitlesView {
+            count,
+            sort_label: sort,
+            grid,
+            total,
+            cells: Rc::new(cells),
+            note,
+        };
+        (view, moved)
+    }
+
+    fn clamped_span(&self) -> (usize, usize) {
+        let len = self.listed.as_ref().map_or(0, |listed| listed.ids.len());
+        clamp_span(len, self.span.0, self.span.1)
+    }
+
+    fn count_text(&self, strings: &Strings) -> String {
+        match &self.listed {
+            Some(listed) => count_label(
+                self.kind,
+                listed.ids.len(),
+                listed.show,
+                listed.genre.as_deref(),
+                strings,
+            ),
+            None => String::new(),
+        }
+    }
+
+    fn note(&self, strings: &Strings) -> Option<Note> {
+        let Some(listed) = &self.listed else {
+            return Some(Note {
+                title: String::new(),
+                body: strings.text("titles-looking"),
+                clear_filters: false,
+                add_files: false,
+            });
+        };
+        if !listed.ids.is_empty() {
+            return None;
+        }
+        if listed.show == ShowFilter::All && listed.genre.is_none() {
+            let title_key = match self.kind {
+                TitleKind::Film => "titles-empty-films",
+                TitleKind::Show => "titles-empty-shows",
+            };
+            Some(Note {
+                title: strings.text(title_key),
+                body: strings.text("files-empty"),
+                clear_filters: false,
+                add_files: true,
+            })
+        } else {
+            let body_key = match self.kind {
+                TitleKind::Film => "titles-no-match-films",
+                TitleKind::Show => "titles-no-match-shows",
+            };
+            Some(Note {
+                title: strings.text("titles-no-matches"),
+                body: strings.text(body_key),
+                clear_filters: true,
+                add_files: false,
+            })
+        }
+    }
+
+    /// The picture requests of the loaded cells in the visible span, in span order, one per row.
+    #[must_use]
+    pub fn wanted(&self) -> Vec<PictureRequest> {
+        let size = picture_size(self.mode == TitlesMode::Grid);
+        let mut wanted = Vec::new();
+        for id in self.visible_items() {
+            let Some(data) = self.cards.get(&id) else {
+                continue;
+            };
+            if let Some(request) = picture_request(&data.card, size) {
+                wanted.push(request);
+            }
+        }
+        wanted
+    }
+
+    /// The ids in the clamped visible span, in order.
+    #[must_use]
+    pub fn visible_items(&self) -> Vec<ItemId> {
+        let Some(listed) = &self.listed else {
+            return Vec::new();
+        };
+        let (start, end) = clamp_span(listed.ids.len(), self.span.0, self.span.1);
+        listed.ids[start..end].to_vec()
+    }
+}
+
+fn clamp_span(len: usize, first: usize, end: usize) -> (usize, usize) {
+    let start = first.min(len);
+    let end = end.clamp(start, len);
+    (start, end)
+}
+
+fn picture_size(grid: bool) -> PictureSize {
+    if grid {
+        PictureSize::Grid
+    } else {
+        PictureSize::Row
+    }
+}
+
+fn loaded_cell(index: usize, data: &TitleData, grid: bool, strings: &Strings) -> TitleCell {
+    let card = &data.card;
+    TitleCell {
+        index,
+        loaded: true,
+        title: card.title.clone(),
+        line: subtitle(card, strings),
+        genres: genres_label(card),
+        year: card.year.map_or_else(String::new, |year| year.to_string()),
+        length: length_label(card, strings),
+        score: score_label(card, strings),
+        state: state(card),
+        picture: picture_request(card, picture_size(grid)),
+        placeholder: data.placeholder,
+        description: if grid {
+            description_card(card, strings)
+        } else {
+            description_row(card, strings)
+        },
+    }
+}
+
+fn unloaded_cell(index: usize) -> TitleCell {
+    TitleCell {
+        index,
+        loaded: false,
+        title: String::new(),
+        line: String::new(),
+        genres: String::new(),
+        year: String::new(),
+        length: String::new(),
+        score: String::new(),
+        state: TitleState::Unwatched,
+        picture: None,
+        placeholder: None,
+        description: String::new(),
+    }
+}
+
+fn moved_from(old: &[String], new: &[String], focused: Option<&str>) -> Moved {
+    let focused = focused?;
+    let at = old.iter().position(|node| node == focused)?;
+    let target =
+        if focused == CLEAR_FILTERS_NODE && !new.iter().any(|node| node == CLEAR_FILTERS_NODE) {
+            Some(SORT_NODE)
+        } else {
+            let in_new = |node: &&String| new.iter().any(|candidate| candidate == *node);
+            old[at..]
+                .iter()
+                .find(in_new)
+                .or_else(|| old[..at].iter().rev().find(in_new))
+                .map(String::as_str)
+        }?;
+    (target != focused).then(|| (focused.to_owned(), target.to_owned()))
 }
 
 #[cfg(test)]
