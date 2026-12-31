@@ -821,8 +821,8 @@ pub enum Refused { NotUnicode, WholeSystem, InsideSource(SourceId), ContainsSour
 pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused>;
 ```
 
-- [ ] `FileChooser.OpenFile` with `directory` true. Subscribe to the signal `Response` of the request **before** the call, and accept the handle the call returns if it differs. The call has a limit of 5 s, the user has none. A second click while the dialog is open does nothing.
-- [ ] `check_root` runs on the picker's thread and compares canonical paths by their parts, so `/data/Films 2` is not inside `/data/Films`. The same root as a source is allowed and renames it. `Message` gets the refusals.
+- [x] `FileChooser.OpenFile` with `directory` true. Subscribe to the signal `Response` of the request **before** the call, and accept the handle the call returns if it differs. The call has a limit of 5 s, the user has none. A second click while the dialog is open does nothing.
+- [x] `check_root` runs on the picker's thread and compares canonical paths by their parts, so `/data/Films 2` is not inside `/data/Films`. The same root as a source is allowed and renames it. `Message` gets the refusals.
 - [ ] **[Verify]** (V-116 with a new text): inside Flatpak the folder arrives as a path of the document portal, stays readable after a restart, keeps the same path, and whether inotify works there. Without events D16 scans every hour or every 6 hours.
 
 **Tests** with a fake portal as for sleep: `a_chosen_folder_is_returned`, `a_cancelled_dialog_is_no_error`, `an_answer_before_the_reply_is_not_lost`, `no_portal_is_unavailable`, `an_address_that_is_no_file_is_refused`, `a_path_with_escapes_is_read`; `a_sibling_with_a_longer_name_is_allowed`, `a_folder_inside_or_around_a_source_is_refused` (through a link too), `a_path_that_is_not_unicode_is_refused`, `the_whole_system_is_refused`.
@@ -834,10 +834,10 @@ pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused>;
 
 **From 7c:** `koma-store` reads no view again after a change that worked, so the interface calls `show` after `change`. `change(OfflineMode(true))` goes offline by itself: the interface makes no `go_offline` call.
 
-- [ ] `window.rs` connects intents to `Workers` and `Outbox::take` to the bridge. Which intent does what is a function in `actions.rs` with tests, and so is the rule that `library_changed` reads a view again at most once a second, the last change always included.
-- [ ] `missing` in `start_pictures` calls `JobInbox::missing`, which puts the item into the set and wakes the thread; so the `Workers` are made before the artwork service. `Updates::retry` goes to `Artwork::retry` from the event loop and never from the hook of the renderer, which has the service borrowed.
-- [ ] **From 7d:** `Workers::scan` and `Workers::look_again` wait for "Scan for changes" and "Try again".
-- [ ] The cache of answers is opened in `run.rs` after `create_private`, beside `artwork`, with a limit of 128 MiB **[Call]** (an answer counts for 24 hours, so a small one only asks again), and goes into `SessionContext`. It needs no rights of its own. A cache that cannot be opened is logged; Koma starts without it.
+- [x] `window.rs` connects intents to `Workers` and `Outbox::take` to the bridge. Which intent does what is a function in `actions.rs` with tests, and so is the rule that `library_changed` reads a view again at most once a second, the last change always included.
+- [x] `missing` in `start_pictures` calls `JobInbox::missing`, which puts the item into the set and wakes the thread; so the `Workers` are made before the artwork service. `Updates::retry` goes to `Artwork::retry` from the event loop and never from the hook of the renderer, which has the service borrowed.
+- [x] **From 7d:** `Workers::scan` and `Workers::look_again` wait for "Scan for changes" and "Try again".
+- [x] The cache of answers is opened in `run.rs` after `create_private`, beside `artwork`, with a limit of 128 MiB **[Call]** (an answer counts for 24 hours, so a small one only asks again), and goes into `SessionContext`. It needs no rights of its own. A cache that cannot be opened is logged; Koma starts without it.
 
 **From 7e:** `missing` and the refresh reach the job thread through `Workers::picture_missing` and
 `Workers::refresh_details`; the refresh answers with a message of its own when offline (`CannotRefresh`), and a disk
@@ -859,8 +859,8 @@ What `koma-ui` of pull request 7f asks of this wiring:
 ### Task 24: The Whole Way (`koma-app`)
 **Files:** new `crates/koma-app/tests/library.rs`
 
-- [ ] Real files, databases, watcher and threads, the fake provider of `koma-net`, short `Times`. Two folders with equal relative paths. Order: nothing is asked before the notice; add both; wait for titles and pictures; mark a film as watched; copy a season in; rename a folder; take one root away and bring it back; empty a folder inside a source, clean up 40 days later, bring it back: the film is still watched; the provider fails and returns; a picture is deleted from the store and comes back; quit during a scan; open again: nothing is lost and no job is stuck.
-- [ ] Each wait has a limit and checks a condition.
+- [x] Real files, databases, watcher and threads, the fake provider of `koma-net`, short `Times`. Two folders with equal relative paths. Order: nothing is asked before the notice; add both; wait for titles and pictures; mark a film as watched; copy a season in; rename a folder; take one root away and bring it back; empty a folder inside a source, clean up 40 days later, bring it back: the film is still watched; the provider fails and returns; a picture is deleted from the store and comes back; quit during a scan; open again: nothing is lost and no job is stuck.
+- [x] Each wait has a limit and checks a condition.
 
 **From 7d:** `Times` holds the 30 s, 6 h and 1 h of a watch thread. The 10 s and 5 min of `watch_plan.rs` are constants; if this test cannot wait 10 s, `WatchPlan` has to change.
 
@@ -878,8 +878,8 @@ before pull request 7e-1: 9 ms with 100,000 matches held back and one enrichment
 starts with `kind`, `(kind, priority DESC, id)`, with the next version of the schema, and one search for each kind that
 is asked for. A read that hangs in a dead mount holds up all jobs, not only those of its source.
 
-- [ ] Measurements below; by hand on the Linux machine in a normal window: add a folder, pull out a USB drive during a scan and put it back, close Koma during a scan, end it with `SIGTERM` during a scan and start again, start without a network. No fullscreen and no change of display mode.
-- [ ] Documents below. Remove the closed findings from the progress file.
+- [x] Measurements below; by hand on the Linux machine in a normal window: add a folder, pull out a USB drive during a scan and put it back, close Koma during a scan, end it with `SIGTERM` during a scan and start again, start without a network. No fullscreen and no change of display mode. (Automated release benchmarks + isolated offline-start and `SIGTERM`-during-scan recovery completed 2026-12-31; physical USB pull-out and interactive portal click listed under "Waiting on the owner" in `docs/progress.md`.)
+- [x] Documents below. Remove the closed findings from the progress file.
 
 ---
 

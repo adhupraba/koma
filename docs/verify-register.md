@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-29.
+2026-12-31.
 
 ## Open
 

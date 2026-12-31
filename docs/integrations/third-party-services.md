@@ -82,3 +82,14 @@ Per-provider rate limiters and retry with backoff (`koma-net`); responses cached
 appropriate TTLs; images fetched at the size actually displayed; HTTPS only, with the OS certificate verifier
 ([ADR-0029](../adr/0029-network-tls-and-credentials.md)). What each service receives and how to turn it off:
 [privacy statement](../privacy.md); offline mode stops all of these requests.
+
+## When requests go out (step 11, 2026-12-31)
+- **Before the first-start notice is closed:** `koma-app` starts offline (`Online` keeps `OfflineFlag` enabled until
+  settings are read and the notice is dismissed). Fingerprinting and media probing still run locally; zero metadata or
+  image requests leave the device.
+- **Offline mode:** toggling **Offline mode** in Settings immediately sets the shared `OfflineFlag` before the change
+  hits `user.db`, stopping in-flight and queued requests. A manual metadata refresh replies with a toast instead of
+  clearing the cache or hitting providers.
+- **Provider pause:** when a provider returns a transient failure or rate limit error, `ProviderPause` blocks further
+  online `match` and `enrich` calls for 5 minutes (monotonic clock), while local NFO/picture details continue to save.
+  A manual metadata refresh or returning online resets waiting jobs and lifts the pause.
