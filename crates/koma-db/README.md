@@ -21,6 +21,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   it changed as `Marked`; `undo(&marked)` puts it back. `finish(file, now)` marks what a file holds as watched at the end of
   a video.
 - `Databases::files(source)`: the files that the library knows, also those that are gone, for comparing with a listing.
+- `Databases::beside_files(source)`: the NFO and recognised local artwork files remembered beside videos in a source,
+  ordered by path (version 5 of `library.db`).
 - `Databases::file(file)`, `file_probe(file)`, `match_item(item)`, `show_episodes_to_match(show)`,
   `next_job(now, kinds, skip_item)` (also picking jobs whose `not_before` is more than `LONGEST_WAIT` ahead),
   `retry_source(source)` (resets `attempts` and `not_before` for all jobs of a source, leaving `misses`), and
@@ -38,7 +40,9 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   keeps its priority. Titles whose files are missing or left out count too, so the number can be larger than what the
   library shows. Nothing calls it yet.
 - `Databases::write(now, |batch| ...)`: changes `library.db` in one transaction. `LibraryBatch` has
-  - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`;
+  - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`, `save_beside(file)`, `forget_beside(path)`,
+    `beside_changed(files)` (deletes and inserts new job rows so a running job cannot clear the wish, keeping the higher
+    priority; `match` only for `none`/`review` films and shows with no live non-empty un-fingerprinted file);
   - `add_show(key, title, year)`, `add_item(kind, title, year)`, `add_part(item, file, part)`, `film_for_part(file, part)`;
   - `set_fingerprint(file, stat, hash)`, `set_match(item, key, by_user)`, `needs_review(item)`, which also move the state in `user.db`.
     What the user chose is stored there too and applied again when the content or the show is new, but not to other
@@ -63,9 +67,10 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   `item_files(item)` with the id of each file, `source_files()`, `has_files(source)`, `library_folders()`, `library_counts()`. Of all these questions only
   `cards` and `item_details` answer for an item that is gone, left out or of a removed source, because they answer for
   any id they are given.
-- `Databases::clean_up(now) -> bool`: forgets up to 200 files per transaction (removed sources first, then files missing
-  for 30 days once every source was listed since) and items without files, returning whether more work remains. User
-  history in `user.db` and `old_keys` stay ([ADR-0073](../../docs/adr/0073-keep-user-history-until-removed.md)).
+- `Databases::clean_up(now) -> bool`: forgets up to 200 files and removed-source `beside_files` rows per transaction
+  (removed sources' files first, then removed sources' `beside_files`, then files missing for 30 days once every source
+  was listed since) and items without files, returning whether more work remains. User history in `user.db` and
+  `old_keys` stay ([ADR-0073](../../docs/adr/0073-keep-user-history-until-removed.md)).
 - `look_at_user(folder)`: tells before `open` whether `user.db` is missing and how many backups there are, as `UserFile`.
   It reads names and sizes only, so a program can ask the user first and a kill while it asks loses nothing.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. A file of a
@@ -137,7 +142,7 @@ compiler. A test lets every statement of every change fail once, through the aut
 change gets a line there, and a new question one in `QUESTIONS`. The mutation gate does not change SQL text, so check by hand that a test fails for each condition in a statement. From the first release that opens these files, a new migration needs a test with a file of every released version.
 
 A migration is tested with the schema of an earlier version, kept as SQL in `tests/fixtures` (`library-v1.sql` to
-`library-v3.sql` are versions 1 to 3 of `library.db`, with a few made-up rows and the header values). The test builds the
+`library-v4.sql` are versions 1 to 4 of `library.db`, with a few made-up rows and the header values). The test builds the
 file from that text, opens it with `Databases::open` and compares what was made. A second test holds each text against the
 entries of `schema.rs` up to its version, so that a released migration cannot change unseen. For a new version, add its
 fixture and leave the old ones.

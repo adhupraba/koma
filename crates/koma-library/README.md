@@ -21,10 +21,13 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - `score::score(name, candidate)`: how well one result fits, from 0 to 100.
 - `scan::is_video_file(name)` and `scan::is_ignored_folder(name)`: whether a file or folder name is accepted by the scanner.
 - `scan::scan_source(source_id, media, store, now, interrupt) -> ScanReport`: walks a source iteratively, marks missing
-  files before writing changes, classifies new video files in batches, and calls `listed` only when complete.
+  files before writing changes, classifies new video files in batches, tracks NFO and recognised local artwork files
+  beside videos in batches of 64 (re-queueing affected items via `beside_changed`), and calls `listed` only when
+  complete.
 - `scan::scan_folders(folders, media, store, now, interrupt) -> ScanReport`: scans some folders of one source, of which
-  none lies in another, without calling `listed`. It reads the files of the source once, checks the source root and the
-  ancestor chain of each folder, and adds the reports up; a root that cannot be reached ends it.
+  none lies in another, without calling `listed`. It reads the files and beside files of the source once, checks the
+  source root and the ancestor chain of each folder (forgetting beside files of deleted folders too), and adds the
+  reports up; a root that cannot be reached ends it.
 - `scan::MOST_FILES` (500,000): the most entries (files and folders of any kind) that one scan remembers. Beyond that
   the report says `too_many`, the scan is incomplete and nothing is marked as gone.
 - `fingerprint::WINDOW` (64 KiB) and `fingerprint::compute(stream, expected_size) -> Result<Option<[u8; 32]>, SourceError>`:
@@ -46,7 +49,9 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   with `local_only` still pass. Offline mode, a missing key and an interrupt close nothing. It holds no clock: who uses
   it sees `has_failed` and makes the next ones closed for `PROVIDER_PAUSE`, which is `PROVIDER_BACKOFF`.
 - `local`: which picture a file name is beside a video (poster, backdrop, logo, still and others), moved here from
-  `koma-artwork`. Which files a job takes, also NFO files, is decided in the private module `beside`.
+  `koma-artwork`. Which files a job takes, also NFO files, is decided in the private module `beside`, and which
+  remembered beside files changed during a scan (and which videos they concern) in the private module `beside_changes`,
+  reusing `beside::climb_folder` and the same shared-folder rules.
 - `source_states::{SourceStates, Seen, WatchCall, LONGEST_LOOK, LONGEST_LISTING, LONGEST_WATCH, BETWEEN_REPLACEMENTS}`:
   which source can be used. A source is `Checking` until a look at its root has ended, then `Connected`, `Empty` (the root
   is empty and the library knows files of it) or `Away` (it cannot be listed, or a look has been running for 10 s, a

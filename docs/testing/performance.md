@@ -1377,3 +1377,26 @@ enforced by unit test `watch_thread::tests::a_quiet_minute_has_few_wake_ups`.
 | Stage 3 shutdown during in-flight HTTP | 50 tries, slow loopback server (`NetClient`) | p50 17.36, p99 18.31, max 18.43 | 500 | pass |
 
 Cold-cache scans (dropping the Linux page cache requires root privileges) and dead network mounts were not measured.
+
+## Step 11, pull request 7i (2026-12-31)
+Measured on the Linux development laptop (AMD Ryzen 7 7840HS, release builds, warm page cache). The temporary
+`beside_changed` benchmark example (`bench_beside_7i.rs`) and `target/release` were removed after recording these
+numbers.
+
+### Scan and probe before and after 7i
+`cargo run --release -p koma-ffmpeg --example scan -- --bench 200` (200 synthetic files, 3 runs; budget 20 files/s):
+
+| Build | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Before 7i (`c10cba5`) | scan 88.1 ms (2,270.4 files/s), jobs 358.3 ms, total 446.4 ms (448.1 files/s) | scan 84.8 ms (2,357.4 files/s), jobs 322.7 ms, total 407.6 ms (490.7 files/s) | scan 81.8 ms (2,445.8 files/s), jobs 329.7 ms, total 411.5 ms (486.1 files/s) |
+| After 7i (`f5cf955`) | scan 93.2 ms (2,145.9 files/s), jobs 368.7 ms, total 461.9 ms (433.0 files/s) | scan 87.6 ms (2,283.1 files/s), jobs 347.9 ms, total 435.5 ms (459.2 files/s) | scan 84.7 ms (2,359.9 files/s), jobs 340.5 ms, total 425.2 ms (470.3 files/s) |
+
+All runs pass the 20 files/s budget by more than 20×.
+
+### `beside_changed` with 50,000 items
+50,000 distinct matched films (`F{i}/Film{i} (2020).mkv`), 5 runs (budget **[Call]** 200 ms):
+
+| Call | p50 (ms) | p95 (ms) | max (ms) | Status |
+|---|---|---|---|---|
+| 1 file (200 calls/run) | 0.09 | 0.11 | 6.31 | pass |
+| 64 files (50 calls/run, `BATCH_SIZE`) | 0.42 | 0.44 | 4.34 | pass |

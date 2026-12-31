@@ -4,6 +4,13 @@ Status: built on `feat/db-library-tables` under the owner's delegation, 2026-12-
 judgement call. Basis: [ADR-0012](../../adr/0012-segment-based-playable-model.md), [ADR-0027](../../adr/0027-data-lifecycle.md),
 [ADR-0062](../../adr/0062-item-keys-and-file-identity.md), [ADR-0063](../../adr/0063-watch-history-follows-the-content.md) and the [tables of user.db](2026-12-24-user-db-tables-design.md).
 
+**Note, 2026-12-31:** step 11, pull request 7i ([plan](../plans/2026-12-29-phase1-step11-7-sources-and-scans.md)) adds
+version 5 of `library.db`: `beside_files (source, path, size, modified)` (`PRIMARY KEY (source, path)`,
+`STRICT, WITHOUT ROWID`) to remember NFO and recognised local artwork files beside videos (D29–D31). `beside_changed`
+re-queues `enrich` (and `match` for `none`/`review` films and shows without un-fingerprinted files) with a fresh job
+row keeping the higher priority. `clean_up` removes `beside_files` rows of removed sources in its 200-row steps.
+Versions 1 to 4 do not change any more.
+
 **Note, 2026-12-29:** step 11, pull request 7a ([ADR-0073](../../adr/0073-keep-user-history-until-removed.md)) stops
 `clean_up` from deleting `user_state` or pruning `old_keys`, and runs it in steps of at most 200 files.
 
