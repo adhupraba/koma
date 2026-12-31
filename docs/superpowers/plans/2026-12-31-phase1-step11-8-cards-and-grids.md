@@ -12,7 +12,7 @@
 
 **Branches:** **8a** on `feat/titles-ui-step11` from `main` (the branch this plan is written on; `main` is at `b242234` on 2026-12-31). **8b** on `feat/titles-wiring-step11` from `main` after 8a is merged (a stacked pull request). One plan, two pull requests, each independently reviewed and merged before the next.
 
-**Written:** 2026-12-31, after the arm64 pull request #188 merged. Not yet reviewed.
+**Written:** 2026-12-31, after the arm64 pull request #188 merged. Implemented in draft pull request #189 (`feat/titles-ui-step11`); not yet reviewed.
 
 ## Pull Requests and Their Order
 
@@ -150,7 +150,7 @@ Branch `feat/titles-ui-step11` from `main` (`b242234`). The app does not show th
 ### Task 1: UI Spec, Mock-up and Design Notes for the New States
 **Files:** `docs/design/ui-spec.md`, `docs/design/mockup/app.js`, `docs/design/mockup/app.css`, `docs/superpowers/specs/2026-12-28-step11-app-integration-design.md`
 
-- [ ] Update `docs/design/ui-spec.md`:
+- [x] Update `docs/design/ui-spec.md`:
   - §1/§2.2: no `All | Synced` control in phase 1 (already hidden in §1); note that activating a card does nothing until detail pages are built (D2).
   - §2.2 header/count/sort: count with active filters in lowercase as in the mock-up (`20 films, western`); sort button shows current sort plus active filters; default ticked order **Recently added**; order choices keep the menu open, Show/Genre choices close it (D7).
   - §2.2 grid: bullet formula from D5 (`12` bulbs for in progress, `clamp(round(12*...), 1..=12)`, corner bulb for unwatched, none for watched/in-progress); uniform grid pitch rule D6 (if it needs wording in the spec).
@@ -159,15 +159,15 @@ Branch `feat/titles-ui-step11` from `main` (`b242234`). The app does not show th
   - §2.2 orders by length and rating from plan 3 D4/D5 (longest/highest first, missing last; shows by seasons then episodes).
   - §5 Artwork: replace "placeholder in the title's dark colour" with D1 wording (`room-from(wash)`, `velvet` without artwork; `BlurHash` not decoded yet).
   - §5/§2.2 list row fields and formats D8 (duration `Xh YYm`, score `NN%`, genres `, `).
-- [ ] Update `docs/design/mockup/app.js` and `app.css`:
+- [x] Update `docs/design/mockup/app.js` and `app.css`:
   - Films/Shows only show "Looking…" before any list exists; keep previous view when sorting/filtering (a small loading example or comment is enough if the mock-up's static state can show it; add a state reachable from the Mock-up menu if it adds a new screen state).
   - Empty library (`No films yet` / `No shows yet` + `Add files`) versus filtered empty (`No matches` + body + `Clear filters` on its own line, focusable); currently `app.js:468` shows "No matches" for an empty library.
   - Show subtitle for `seasons === 0` → episodes (`fmtLen` / `posterCard`, `app.js:113, 124-131`); unknown year/length/rating blank; remove nothing else from the mock-up's finished-product controls.
   - Keep `All | Synced` in the mock-up as the finished product (UI spec §1 hides it in phase 1).
-- [ ] Add dated notes (2026-12-31) to `docs/superpowers/specs/2026-12-28-step11-app-integration-design.md`: §4.4 says `Card.blurhash` is not decoded in pull request 8 and the placeholder is `room-from(wash)`/`velvet` (D1); §6 row 8 is split into 8a and 8b at a later note when 8a lands.
-- [ ] Refresh `docs/design/screens/` stills only if a still changes visually (03, 04 and 12 are expected to stay visually the same; record why if not refreshed).
-- [ ] **Verify:** `cargo xtask check-docs`; open `docs/design/mockup/index.html?screen=films` and `?screen=shows` by hand for the new states.
-- [ ] **Commit:** `docs(design): add films and shows states`
+- [x] Add dated notes (2026-12-31) to `docs/superpowers/specs/2026-12-28-step11-app-integration-design.md`: §4.4 says `Card.blurhash` is not decoded in pull request 8 and the placeholder is `room-from(wash)`/`velvet` (D1); §6 row 8 is split into 8a and 8b at a later note when 8a lands.
+- [x] Refresh `docs/design/screens/` stills only if a still changes visually (03, 04 and 12 are expected to stay visually the same; record why if not refreshed).
+- [x] **Verify:** `cargo xtask check-docs`; open `docs/design/mockup/index.html?screen=films` and `?screen=shows` by hand for the new states.
+- [x] **Commit:** `docs(design): add films and shows states`
   - add loading, empty and no-match states to UI spec and mock-up
   - record placeholder, bulbs, pitch and sort button rules in the spec
 - **Expected mutants:** 0.
@@ -184,12 +184,12 @@ pub struct TitlesCardsData { pub request: u64, pub kind: TitleKind, pub cards: V
 pub enum PictureSize { Grid, Row }
 pub struct PictureRequest { pub key: String, pub item: ItemId, pub size: PictureSize }
 ```
-- [ ] `TitleData::Debug` prints only `card: ItemId(…)` and whether a placeholder exists; use `koma_core::Card` (its `Debug` is already redacted, `library.rs:123-129`).
-- [ ] `TitlesListData`/`TitlesCardsData` `Debug` shows `kind`, `visit`/`request` and counts, not `ids` contents or titles; `TitlesGenresData` shows the count and no genre names; `PictureRequest` shows `item` and `size`, never `key`.
-- [ ] `TitleKind`, `Card`, `ItemId` come from `koma-core`; no new dependency.
+- [x] `TitleData::Debug` prints only `card: ItemId(…)` and whether a placeholder exists; use `koma_core::Card` (its `Debug` is already redacted, `library.rs:123-129`).
+- [x] `TitlesListData`/`TitlesCardsData` `Debug` shows `kind`, `visit`/`request` and counts, not `ids` contents or titles; `TitlesGenresData` shows the count and no genre names; `PictureRequest` shows `item` and `size`, never `key`.
+- [x] `TitleKind`, `Card`, `ItemId` come from `koma-core`; no new dependency.
 **Tests:** `debug_output_holds_no_titles_genres_or_keys` (Secret title, "Secret genre", "secret-key"), `fields_are_kept_for_equality` (two `TitleData` differ by placeholder or card), `picture_size_distinguishes_grid_and_row`, `title_data_empty_placeholder`. No accidental agreement: different ids, titles, genres and keys.
-- [ ] **Verify:** `cargo test -p koma-ui-model data`
-- [ ] **Commit:** `feat(model): add title data types` (29 chars)
+- [x] **Verify:** `cargo test -p koma-ui-model data`
+- [x] **Commit:** `feat(model): add title data types` (29 chars)
   - add TitleData, list, genre and card read snapshots
   - add PictureSize and PictureRequest with redacted debug output
 - **Expected mutants:** 5.
@@ -218,17 +218,17 @@ pub fn picture_request(card: &Card, size: PictureSize) -> Option<PictureRequest>
 pub fn menu_items(order: TitleOrder, show: ShowFilter, genre: Option<&str>, genres: &[String], strings: &Strings) -> Vec<overlay::Item>
 pub fn menu_choice(token: i32, genres: &[String]) -> Option<TitlesChoice>
 ```
-- [ ] `query`: `kind: Some(kind)`, `progress: Some(Unwatched|InProgress)` or `None`, `genre` exact string, `favourite: false`, `order`, `limit: None`.
-- [ ] D5 bulb rule in `state` with integer arithmetic (clamp 1..=12; missing/zero denominator → 1; show `watched=0`/`episodes=0` → 1). `state` returns `InProgress(lit)` only when `Card.progress == Progress::InProgress`; `Unwatched`/`Watched` otherwise.
-- [ ] D4 subtitle (film year or `""`; show seasons plural or episodes plural when 0 seasons).
-- [ ] D8 formats: length rounds nanoseconds to minutes (`(nanos + 30e9) / 60e9` or `MediaTime` millis), minutes zero-padded, `Xh YYm`; shows use subtitle; rating `{rating_tenths}%`; genres and descriptions joined with `", "` with empty pieces omitted; description card = non-empty `[line, state_label]`; description row = non-empty `[genres, year, length, score, state_label]`.
-- [ ] Fluent keys in `koma.ftl` (order kept with `strings.slint`): static `sort-added`, `sort-title`, `sort-year`, `sort-rating`, `sort-length`, `sort-show`, `sort-genre`, `filter-all`, `filter-unwatched`, `filter-in-progress`, `filter-any-genre`, `view-grid`, `view-list`, `titles-looking`, `titles-no-matches`, `titles-empty-films`, `titles-empty-shows`, `titles-no-match-films`, `titles-no-match-shows`, `titles-clear-filters`, `sort-description`, `state-unwatched`, `state-watched`, `state-in-progress`, `count-unwatched`, `count-in-progress`; dynamic `titles-count-films`, `titles-count-shows`, `titles-count-films-filtered` (`{ $count }` plural, `{ $filters }`), `titles-count-shows-filtered`, `titles-filters-join` (`{ $first }, { $second }`), `title-seasons`, `title-episodes`, `duration-hours-minutes` (`{ $hours }h { $minutes }m`), `title-rating` (`{ $rating }%`). The exact key list is finalised when the test `the_pseudo_locale_is_longer_and_has_accents` and `every_static_key_has_a_property_and_every_property_a_key` pass.
-- [ ] Count line: `N films` / `N films, western, unwatched` (count-lowercase progress words via `count-unwatched`/`count-in-progress`; genre via `to_lowercase()` as mock-up does; filters order: genre then Show filter as mock-up `libState` note; join max two filters with `titles-filters-join`); sort label: `Recently added, Western, Unwatched` (menu casing, genre as stored; filter order genre then Show per mock-up `filt` at `app.js:465`). No filters → no suffix.
-- [ ] Menu items: orders tokens `0..=4`, `keep_open: true`, tick current; separator; `Show` (`Item::opening`, icon `"funnel"`) with tokens `10..=12` and ticks; `Genre` (`icon: "tag"`) with `Any genre` token `100`, each genre token `100 + index + 1`, tick current; no `keep_open` on submenu items. `menu_choice` returns `Order/Show/Genre` for valid tokens, `None` otherwise (bounds checked). `TitlesChoice` enum with redacted Debug.
-- [ ] `Strings` properties added in the same order as `koma.ftl`; `show_strings` sets all of them exactly once.
+- [x] `query`: `kind: Some(kind)`, `progress: Some(Unwatched|InProgress)` or `None`, `genre` exact string, `favourite: false`, `order`, `limit: None`.
+- [x] D5 bulb rule in `state` with integer arithmetic (clamp 1..=12; missing/zero denominator → 1; show `watched=0`/`episodes=0` → 1). `state` returns `InProgress(lit)` only when `Card.progress == Progress::InProgress`; `Unwatched`/`Watched` otherwise.
+- [x] D4 subtitle (film year or `""`; show seasons plural or episodes plural when 0 seasons).
+- [x] D8 formats: length rounds nanoseconds to minutes (`(nanos + 30e9) / 60e9` or `MediaTime` millis), minutes zero-padded, `Xh YYm`; shows use subtitle; rating `{rating_tenths}%`; genres and descriptions joined with `", "` with empty pieces omitted; description card = non-empty `[line, state_label]`; description row = non-empty `[genres, year, length, score, state_label]`.
+- [x] Fluent keys in `koma.ftl` (order kept with `strings.slint`): static `sort-added`, `sort-title`, `sort-year`, `sort-rating`, `sort-length`, `sort-show`, `sort-genre`, `filter-all`, `filter-unwatched`, `filter-in-progress`, `filter-any-genre`, `view-grid`, `view-list`, `titles-looking`, `titles-no-matches`, `titles-empty-films`, `titles-empty-shows`, `titles-no-match-films`, `titles-no-match-shows`, `titles-clear-filters`, `sort-description`, `state-unwatched`, `state-watched`, `state-in-progress`, `count-unwatched`, `count-in-progress`; dynamic `titles-count-films`, `titles-count-shows`, `titles-count-films-filtered` (`{ $count }` plural, `{ $filters }`), `titles-count-shows-filtered`, `titles-filters-join` (`{ $first }, { $second }`), `title-seasons`, `title-episodes`, `duration-hours-minutes` (`{ $hours }h { $minutes }m`), `title-rating` (`{ $rating }%`). The exact key list is finalised when the test `the_pseudo_locale_is_longer_and_has_accents` and `every_static_key_has_a_property_and_every_property_a_key` pass.
+- [x] Count line: `N films` / `N films, western, unwatched` (count-lowercase progress words via `count-unwatched`/`count-in-progress`; genre via `to_lowercase()` as mock-up does; filters order: genre then Show filter as mock-up `libState` note; join max two filters with `titles-filters-join`); sort label: `Recently added, Western, Unwatched` (menu casing, genre as stored; filter order genre then Show per mock-up `filt` at `app.js:465`). No filters → no suffix.
+- [x] Menu items: orders tokens `0..=4`, `keep_open: true`, tick current; separator; `Show` (`Item::opening`, icon `"funnel"`) with tokens `10..=12` and ticks; `Genre` (`icon: "tag"`) with `Any genre` token `100`, each genre token `100 + index + 1`, tick current; no `keep_open` on submenu items. `menu_choice` returns `Order/Show/Genre` for valid tokens, `None` otherwise (bounds checked). `TitlesChoice` enum with redacted Debug.
+- [x] `Strings` properties added in the same order as `koma.ftl`; `show_strings` sets all of them exactly once.
 **Tests:** `query_maps_every_order_and_filter`, `unknown_values_are_blank`, `film_subtitle_is_its_year`, `show_subtitle_seasons_and_episodes_zero`, `bulbs_round_and_clamp_at_boundaries` (film 0, tiny, half, 0.99, no length, exactly full; show 0/0, watched 0, 2/3, all but one), `watched_and_unwatched_have_no_bulbs`, `durations_round_and_pad` (`59m→0h 59m`, `119.5m→2h 00m`, zero/None), `score_percent`, `genres_and_descriptions_join_without_empty_pieces`, `count_and_sort_labels_with_filters_in_lower_and_stored_case`, `menu_ticks_keep_open_icons_and_tokens`, `menu_tokens_out_of_range_are_none`, `strings_parity_and_order` (existing test passes), `placeholders_redact`. Verify pseudo-locale count labels do not panic.
-- [ ] **Verify:** `cargo test -p koma-ui-model titles` and `cargo test -p koma-ui-model strings` and `cargo test -p koma-ui` (strings test in `koma-ui-model` includes `strings.slint`; `cargo test -p koma-ui --lib` checks build).
-- [ ] **Commit:** `feat(model): format titles and menus` (35 chars)
+- [x] **Verify:** `cargo test -p koma-ui-model titles` and `cargo test -p koma-ui-model strings` and `cargo test -p koma-ui` (strings test in `koma-ui-model` includes `strings.slint`; `cargo test -p koma-ui --lib` checks build).
+- [x] **Commit:** `feat(model): format titles and menus` (35 chars)
   - format counts, seasons, episodes, durations, scores and descriptions
   - build sort menu items, ticks, tokens and their string keys
 - **Expected mutants:** 12.
@@ -250,7 +250,7 @@ pub struct TitlesView { pub count: String, pub sort_label: String, pub grid: boo
 pub struct TitlesPage { /* kind, visit, query/applied query, serials, ids, genres, cards, span, shown entries, focused-after-clear... */ }
 ```
 Methods:
-- `new(kind, visit)`, `kind()`, `visit() -> u64`, `visit(visit)` (new visit; bump all serials; keep old content and displayed note; mark list and genres due; request cards again after new list), `refresh()` (same list+genres due, same visit; keeps old grid).
+- `new(kind, visit)`, `kind()`, `visit_number() -> u64`, `visit(&mut self, visit)` (new visit; bump all serials; keep old content and displayed note; mark list and genres due; request cards again after new list), `refresh()` (same list+genres due, same visit; keeps old grid).
 - `needs_list() -> Option<ListRequest>`, `needs_genres() -> Option<GenresRequest>`, `needs_cards() -> Option<CardsRequest>`: set an in-flight serial only when needed; return `None` while in flight; a new need bumps the serial.
 - `list(TitlesListData) -> bool`, `genres(TitlesGenresData) -> bool`, `cards(TitlesCardsData) -> bool`: accept only matching visit/serial; `list` stores `ids` and `applied` query/count, prunes card cache to ids; `genres` stores sorted names and, if the chosen genre is no longer present, clears `genre` and returns true with a new list need; `cards` merges `TitleData` into the bounded LRU (never evicts current span). Reject stale returns false.
 - `visible(first, end) -> VisibleChange`: clamps to ids length (0 before ids), stores span, returns missing card ids for ids[first..end] via `needs_cards`, visible ids in span order, whether span/cells changed. Repeated same range yields `changed: false` and no new cards request while one is in flight; a new range supersedes the previous cards request.
@@ -264,8 +264,8 @@ Methods:
 - `visible_items() -> Vec<ItemId>` span ids for raise.
 - `Debug` for `TitlesPage` redacts genre/titles/keys.
 **Tests:** fresh page is loading and requests list+genres once; list accepted only for visit+serial; stale list/genres/cards dropped; `visit` drops old answers and keeps old grid until new accepted; sort/filter change keeps old grid and updates sort label; filter+genre menu choices; genre disappears → cleared and new list request; empty library note + add-files; filtered empty note + clear-filters + focus moves to sort after new list; loading note only before first list; `visible` clamps, requests only missing cards, supersedes in-flight, repeated range quiet, out-of-range end; cards cache cap with 512 entries and current span kept; `wanted` order/pictures; `chosen` nodes; activate returns id in index order not id order; Debug redaction. No `TitlesPage` API accepts a real database.
-- [ ] **Verify:** `cargo test -p koma-ui-model titles`
-- [ ] **Commit:** `feat(model): add titles page state` (33 chars)
+- [x] **Verify:** `cargo test -p koma-ui-model titles`
+- [x] **Commit:** `feat(model): add titles page state` (33 chars)
   - add request serials, stale answer drops and span card requests
   - add filter, menu, cache, note and focus state with tests
 - **Expected mutants:** 18.
@@ -273,12 +273,12 @@ Methods:
 ### Task 5: Theme Tokens and Icons (`koma-ui`)
 **Files:** `crates/koma-ui/ui/theme/size.slint`, `space.slint`, `type.slint`, `palette.slint`, `elevation.slint`, `icons.slint`; new `crates/koma-ui/assets/icons/{squares-four,list,funnel,tag}.svg`; `crates/koma-ui/tests/theme.rs`; `docs/design/theme-tokens.md`; `crates/koma-ui/README.md`
 
-- [ ] Add exact tokens/values from D9 (`Space`, `Size`, `Radius`, `Type`, `Palette`, `Elevation`) to the theme globals and the corresponding tables in `theme-tokens.md`; add assertions in `tests/theme.rs` (types and colours compared as the file does; note `palette.room-from` test remains).
-- [ ] Add `Icons.squares-four`, `Icons.list`, `Icons.funnel`, `Icons.tag`, and `Icons.named` arms `"funnel"`/`"tag"`; copy the four Phosphor SVGs from the pinned archive (`@phosphor-icons/core` 2.1.1, MIT, archive SHA-256 at `crates/koma-ui/README.md:79-80`), LF line ends; update the README's fetch date (2026-12-31) and `theme-tokens.md` §10; verify the SVGs parse in Slint and have no external references.
-- [ ] `Type.list-meta = { family: text-family, size: 14px, weight: 400, line-height-factor: 1, letter-spacing: 0px, italic: false }`; `Type.list-score = { family: display-family, size: 20px, weight: 700, line-height-factor: 1, letter-spacing: 0px, italic: false }`; `Palette.corner-bulb-ring = root.house.with-alpha(55%)`; `Elevation.glow-corner = { offset-y: 0px, blur: 10px, color: Palette.accent }`.
+- [x] Add exact tokens/values from D9 (`Space`, `Size`, `Radius`, `Type`, `Palette`, `Elevation`) to the theme globals and the corresponding tables in `theme-tokens.md`; add assertions in `tests/theme.rs` (types and colours compared as the file does; note `palette.room-from` test remains).
+- [x] Add `Icons.squares-four`, `Icons.list`, `Icons.funnel`, `Icons.tag`, and `Icons.named` arms `"funnel"`/`"tag"`; copy the four Phosphor SVGs from the pinned archive (`@phosphor-icons/core` 2.1.1, MIT, archive SHA-256 at `crates/koma-ui/README.md:79-80`), LF line ends; update the README's fetch date (2026-12-31) and `theme-tokens.md` §10; verify the SVGs parse in Slint and have no external references.
+- [x] `Type.list-meta = { family: text-family, size: 14px, weight: 400, line-height-factor: 1, letter-spacing: 0px, italic: false }`; `Type.list-score = { family: display-family, size: 20px, weight: 700, line-height-factor: 1, letter-spacing: 0px, italic: false }`; `Palette.corner-bulb-ring = root.house.with-alpha(55%)`; `Elevation.glow-corner = { offset-y: 0px, blur: 10px, color: Palette.accent }`.
 **Tests:** `cargo test -p koma-ui --test theme`; `cargo xtask lint-tokens`; `cargo xtask check-docs`.
-- [ ] **Verify:** above commands and `cargo check -p koma-ui`.
-- [ ] **Commit:** `feat(ui): add title card tokens and icons` (41 chars)
+- [x] **Verify:** above commands and `cargo check -p koma-ui`.
+- [x] **Commit:** `feat(ui): add title card tokens and icons` (41 chars)
   - add card, list and corner bulb tokens to theme and docs
   - add squares-four, list, funnel and tag icons from Phosphor
 - **Expected mutants:** 0 (theme/Slint and test-only edits; no Rust library source).
@@ -286,16 +286,16 @@ Methods:
 ### Task 6: Slint Components (`PosterCard`, `TitleListRow`, `LinkButton`, Sort Button)
 **Files:** new `crates/koma-ui/ui/components/poster-card.slint`, `title-row.slint`, `link.slint`, `sort-button.slint`; edits `crates/koma-ui/ui/components/artwork.slint` (maybe no change), `bulbs.slint` (add `described`/hide semantics), `button.slint` (`RoundButton.checkable`); no Rust
 
-- [ ] `Bulbs` gets `in property <bool> described: false` (when true `accessible-role: none` and empty label) so cards and rows are read once through their own description; existing `Bulbs` uses keep the default role/label. Add test usage in Task 8.
-- [ ] `RoundButton` gets `in property <bool> checkable: false`; `accessible-checkable: root.checkable; accessible-checked: root.lit`; default false leaves existing buttons unchanged.
-- [ ] `PosterCard` (inherits `Control`): properties `title`, `line`, `source: image`, `placeholder: color: Palette.velvet`, `unwatched: bool`, `bulbs: int` (0 none; 1..=12 lit), `description: string`; fixed 168 × 252 art + `Space.poster-texts-height` texts + bulbs in gap; control height = `Size.poster-grid-height + Size.poster-texts-height + Space.card-bulbs-gap + Size.bulb-small` (315), `ring-radius: Radius.print`, `ring-y: -lift`, `ring-height: Size.poster-grid-height`; hover lift `Space.card-lift` with `Motion.hover`; `Artwork` with `placeholder` and `source`; `CornerBulb` child when `unwatched` (13 px ring `Palette.corner-bulb-ring`, 9 px accent bulb with `Elevation.glow-corner`, inset `Space.bulb-corner-inset` 9 px right/top, `accessible-role: none`); title `Type.card-title`/line `Type.card-subtitle`, `accessible-role: button`, label title, description; bulbs row `Bulbs { count: 12; lit: bulbs; size: small; described: true; visible: bulbs > 0 }` positioned at y `Size.poster-grid-height + Space.poster-texts-height + Space.card-bulbs-gap`; all text inside role none; clickable area includes bulbs.
-- [ ] `TitleListRow` (inherits `Control`): properties `title, genres, year, length, score, state: TitleListState (enum from bridge or component enum), lit: int, description, source, placeholder`; height `Size.title-row-height` (92), padding top/bottom `Space.card-gap` (10), left/right `Space.list-inset` (12), gap `Space.list-gap` (20); hover fill `Palette.surface-hover-row`; ring radius `Radius.field` around full row; artwork 48 × 72 `Radius.list-poster`; title `Type.button`, genres `Type.card-subtitle`; columns `Type.list-meta` widths 120/120 and `Type.list-score` width 72; status width 150: in-progress → `Bulbs { count: 12; lit; size: small; described: true }`, unwatched → one small lit bulb + `Strings.state-unwatched` (`Type.card-subtitle`, `text-secondary`, gap `Size.list-status-gap`), watched → `Strings.state-watched`; list-state loading → empty status. Accessible role `list-item`, label title, description. All inner labels role none.
-- [ ] `LinkButton` (inherits `Control`): `text`, `accessible-role: button`, label text, `Type.button-small` accent colour, no fill, ring radius `Radius.badge` (or pill around text), hover no colour change unless spec says; used for Clear filters.
-- [ ] `SortButton` (inherits `Control`): properties `text`, `description`; pill height `Size.button-height-small` (38), `surface-control`, hairline, insets `Space.select-inset-start/end`, spacing `Space.button-gap-small` (8), `Type.control` text, `Icons.caret-down-bold` (`Size.icon-caret` 13, `text-secondary`), role `combobox`, label text, description; `clicked` is raised to parent (the screen opens the menu with its anchor).
-- [ ] No literals outside theme; no user-visible text literals (all text from properties/Strings).
+- [x] `Bulbs` gets `in property <bool> described: false` (when true `accessible-role: none` and empty label) so cards and rows are read once through their own description; existing `Bulbs` uses keep the default role/label. Add test usage in Task 8.
+- [x] `RoundButton` gets `in property <bool> checkable: false`; `accessible-checkable: root.checkable; accessible-checked: root.lit`; default false leaves existing buttons unchanged.
+- [x] `PosterCard` (inherits `Control`): properties `title`, `line`, `source: image`, `placeholder: color: Palette.velvet`, `unwatched: bool`, `bulbs: int` (0 none; 1..=12 lit), `description: string`; fixed 168 × 252 art + `Space.poster-texts-height` texts + bulbs in gap; control height = `Size.poster-grid-height + Size.poster-texts-height + Space.card-bulbs-gap + Size.bulb-small` (315), `ring-radius: Radius.print`, `ring-y: -lift`, `ring-height: Size.poster-grid-height`; hover lift `Space.card-lift` with `Motion.hover`; `Artwork` with `placeholder` and `source`; `CornerBulb` child when `unwatched` (13 px ring `Palette.corner-bulb-ring`, 9 px accent bulb with `Elevation.glow-corner`, inset `Space.bulb-corner-inset` 9 px right/top, `accessible-role: none`); title `Type.card-title`/line `Type.card-subtitle`, `accessible-role: button`, label title, description; bulbs row `Bulbs { count: 12; lit: bulbs; size: small; described: true; visible: bulbs > 0 }` positioned at y `Size.poster-grid-height + Space.poster-texts-height + Space.card-bulbs-gap`; all text inside role none; clickable area includes bulbs.
+- [x] `TitleListRow` (inherits `Control`): properties `title, genres, year, length, score, state: TitleListState (enum from bridge or component enum), lit: int, description, source, placeholder`; height `Size.title-row-height` (92), padding top/bottom `Space.card-gap` (10), left/right `Space.list-inset` (12), gap `Space.list-gap` (20); hover fill `Palette.surface-hover-row`; ring radius `Radius.field` around full row; artwork 48 × 72 `Radius.list-poster`; title `Type.button`, genres `Type.card-subtitle`; columns `Type.list-meta` widths 120/120 and `Type.list-score` width 72; status width 150: in-progress → `Bulbs { count: 12; lit; size: small; described: true }`, unwatched → one small lit bulb + `Strings.state-unwatched` (`Type.card-subtitle`, `text-secondary`, gap `Size.list-status-gap`), watched → `Strings.state-watched`; list-state loading → empty status. Accessible role `list-item`, label title, description. All inner labels role none.
+- [x] `LinkButton` (inherits `Control`): `text`, `accessible-role: button`, label text, `Type.button-small` accent colour, no fill, ring radius `Radius.badge` (or pill around text), hover no colour change unless spec says; used for Clear filters.
+- [x] `SortButton` (inherits `Control`): properties `text`, `description`; pill height `Size.button-height-small` (38), `surface-control`, hairline, insets `Space.select-inset-start/end`, spacing `Space.button-gap-small` (8), `Type.control` text, `Icons.caret-down-bold` (`Size.icon-caret` 13, `text-secondary`), role `combobox`, label text, description; `clicked` is raised to parent (the screen opens the menu with its anchor).
+- [x] No literals outside theme; no user-visible text literals (all text from properties/Strings).
 **Tests:** `cargo test -p koma-ui --test theme`, `cargo xtask lint-tokens`, `cargo check -p koma-ui` (compiles Slint). Component behaviour is tested headlessly in Task 8.
-- [ ] **Verify:** above commands.
-- [ ] **Commit:** `feat(ui): add poster and title row cards` (40 chars)
+- [x] **Verify:** above commands.
+- [x] **Commit:** `feat(ui): add poster and title row cards` (40 chars)
   - add poster card, title list row, link and sort button components
   - hide described bulbs from accessibility and mark view toggles
 - **Expected mutants:** 0.
@@ -303,7 +303,7 @@ Methods:
 ### Task 7: `TitlesScreen`, `TitlesBridge`, `Screen` and Strings Wiring (`koma-ui`)
 **Files:** new `crates/koma-ui/ui/pages/titles.slint`; edits `crates/koma-ui/ui/pages/bridge.slint`, `ui/pages/screen.slint`, `ui/app.slint`, `ui/strings.slint`, `crates/koma-ui/src/bind.rs` (`show_strings` for new static props if not complete)
 
-- [ ] `pages/bridge.slint`: add `import { Place } from "../overlays/bridge.slint";`; enums `TitleKindUi { films, shows }` and `TitleStateUi { loading, unwatched, inProgress, watched }`; struct
+- [x] `pages/bridge.slint`: add `import { Place } from "../overlays/bridge.slint";`; enums `TitleKindUi { films, shows }` and `TitleStateUi { loading, unwatched, inProgress, watched }`; struct
 ```slint
 export struct TitleCardCell {
     title: string, line: string, genres: string, year: string, length: string, score: string,
@@ -323,15 +323,15 @@ export global TitlesBridge {
 }
 ```
 (Keep existing `TitleCell { title, year }` for the folder rows in 8a; 8b Task 11 replaces it with `TitleCardCell` and removes the old struct.)
-- [ ] `pages/titles.slint`: `TitlesScreen` inherits `VerticalLayout`; props `scope: int`, `viewport: length`, `films: bool`, `state: TitlesState`; page-bottom padding `Space.page-bottom`; header as described (title `Strings.tab-films/tab-shows` upper-case `Type.page-title`; count `Type.meta` bottom-padded `Space.card-gap`; tools horizontally right: `SortButton` with `text: state.sort-label`, `description: Strings.sort-description`, anchor from its absolute position/width/height passed to `TitlesBridge.open-sort(scope, kind, …)`; two `RoundButton kind: detail` grid/list with `Strings.view-grid/list`, icons `squares-four/list`, `lit: state.grid` / `!state.grid`, `checkable: true`, nodes `"grid-view"`/`"list-view"`, click → `TitlesBridge.chosen`).
+- [x] `pages/titles.slint`: `TitlesScreen` inherits `VerticalLayout`; props `scope: int`, `viewport: length`, `films: bool`, `state: TitlesState`; page-bottom padding `Space.page-bottom`; header as described (title `Strings.tab-films/tab-shows` upper-case `Type.page-title`; count `Type.meta` bottom-padded `Space.card-gap`; tools horizontally right: `SortButton` with `text: state.sort-label`, `description: Strings.sort-description`, anchor from its absolute position/width/height passed to `TitlesBridge.open-sort(scope, kind, …)`; two `RoundButton kind: detail` grid/list with `Strings.view-grid/list`, icons `squares-four/list`, `lit: state.grid` / `!state.grid`, `checkable: true`, nodes `"grid-view"`/`"list-view"`, click → `TitlesBridge.chosen`).
   - Note area for `state.note` using `Space.note-top`, page inset, heading `Type.section` when non-empty, body `Type.body` width `Size.note-width` wrap, `LinkButton` node `"clear-filters"` when `note-clear-filters`, `Button kind primary` icon `Icons.plus` text `Strings.files-add` node `"add-files"` when `note-add-files`; padding top `Space.note-actions-top`.
   - Grid when `state.grid && state.total > 0`: wrapper `padding-top: Space.grid-top`; `grid := Grid { scope; node: "titles"; count: state.total; viewport: root.viewport; cell-width: Size.poster-grid-width; cell-height: Size.poster-grid-height + Size.poster-texts-height; for index[i] in grid.cells: PosterCard { … x: grid.cell-x(index); y: grid.cell-y(index); width: Size.poster-grid-width; height: Size.poster-grid-height + Size.poster-texts-height + Space.card-bulbs-gap + Size.bulb-small; scope; node: grid.id(index); title: cell.title; …; click → chosen } }`; local `property <Span> grid-span: grid.span; changed grid-span => TitlesBridge.visible(root.scope, kind, root.grid-span.first, root.grid-span.end)`; cell = `root.state.cells[i]` (bind model of same length/order; add a guard/test for out-of-range default).
   - List when `!state.grid && state.total > 0`: wrapper `padding-top: Space.list-top`; `rows := Rows { scope; node: "titles"; count: state.total; viewport: root.viewport; cell-height: Size.title-row-height; for index[i] in rows.cells: TitleListRow { x: rows.cell-x(index); y: rows.cell-y(index); width: rows.cell-width; height: Size.title-row-height; … } }`; local `list-span` changed handler calls `visible`.
   - Both share node `"titles"` so the focus list index survives the view toggle; nodes `grid-view`, `list-view`, `sort`, `clear-filters`, `add-files` are not numeric and do not clash with `titles/N` (README invariant).
-- [ ] `pages/screen.slint`: for `PageKind.films` and `PageKind.shows` render `TitlesScreen { scope: page.scope; viewport: root.viewport; films: page.kind == PageKind.films; state: page.kind == PageKind.films ? TitlesBridge.films : TitlesBridge.shows }`.
-- [ ] `app.slint`: export `TitleCardCell`, `TitleKindUi`, `TitleStateUi`, `TitlesBridge`, `TitlesState`; `strings.slint`: all new static properties in the exact FTL order (if not already done in Task 3); `show_strings` sets all.
-- [ ] **Verify:** `cargo check -p koma-ui`; `cargo test -p koma-ui-model strings`; `cargo xtask lint-tokens`; `cargo xtask check-docs`.
-- [ ] **Commit:** `feat(ui): add titles screen and bridge` (38 chars)
+- [x] `pages/screen.slint`: for `PageKind.films` and `PageKind.shows` render `TitlesScreen { scope: page.scope; viewport: root.viewport; films: page.kind == PageKind.films; state: page.kind == PageKind.films ? TitlesBridge.films : TitlesBridge.shows }`.
+- [x] `app.slint`: export `TitleCardCell`, `TitleKindUi`, `TitleStateUi`, `TitlesBridge`, `TitlesState`; `strings.slint`: all new static properties in the exact FTL order (if not already done in Task 3); `show_strings` sets all.
+- [x] **Verify:** `cargo check -p koma-ui`; `cargo test -p koma-ui-model strings`; `cargo xtask lint-tokens`; `cargo xtask check-docs`.
+- [x] **Commit:** `feat(ui): add titles screen and bridge` (38 chars)
   - add TitlesBridge state, callbacks and the titles screen
   - route Films and Shows pages through the new screen
 - **Expected mutants:** 0 (Slint files and static strings; Rust `show_strings` lines were counted in Task 3).
@@ -339,7 +339,7 @@ export global TitlesBridge {
 ### Task 8: Bind Adapters, Gallery, Fixtures and Headless Tests (`koma-ui`)
 **Files:** new `crates/koma-ui/src/bind/titles.rs`; edits `crates/koma-ui/src/bind.rs`, `src/lib.rs`; `crates/koma-ui/examples/gallery.slint`, `gallery.rs`; `crates/koma-ui/tests/test-window.slint`; `crates/koma-ui/src/bind/tests.rs` and new `crates/koma-ui/src/bind/tests/titles.rs`; updates to existing `bind/tests/{shell,shelf,pointer,files}.rs` where the `Screen`/fixture changes touch them
 
-- [ ] `bind/titles.rs`:
+- [x] `bind/titles.rs`:
 ```rust
 pub(super) struct Titles {
     films: TitleModel,
@@ -358,9 +358,9 @@ impl Bridge {
   - `clear_titles`: empty the cells model/state for a kind and drop requests; `clear_pictures`: clear folder model by scope (if present) or titles by kind if `titles` is `Some`.
   - `Bridge` fields: `titles: Titles`; `show_pages` retains/clears folder models only for scopes still in `views()` as now (`bind.rs:470-490`); titles state is cleared by app `PageGone` action, not by `show_pages` (avoid clearing a newly opened same-kind page while an old one fades).
   - `lib.rs`: re-export `titles` from `koma-ui-model`.
-- [ ] `test-window.slint`: prevent the production `Screen` from rendering `TitlesScreen` over `TestPage`'s fixture grids for `PageKind.films/shows` (e.g. show `Screen` only for the other kinds or add a fixture page kind); export new bridge types; add a `TitlesPage` fixture (or use a dedicated test window page) showing the real `TitlesScreen` with a fake `TitlesState` for layout/focus tests. Existing `shell.rs`/`pointer.rs` fixture tests keep their own grids and node names (`films/N`) unchanged.
-- [ ] `gallery.slint`/`gallery.rs`: add a `TitlesScreen` demo (grid, list, sort menu dummy/real overlay, loading, empty, no matches) with generated placeholder colours and sample `Image`s and callback logging for `open-sort`/`chosen`/`visible`; keep existing posters shelf and frame-measure scenes working (check `crates/koma-ui/examples/gallery/measure.rs` references before changing `FilmsPage`).
-- [ ] `bind/tests/titles.rs` headless tests with `Stage` / mock clock:
+- [x] `test-window.slint`: prevent the production `Screen` from rendering `TitlesScreen` over `TestPage`'s fixture grids for `PageKind.films/shows` (e.g. show `Screen` only for the other kinds or add a fixture page kind); export new bridge types; add a `TitlesPage` fixture (or use a dedicated test window page) showing the real `TitlesScreen` with a fake `TitlesState` for layout/focus tests. Existing `shell.rs`/`pointer.rs` fixture tests keep their own grids and node names (`films/N`) unchanged.
+- [x] `gallery.slint`/`gallery.rs`: add a `TitlesScreen` demo (grid, list, sort menu dummy/real overlay, loading, empty, no matches) with generated placeholder colours and sample `Image`s and callback logging for `open-sort`/`chosen`/`visible`; keep existing posters shelf and frame-measure scenes working (check `crates/koma-ui/examples/gallery/measure.rs` references before changing `FilmsPage`).
+- [x] `bind/tests/titles.rs` headless tests with `Stage` / mock clock:
   - virtualisation: 10,000 ids, grid creates only the span rows (`cells` length = span length, model row count matches, only visible span nodes exist), scrolling down/up changes `visible` callbacks with clamped ranges, columns at 960 and wider window (4 and 7 columns), `state.cells` and `grid.cells` ordering/indices agree, no off-span cards requested.
   - layout: poster art 168 × 252, card control 315, grid pitch 302 + 30 gap, title/line positions; list row height 92, 48 × 72 art, column labels/values; 0 seasons show shows episodes; unknown fields blank.
   - header: titles `FILMS`/`SHOWS`; count text; sort button label/description; grid/list button labels, checked/lit state, node callbacks; tooltips.
@@ -370,8 +370,8 @@ impl Bridge {
   - accessibility: roles/labels/descriptions for card, row, buttons, link; no duplicate progress indicator labels (Bulbs described true); keyboard focus ring geometry for poster art only and whole list row.
   - reduced motion: `set_motion_preference`/`Motion.reduced`: lift and artwork opacity change without animation (assert value only; existing theme tests cover token values).
   - existing tests: update `bind/tests/files.rs` only if `Screen`/fixture changed; `shell.rs`/`shelf.rs`/`pointer.rs` still pass.
-- [ ] **Verify:** `cargo test -p koma-ui-model`, `cargo test -p koma-ui` (includes headless), `cargo xtask lint-tokens`, `cargo xtask check-docs`; `cargo run -p koma-ui --example gallery` by hand (compare Films/Shows grid, list, sort menu, states at 960 px and wider; reduced motion via Settings mock toggle).
-- [ ] **Commit:** `feat(ui): bind titles page to its models` (42 chars)
+- [x] **Verify:** `cargo test -p koma-ui-model`, `cargo test -p koma-ui` (includes headless), `cargo xtask lint-tokens`, `cargo xtask check-docs`; `cargo run -p koma-ui --example gallery` by hand (compare Films/Shows grid, list, sort menu, states at 960 px and wider; reduced motion via Settings mock toggle).
+- [x] **Commit:** `feat(ui): bind titles page to its models` (42 chars)
   - bind titles state, cells, pictures and callbacks to Slint
   - test grid and row virtualisation, focus, menus and empty states
   - add the titles demo to the gallery and fixture window
@@ -380,14 +380,21 @@ impl Bridge {
 ### Task 9: Documents and Gate of 8a
 **Files:** `crates/koma-ui-model/README.md`, `crates/koma-ui/README.md`, `docs/architecture/overview.md`, `docs/progress.md`, this plan (checkboxes are ticked only as tasks are completed)
 
-- [ ] Document in `koma-ui-model/README.md`: `titles` module, `data` types, request protocol, `CARD_CACHE`, D1–D8/D11–D12 rules in brief; in `koma-ui/README.md`: new components, `TitlesScreen`/`TitlesBridge`, bind methods, icons and tokens; `docs/architecture/overview.md` if it lists the interface modules/components (add `titles`).
-- [ ] `docs/progress.md`: record 8a in flight/done; note that Films/Shows tabs are not wired until 8b (so the app shows the bridge's empty state), and record the deferred activation finding (D2) and the thousands-separator decision deferred again (pull request 8 does not add it).
-- [ ] Check `cargo mutants --list --in-diff` against the estimate; if 8a is over 200 or the Windows shard risks 900 s, split at the model/UI boundary (Tasks 1–4 vs 5–9) and record it in the plan update.
-- [ ] **Verify:** `cargo fmt --check`; `cargo clippy --workspace --all-targets --all-features`; `cargo test -p koma-ui-model`; `cargo test -p koma-ui`; `cargo xtask lint-tokens`; `cargo xtask check-docs`; `cargo xtask ci --base origin/main`; `cargo xtask windows --base origin/main` (after `cargo xtask cross-setup` as needed); `cargo xtask macos`; `cargo mutants --list --in-diff`. Report actual outputs.
-- [ ] **Commit:** `docs(ui): document titles view-model and gate` (45 chars)
+- [x] Document in `koma-ui-model/README.md`: `titles` module, `data` types, request protocol, `CARD_CACHE`, D1–D8/D11–D12 rules in brief; in `koma-ui/README.md`: new components, `TitlesScreen`/`TitlesBridge`, bind methods, icons and tokens; `docs/architecture/overview.md` if it lists the interface modules/components (add `titles`).
+- [x] `docs/progress.md`: record 8a in flight/done; note that Films/Shows tabs are not wired until 8b (so the app shows the bridge's empty state), and record the deferred activation finding (D2) and the thousands-separator decision deferred again (pull request 8 does not add it).
+- [x] Check `cargo mutants --list --in-diff` against the estimate; if 8a is over 200 or the Windows shard risks 900 s, split at the model/UI boundary (Tasks 1–4 vs 5–9) and record it in the plan update.
+- [x] **Verify:** `cargo fmt --check`; `cargo clippy --workspace --all-targets --all-features`; `cargo test -p koma-ui-model`; `cargo test -p koma-ui`; `cargo xtask lint-tokens`; `cargo xtask check-docs`; `cargo xtask ci --base origin/main`; `cargo xtask windows --base origin/main` (after `cargo xtask cross-setup` as needed); `cargo xtask macos`; `cargo mutants --list --in-diff`. Report actual outputs.
+- [x] **Commit:** `docs(ui): document titles view-model and gate` (45 chars)
   - document titles view-model, screen, bridge and tokens
   - record unwired tabs and deferred activation finding in progress
 - **Expected mutants:** 2 (documentation, test and string-parity edits; the table reserves 4 as slack).
+
+## Changed while building (8a)
+- `count_label` takes no order parameter: `(kind, count, show, genre, strings)`, since the count line shows only filters.
+- `TitlesPage` exposes `visit_number() -> u64` as the getter and `visit(&mut self, visit)` as the setter (the earlier `visit() -> u64` name was stale).
+- Task 7: `TitleListState` is a component-local enum in `title-row.slint` (mapped from `TitleStateUi` in `titles.slint`), not exported from `bridge.slint`; `TitlesGrid` and `TitlesRows` subclass `Grid` and `Rows` and defer the first span report with a 0 ms `Timer`; `TitlesScreen` has an explicit `empty-cell` fallback (loading state, velvet placeholder) for out-of-range cell indices.
+- Task 8: `TitleKind` is re-exported from `koma-ui-model::titles` (and `koma-ui::titles`); `Bridge` stores `RefCell<Titles>`; `show_titles` is a public generic wrapper delegating to the private dyn helper `show_titles_in`; `clear_pictures(scope, Some(kind))` calls `clear_titles(kind)` (resetting the tab to the default "Looking…" state) while `None` drops the folder model by scope; `apply_pictures` matches rows by shared `(key, size)` so titles sharing a poster key all receive the picture; the test window has a `titles-screen` fixture property and `TitlesFallbackProbe`; the gallery demo lives in `examples/gallery/titles.rs` with `titles-grid`, `titles-list`, `titles-loading`, `titles-empty` and `titles-no-matches`.
+- Tests and mutants: `cargo test -p koma-ui-model` 381 passed; `cargo test -p koma-ui` 276 lib + 4 `sheets` + 20 `theme` passed; coverage 100 %. `cargo mutants --list --in-diff` lists 210 mutants (198 in `koma-ui-model`: 193 `titles.rs` and 5 `data.rs`; 12 in `koma-ui` bind). That is 10 over 8a's 200 target but under the combined 300 budget, so no further split was made; 8b watches the 90 remaining.
 
 ---
 
@@ -479,7 +486,7 @@ ForgetPictures { scope: Scope, clear_titles: Option<TitleKind> },
   - For folder/library/files existing; set `titles_scope = None` when current is not a Titles tab (so stale callbacks ignored); update `active_page` logic (current code returns early if `active_page == Some(current)`). When `library_changed` `re_show_active` called while already on page, handle separately.
 - [ ] `re_show_active(&mut self, shell, out)` (change `&self`→`&mut self`; update calls in `on_updates:368`, `on_tick:585` and tests): for `Route::Tab(Films|Shows)`: `page.refresh()`, push `Show(TitlesList…)`, `Show(TitlesGenres…)`, `RenderTitles`, `Want(page.wanted())`; if sort menu open for this page, `shell.refresh_menu(menu, page.menu_items(strings))` requires strings: `re_show_active` may need `strings: &Strings` param (update `on_updates`/`on_tick`/`refresh` callers/tests) or skip menu refresh on library change until next open; simpler pass strings when available (`on_updates` has strings; `on_tick` has strings). Update signatures and tests. For folder/library/files unchanged.
 - [ ] `on_updates` (`275-378`): before library_changed, accept `updates.titles_list`, `updates.titles_genres`, `updates.titles_cards`:
-  - Determine the active kind/scope from `shell.pages()`/`self.titles_scope`; for each accepted page data (`page.list(data)`/`genres(data)`/`cards(data)`), if accepted and active for that kind: if `page.needs_cards()` returns a request, push `Show(View::TitlesCards { kind, request, ids }, page.visit())`; push `RenderTitles`; push `Want { page: scope.0 as u64, requests: page.wanted() }`; push `RaiseVisible` with the visible ids when they differ from `last_raised`; update `picture_pages` for the active page scope.
+  - Determine the active kind/scope from `shell.pages()`/`self.titles_scope`; for each accepted page data (`page.list(data)`/`genres(data)`/`cards(data)`), if accepted and active for that kind: if `page.needs_cards()` returns a request, push `Show(View::TitlesCards { kind, request, ids }, page.visit_number())`; push `RenderTitles`; push `Want { page: scope.0 as u64, requests: page.wanted() }`; push `RaiseVisible` with the visible ids when they differ from `last_raised`; update `picture_pages` for the active page scope.
   - `library_changed` (existing `refresh.mark(now)`): if throttled, `on_tick` calls re_show when due; when `re_show_active` runs on a titles page refresh as above; tests for throttle with titles.
   - Folder `updates.folder` etc unchanged except `FolderData.titles` type.
 - [ ] `on_titles_visible(scope, kind, first, end, shell, now)` (public for window): ignore unless `titles_scope == Some((scope,kind))`; `let change = page.visible(first,end)`; push `Show(TitlesCards…)` if `change.cards` Some; push `RenderTitles`; push `Want { page: scope.0 as u64, requests: page.wanted() }`; if `change.items` differs from last raised for kind, push `RaiseVisible(change.items.clone())`.

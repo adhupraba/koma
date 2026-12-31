@@ -4,13 +4,14 @@ Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgp
 the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)), the components and overlays, and the
 bridge to the plain Rust modules of [`koma-ui-model`](../koma-ui-model/README.md) that decide what the shell does
 ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell around the screens is there
-(top bar, page host, lists, splash), and of the screens the Files, folder, Library and Settings pages plus the Add files
-sheet; the others follow in step 11.
+(top bar, page host, lists, splash), and of the screens the Files, folder, Library, Settings, Films and Shows pages plus
+the Add files sheet; the others follow in step 11. The Films and Shows screens are built in Slint and the bridge but are
+not wired into `koma-app` until step 11 pull request 8b.
 `examples/gallery.rs` shows everything with made-up content.
 
 ## Public API
 The Rust modules without Slint types (`focus`, `nav`, `pages`, `overlay`, `input`, `scroll`, `chrome`, `files`,
-`library`, `add_files`, `settings`, `restore`, `confirm`, `notice`, `data`, `strings` and `shell`) are in [`koma-ui-model`](../koma-ui-model/README.md)
+`library`, `add_files`, `settings`, `restore`, `confirm`, `notice`, `data`, `strings`, `titles` and `shell`) are in [`koma-ui-model`](../koma-ui-model/README.md)
 ([ADR-0075](../../docs/adr/0075-interface-logic-without-slint.md)). This crate re-exports them under the same names, so
 `koma_ui::shell` is `koma_ui_model::shell`.
 
@@ -20,7 +21,12 @@ With Slint types:
   `show_confirm` fills `ConfirmBridge`. Both sheets report their buttons through `acted` of their global. `show_files`
   and `show_folder` draw a view-model on the page with that focus scope; what is chosen there arrives at
   `FilesBridge.chosen`. `show_library`, `show_add_files` and `show_settings` fill `LibraryBridge`, `AddFilesBridge` and
-  `SettingsBridge`.
+  `SettingsBridge`. `show_titles` fills one tab's `TitlesState` and `TitleCardCell` rows from a `TitlesPage`, taking an
+  image resolver `Fn(&PictureRequest) -> Option<slint::Image>` (it never asks the pictures service itself) and keeping
+  existing rows by identity. `apply_pictures` puts arrived pictures into rows matching a `PictureRequest` by `(key, size)`
+  so titles sharing a poster key all receive it, leaving other fields and unmatched rows alone; `clear_titles` resets a
+  tab to its default "Looking…" state and `clear_pictures(scope, titles)` drops a folder page's model by scope or, when
+  `titles` is `Some(kind)`, clears that tab.
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
@@ -31,13 +37,23 @@ Slint:
   what only keeps presses from what is below it, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
   `CheckBox`, `Slider`, `Field`, `Select`, `Card` (a picture with two lines, all of it one
-  button; the ring goes around the picture, `lifts` is for posters, and children lie on the picture), `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
-  `Tile` and `ListRow` (of the Files and folder pages), `TooltipArea` (gives a control a tooltip),
-  `ScrollArea` (clips and scrolls, for pages, sheets and menus, with a bar that can be dragged).
+  button; the ring goes around the picture, `lifts` is for posters, and children lie on the picture), `PosterCard`
+  (168 × 252 poster, title, line and a 12-bulb progress row in the grid gap, with the corner bulb for unwatched and
+  the focus ring around the artwork only), `TitleListRow` and its local `TitleListState` enum (`loading`, `unwatched`,
+  `inProgress`, `watched`; 48 × 72 poster, title, genres, year, length, score, status and a ring around the whole row),
+  `LinkButton` (accent text button, e.g. Clear filters), `SortButton` (combobox pill showing the sort and filters),
+  `Artwork`, `Bulb`, `Bulbs` (`described` hides the progress role when a card or row speaks it), `Spinner`, `Glass`,
+  `Icon`, `Label`, `FocusRing`, `Tile` and `ListRow` (of the Files and folder pages), `TooltipArea` (gives a control a
+  tooltip), `ScrollArea` (clips and scrolls, for pages, sheets and menus, with a bar that can be dragged).
 - `ui/overlays/` — `AddFilesSheet`, `ConfirmSheet` and `NoticeSheet` (each a `Sheet` with its words or form), `Dialogs`, `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
-- `ui/pages/` — `Screen`, the content of a page by its kind, with `FilesScreen`, `FolderScreen`, `LibraryScreen`, `SettingsScreen`, `FilesBridge`, `LibraryBridge` and `SettingsBridge`.
+- `ui/pages/` — `Screen`, the content of a page by its kind, with `FilesScreen`, `FolderScreen`, `LibraryScreen`, `SettingsScreen`, `TitlesScreen`,
+  `FilesBridge`, `LibraryBridge`, `SettingsBridge` and `TitlesBridge`; `TitlesBridge` carries `TitlesState`, `TitleCardCell`,
+  `TitleKindUi`, `TitleStateUi` and the `open-sort`, `chosen` and `visible` callbacks. `TitlesScreen` renders the films
+  or shows header, note states, `Grid` of `PosterCard`s or `Rows` of `TitleListRow`s; the `TitlesGrid`/`TitlesRows`
+  subclasses report their first span after a 0 ms timer and then on each change, and cells outside the model use an
+  explicit `empty-cell` fallback (loading state, velvet placeholder).
 - `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`,
   `Rows` and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
   `ListBridge` and `WindowBridge` (order and style of the window buttons, the window's state, and the space that a row at the
@@ -62,7 +78,13 @@ prefix its global already says (`type-body` is `Type.body`, `motion-nav` is `Mot
 Where the catalogue gives a range, there is one token per element with the mock-up's value: `surface-hover-*` and
 `glow-*`.
 
-- `Icons` — the icon images, and `named` for the icon of a menu line.
+- `Icons` — the icon images, and `named` for the icon of a menu line (including `funnel` and `tag`).
+
+Title cards and lists add `Space.card-bulbs-gap`, `Space.bulb-corner-inset`, `Space.list-top`,
+`Size.bulb-corner-ring`, `Size.list-status-gap`, `Size.title-row-height`, `Size.list-poster-width`,
+`Size.list-poster-height`, `Size.poster-texts-height`, `Size.title-list-year`, `Size.title-list-length`,
+`Size.title-list-score`, `Size.title-list-status`, `Radius.list-poster`, `Type.list-meta`, `Type.list-score`,
+`Palette.corner-bulb-ring` and `Elevation.glow-corner`.
 
 ## Fonts and icons
 `assets/` holds the files with their licences ([ADR-0017](../../docs/adr/0017-fonts-and-icons.md),
@@ -85,6 +107,13 @@ icons of the Files and folder pages were fetched on 2026-12-30, `squares-four.sv
 ## Invariants
 - Each message of `koma-ui-model`'s `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order
   (tested there).
+- `TitlesGrid` and `TitlesRows` report their first visible span only after a 0 ms `Timer`, so the pre-layout span is
+  not sent; later changes report from the `changed` handler. A cell index past the end of `state.cells` uses
+  `TitlesScreen.empty-cell` (loading state, velvet placeholder), never an uninitialised row.
+- `TitlesBridge` defaults both tabs to the loading state ("Looking…"); before Rust sets them the Films and Shows pages
+  show that note only.
+- `Bulbs` with `described: true` adds no progress-indicator role or label of its own, because the card or row's
+  accessible description carries the state.
 - In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`).
 - An opener has the focus before its layer opens: `Control` focuses itself before `clicked`.
 - A folder page is shown (`show_folder`) as soon as it is open, also while nothing is known: a page without an element
@@ -236,7 +265,9 @@ icons of the Files and folder pages were fetched on 2026-12-30, `squares-four.sv
 
 ## How to test
 `cargo test -p koma-ui`: headless, with Slint's testing backend and mocked time; it opens no window and needs no GPU.
-`tests/sheets.rs` uses the interface's own window, for what `ui/app.slint` alone does.
+`cargo test -p koma-ui-model` covers the pure `titles` view-model and data types. The titles bind tests live in
+`src/bind/tests/titles.rs` and use the real `TitlesScreen` through the `titles-screen` property of `tests/test-window.slint`
+(the `TitlesFallbackProbe` window checks the `empty-cell` fallback). `tests/sheets.rs` uses the interface's own window, for what `ui/app.slint` alone does.
 The logic has its own tests (`cargo test -p koma-ui-model`); they do not run for `-p koma-ui`.
 `build.rs` also compiles two files that only the tests use, because Rust reaches Slint globals through a component:
 `tests/test-window.slint`, whose `AppWindow` takes the place of the real one in the unit tests, and
@@ -245,8 +276,9 @@ those of an element in `tests/test-window.slint` that has them as properties: th
 square element is square and that a close button keeps its fill under the pointer. The rest of the look (glass, shadows, that
 the bulbs of the spinner do not glow, text as drawn) is checked by eye in the
 gallery: `cargo run -p koma-ui --example gallery` opens a normal window. The buttons on its Home page open the Files and
-folder pages in each state. Its Films page has 10,000 items, and its Shows page
-has all controls and the switches for reduced motion, the pseudo-locale and the flat window buttons of Windows. On Linux it
+folder pages in each state. Its Films page has 10,000 items and the title-screen demos (grid, list, loading, empty, no
+matches) with a live sort menu, and its Shows page has all controls and the switches for reduced motion, the
+pseudo-locale and the flat window buttons of Windows. On Linux it
 follows the desktop's button order and reduced motion. It includes `src/bind.rs` as a module of its own,
 because its window is another Slint component than the interface's. It was compared with the mock-up on Linux on 2026-12-23, at
 960 × 600, 1440 × 900 and 1920 × 1080. With `-- --measure` it plays scrolling, pages, sheets and menus and prints how long the
