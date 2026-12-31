@@ -140,6 +140,10 @@ jobs:
           CARGO_INCREMENTAL: "1"
           JOB: ${{ matrix.job }}
           NO_MUTANTS: ${{ endsWith(matrix.label, '-arm64') }}
+          # Microsoft link.exe on Windows arm64 pads three bytes between `.lprfn$A` and `.lprfn$M`, blanking
+          # profraw symbol names (LLVM #243922, rust#150123, cargo-llvm-cov#436; checked 2026-12-31). rust-lld
+          # links readable coverage profiles; x86_64 and Linux arm64 keep the default linker (ADR-0077, V-138).
+          RUSTFLAGS: ${{ runner.os == 'Windows' && endsWith(matrix.label, '-arm64') && '-C linker=rust-lld' || '' }}
         run: |
           # The tests write many small databases. On Windows they take four to nine times longer in the default temporary
           # folder on C: than on D:, where the checkout is (measured 2026-12-30, docs/progress.md).
