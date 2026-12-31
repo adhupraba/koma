@@ -237,8 +237,12 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 .lib-head h1{font:900 96px/1 var(--display);line-height:calc(var(--nlh-d) * .71);text-transform:uppercase}
 .lib-head .count{font:500 15px var(--ui);color:var(--dust);padding-bottom:10px}
 .lib-tools{display:flex;align-items:center;gap:10px;margin-left:auto;padding-bottom:4px}
+/* UI spec §2.2 (D6): Slint's Grid uses one cell height (252 poster + 50 texts = 302 px, row gap 30 px) and a
+   315 px card control, so in-progress bulbs sit inside the gap. These flex rows grow by the 13 px bulb row
+   only in rows with in-progress cards; visually the same at rest and in progress. */
 .grid{display:flex;flex-wrap:wrap;align-items:flex-start;gap:30px 24px;padding:32px 48px 72px}
 .list{padding:24px 48px 72px}
+/* A poster card rings only its artwork (above); a list row uses the default :focus-visible ring around the whole row. */
 .list-row{width:100%;display:flex;align-items:center;gap:20px;padding:10px 12px;border-radius:var(--r-field);text-align:left;transition:background-color var(--t-hover) var(--ease-out)}
 .list-row:hover{background:rgba(244,233,216,.05)}
 .list-row .art{width:48px;height:72px;border-radius:3px;flex:none}

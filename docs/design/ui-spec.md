@@ -80,16 +80,72 @@
 Koma finds the films and shows in it and brings their artwork and details here.", primary **Add files**.
 
 ### 2.2 Films and Shows
-- Header: page title (`type-page-title`), count with active filters ("20 films, western"), and on the right a
-  segmented control **All | Synced**, a sort button showing the current sort, and grid/list round buttons.
-- **Sort menu:** Recently added, Title, Year, Rating, Length (ticked), then **Show ›** (All, Unwatched,
-  In progress) and **Genre ›** (Any genre and each genre).
-- **Grid:** posters 168 × 252 that wrap to the window width; title, year or "2 seasons"; 12 progress bulbs for
-  titles in progress; unwatched corner bulb.
-- **List:** rows with a 48 × 72 poster, title and genres, year, length, TMDB score, and progress bulbs,
-  "Unwatched" with one lit bulb, or "Watched".
-- **Empty:** "Nothing synced yet: films you sync from a media server for offline viewing appear here." or
-  "No matches" with **Clear filters**.
+- **Phase 1:** the header has **no All | Synced control** and there is no "Nothing synced yet" text (§1);
+  the sort button and the grid/list buttons stay. Choosing a card or row does nothing until the detail pages
+  exist (pull request 13); the card still takes focus, shows its hover lift and its focus ring, and the item
+  menu (right-click, Menu key, Shift+F10) also does nothing yet **[Call]**.
+- **Header:** page title (`type-page-title`), count with active filters, and on the right the **All | Synced**
+  segmented control (finished product; hidden in phase 1, §1), the sort button and grid/list round buttons.
+  The count is one Fluent plural message per kind (`titles-count-films`, `titles-count-shows`, or the
+  filtered forms `titles-count-films-filtered`, `titles-count-shows-filtered` with `$filters` joined through
+  `titles-filters-join`); the noun, plural form, comma and word order live in Fluent and are never
+  concatenated in code. The active filters are listed in the order Genre, then Show ("western, unwatched")
+  **[Call]**. In the count the Show filter takes its lowercase Fluent labels (`count-unwatched`,
+  `count-in-progress`) and a genre is lowercased with Unicode lowercase, as the mock-up shows ("20 films,
+  western"); only the filter labels are lowercased, never the sentence around them. The sort button shows the
+  current sort followed by the active filters with the menu's capitalisation and the genre as stored:
+  "Recently added", "Recently added, Western, Unwatched". Sort, filter and grid/list mode are kept per tab
+  (Films and Shows separately) in memory for the session; nothing is written to `user.db` **[Call]**.
+- **Sort menu:** Recently added (ticked by default), Title, Year, Rating, Length, then **Show ›** (All,
+  Unwatched, In progress) and **Genre ›** (Any genre and each genre). Choosing an order keeps the menu open,
+  moves the tick and keeps the focus; choosing a Show or Genre choice closes the menu (§4). Orders:
+  **Length** puts the longest first; shows are ordered by seasons, then episodes, most first; titles without
+  a length come last. **Rating** puts the highest first, then by title; titles without a rating come last.
+- **Grid:** poster cards 168 × 252 that wrap to the window width; each card shows the title and a subtitle:
+  a film's year, or an empty line when the year is unknown; a show's "2 seasons" when it has seasons, or
+  "8 episodes" (`N episode(s)`, including "0 episodes") when `seasons` is 0 (specials only). Titles in
+  progress show 12 progress bulbs under the texts; the number lit is `clamp(round(12 × position / length),
+  1..=12)` for a film (1 when the length is missing or zero) and `clamp(round(12 × watched / episodes),
+  1..=12)` for a show (1 when there are no episodes or none were watched); `round` is half away from zero
+  in integer arithmetic. An unwatched card shows the 9 px corner bulb and no progress bulbs; a watched card
+  shows neither; an in-progress card shows the 12 bulbs and no corner bulb. The grid pitch is uniform: a
+  cell is 252 + 50 = 302 px high (poster and two text lines), rows are 30 px apart (`grid-row-gap`), and the
+  in-progress bulbs sit 8 px under the texts in that gap (5 px bulbs). The card's control is 315 px high so
+  the whole card including its bulbs is clickable and focusable, while rows keep the 302 px pitch (`Grid`
+  has one cell height) **[Call]**. Unknown year or subtitle is blank.
+- **List:** rows with a 48 × 72 poster, title and genres, year, length, score and status. Title uses
+  `Type.button` and genres `Type.card-subtitle`; columns are year (120 px), length (120 px), score (72 px,
+  `Type.list-score`) and status (150 px). A film's length is `Xh YYm` with the minutes zero-padded and
+  rounded to the nearest minute ("0h 45m" under an hour); a show shows its subtitle ("2 seasons" or its
+  episodes) in the length column. Score is `NN%` from `rating_tenths`. Genres are joined with `", "` (no
+  locale list separator exists in phase 1). Unknown year, length, score and genres are blank. In progress
+  shows the 12 progress bulbs only; unwatched shows one lit bulb and "Unwatched"; watched shows "Watched"
+  with no bulbs. A poster card rings only its artwork on focus; a list row rings the whole row.
+- **Looking:** "Looking…" (`titles-looking`) in the note area only while no list has been loaded yet for
+  that tab; the header keeps its title and controls and shows no count. Once a list exists, sorting,
+  filtering, refresh and library-change reads keep the previous grid or list and count visible until the new
+  answer arrives.
+- **Empty library:** when the library has no films (or no shows): heading "No films yet" or "No shows yet"
+  (`titles-empty-films`, `titles-empty-shows`), the existing empty-library text (`files-empty`: "Add a
+  folder. Koma finds the films and shows in it and brings their artwork and details here."), and a primary
+  **Add files** button (`files-add`, node `add-files`) that opens the Add files sheet (§3.1).
+- **No matches:** when titles of that kind exist but the filters leave none: heading "No matches"
+  (`titles-no-matches`), body "No films match these filters." or "No shows match these filters."
+  (`titles-no-match-films`, `titles-no-match-shows`), and below the body on its own line a focusable
+  **Clear filters** link (`titles-clear-filters`). It clears Show and Genre (and Synced in the finished
+  product); after the new list arrives the note is gone and the focus moves to the sort button, else to the
+  next entry.
+- **Empty Synced (finished product only; hidden in phase 1):** "Nothing synced yet: films you sync from a
+  media server for offline viewing appear here."
+- **Accessibility and focus order:** a poster card is `accessible-role: button`, label = the title and
+  description = subtitle line + state; a list row is `accessible-role: list-item`, label = title and
+  description = its non-empty visible fields joined with `", "`. The progress bulbs are covered by that
+  description and add no nested progress indicator. The sort button is `accessible-role: combobox`, label
+  its visible text (sort and filters) with description `sort-description`; the grid and list buttons are
+  labelled "Grid view" and "List view" with a checked state; loading, empty and no-match notes are plain
+  text whose Add files and Clear filters actions are accessible buttons. Focus order is the header controls
+  (sort, grid/list), then the grid or list, or the note and its action; Tab enters the grid or list at its
+  first item and Shift+Tab at its last (§6).
 
 ### 2.3 Files
 - Header "FILES", the count of sources ("1 source", "4 sources", "No sources"), primary small **Add files**. Without
@@ -353,7 +409,9 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
   double click never opens the card below or gives it the focus, also when the first click makes the button go. The buttons have no blur:
   a page keeps its content as one picture while a sheet or menu covers it, and glass in it would be wrong. They have a
   tooltip ("Scroll left", "Scroll right"), which is also their accessible label.
-- **Artwork:** placeholder in the title's dark colour, then the image fades in (`motion-artwork`).
+- **Artwork:** placeholder is `room-from(wash)` (`mix_room_rgb(wash)`: 40 % wash, 60 % house) when the card
+  has a wash, else `velvet`; then the image fades in (`motion-artwork`). `Card.blurhash` is not decoded or
+  drawn yet (a later state may use it).
 
 ## 6. Input
 One focus engine for keyboard, gamepad and remotes ([ADR-0013](../adr/0013-input-model-and-focus.md)): arrow keys

@@ -115,6 +115,11 @@ At most 8 MiB are copied per frame **[Call]**, to be measured in pull request 6.
 > replaces `TextureBudget`: it never evicts a picture that a page wants, and refuses a new one when those fill the budget
 > (D9). Each picture has its own upload buffer
 > ([plan of pull request 6](../plans/2026-12-29-phase1-step11-6-artwork-service.md)).
+>
+> **Note, 2026-12-31:** in pull request 8, `Card.blurhash` is not decoded or drawn. A card's placeholder is
+> `room-from(wash)` (`mix_room_rgb(wash)`, 40 % wash, 60 % house) when it has a wash, else `velvet` (D1 of the
+> [plan of pull requests 8a and 8b](../plans/2026-12-31-phase1-step11-8-cards-and-grids.md); UI spec §5).
+> A later state may use the BlurHash.
 
 Files: today artwork lives only in the network cache for 7 days. A store in the cache folder keeps the original files by hash without a time limit and
 evicts by size, least recently used first (1 GiB **[Call]**). The database holds the hash.
@@ -226,6 +231,14 @@ Each has its own plan, written when its turn comes, and its own review. The muta
 >
 > **Note, 2026-12-29:** 6b is built: the service with its two threads, the copies in the notifier and the wiring. No screen
 > asks for a picture yet (pull request 8), and `missing` only logs until pull request 7.
+>
+> **Note, 2026-12-31:** row 8 is split into 8a and 8b
+> ([plan](../plans/2026-12-31-phase1-step11-8-cards-and-grids.md)). 8a puts the states in the UI spec and
+> mock-up first, then adds the `koma-ui-model` data types, formatting, strings and `TitlesPage`, the theme
+> tokens and icons, the components (`PosterCard`, list row, link button, sort button), `TitlesScreen`,
+> `TitlesBridge`, `Screen` and the bind adapters (at most 200 mutants). 8b wires it into `koma-app`:
+> `raise_enrich`, the folder poster grid, store reads, actions, pictures, jobs and `window.rs` (at most 150
+> mutants).
 
 Playback (10) comes before Home and the detail pages: it carries the largest risk, gives their buttons something to do, and ends the second program early.
 Pull request 9 is early for the same reason: if real cards miss the frame budget, the later screens are built with the fix.
