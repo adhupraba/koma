@@ -190,3 +190,65 @@ toast-folder-inside-other = That folder is already inside another source.
 toast-folder-contains-other = That folder already contains another source.
 toast-folder-not-readable = Koma can’t read that folder.
 pick-folder-title = Choose a folder
+
+## Films and Shows pages
+
+sort-added = Recently added
+sort-title = Title
+sort-year = Year
+sort-rating = Rating
+sort-length = Length
+sort-show = Show
+sort-genre = Genre
+filter-all = All
+filter-unwatched = Unwatched
+filter-in-progress = In progress
+filter-any-genre = Any genre
+view-grid = Grid view
+view-list = List view
+titles-looking = Looking…
+titles-no-matches = No matches
+titles-empty-films = No films yet
+titles-empty-shows = No shows yet
+titles-no-match-films = No films match these filters.
+titles-no-match-shows = No shows match these filters.
+titles-clear-filters = Clear filters
+sort-description = Sort and filter
+state-unwatched = Unwatched
+state-watched = Watched
+state-in-progress = In progress
+count-unwatched = unwatched
+count-in-progress = in progress
+titles-count-films =
+    { $count ->
+        [one] { $count } film
+       *[other] { $count } films
+    }
+titles-count-shows =
+    { $count ->
+        [one] { $count } show
+       *[other] { $count } shows
+    }
+titles-count-films-filtered =
+    { $count ->
+        [one] { $count } film, { $filters }
+       *[other] { $count } films, { $filters }
+    }
+titles-count-shows-filtered =
+    { $count ->
+        [one] { $count } show, { $filters }
+       *[other] { $count } shows, { $filters }
+    }
+titles-filters-join = { $first }, { $second }
+title-seasons =
+    { $count ->
+        [one] { $count } season
+       *[other] { $count } seasons
+    }
+title-episodes =
+    { $count ->
+        [one] { $count } episode
+       *[other] { $count } episodes
+    }
+duration-hours-minutes = { $hours }h { $minutes }m
+title-rating = { $rating }%

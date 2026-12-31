@@ -21,3 +21,4 @@ pub mod scroll;
 pub mod settings;
 pub mod shell;
 pub mod strings;
+pub mod titles;

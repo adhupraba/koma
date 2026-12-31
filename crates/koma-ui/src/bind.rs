@@ -895,7 +895,37 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_settings_metadata(text("settings-metadata"));
     global.set_settings_offline(text("settings-offline"));
     global.set_settings_offline_body(text("settings-offline-body"));
+    show_titles_strings(&global, &text);
     show_toast_strings(&global, &text);
+}
+
+fn show_titles_strings(global: &ui::Strings<'_>, text: &dyn Fn(&str) -> SharedString) {
+    global.set_sort_added(text("sort-added"));
+    global.set_sort_title(text("sort-title"));
+    global.set_sort_year(text("sort-year"));
+    global.set_sort_rating(text("sort-rating"));
+    global.set_sort_length(text("sort-length"));
+    global.set_sort_show(text("sort-show"));
+    global.set_sort_genre(text("sort-genre"));
+    global.set_filter_all(text("filter-all"));
+    global.set_filter_unwatched(text("filter-unwatched"));
+    global.set_filter_in_progress(text("filter-in-progress"));
+    global.set_filter_any_genre(text("filter-any-genre"));
+    global.set_view_grid(text("view-grid"));
+    global.set_view_list(text("view-list"));
+    global.set_titles_looking(text("titles-looking"));
+    global.set_titles_no_matches(text("titles-no-matches"));
+    global.set_titles_empty_films(text("titles-empty-films"));
+    global.set_titles_empty_shows(text("titles-empty-shows"));
+    global.set_titles_no_match_films(text("titles-no-match-films"));
+    global.set_titles_no_match_shows(text("titles-no-match-shows"));
+    global.set_titles_clear_filters(text("titles-clear-filters"));
+    global.set_sort_description(text("sort-description"));
+    global.set_state_unwatched(text("state-unwatched"));
+    global.set_state_watched(text("state-watched"));
+    global.set_state_in_progress(text("state-in-progress"));
+    global.set_count_unwatched(text("count-unwatched"));
+    global.set_count_in_progress(text("count-in-progress"));
 }
 
 fn show_toast_strings(global: &ui::Strings<'_>, text: &dyn Fn(&str) -> SharedString) {
