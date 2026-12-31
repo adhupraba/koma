@@ -209,8 +209,8 @@ pub fn install_name_step(root: &str, name: &str) -> Step {
 /// path form, so no unpinned wrap or host package is picked up.
 ///
 /// [Verify] V-105: the Windows Meson libass build uses `--wrap-mode=nofallback`, `-Dauto_features=disabled`,
-/// the native `--pkg-config-path` and the native `pkgconf.exe` selected by architecture (`ucrt64` on x64,
-/// `clangarm64` on arm64), and its options build under MSVC.
+/// the native `--pkg-config-path` and the x64 `ucrt64` `pkgconf.exe`, and its options build under MSVC.
+/// [Verify] V-132: the arm64 `clangarm64` `pkgconf.exe` path (build outcome [Verify] V-133).
 fn meson_stack_steps(archive: &Archive, options: &[String], name: &str, root: &str) -> Vec<Step> {
     let build = below(root, &format!("{BUILD}/{name}"));
     let source = format!(
