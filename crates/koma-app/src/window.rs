@@ -5,9 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Once};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
+use koma_app::actions::{Action, AppState};
 use koma_app::artwork::{Artwork, Bin, load_picture, warn_first};
 use koma_app::damage::is_sound;
 use koma_app::job_thread::JobParts;
@@ -26,9 +27,12 @@ use koma_app::startup::{Answer, Cause, Question, open_databases_in};
 use koma_app::workers::{Times, Workers};
 use koma_core::Redacted;
 use koma_net::DiskCache;
-use koma_platform::{Activation, ActivationServer};
+use koma_platform::{Activation, ActivationServer, CAN_PICK_FOLDERS};
 use koma_render::{StagedPicture, wgpu};
-use koma_ui::bind::{Bridge, show_restore, show_strings, show_window_buttons};
+use koma_ui::bind::{
+    Bridge, show_add_files, show_confirm, show_library, show_restore, show_settings, show_strings,
+    show_window_buttons,
+};
 use koma_ui::chrome;
 use koma_ui::focus::Scope;
 use koma_ui::nav::Tab;
@@ -39,7 +43,7 @@ use koma_ui::shell::Event;
 use koma_ui::strings::Strings;
 use koma_ui::ui;
 use slint::winit_030::WinitWindowAccessor;
-use slint::{CloseRequestResponse, ComponentHandle, Global, RenderingState};
+use slint::{CloseRequestResponse, ComponentHandle, Global, RenderingState, Timer, TimerMode};
 
 use crate::gpu;
 
@@ -59,20 +63,156 @@ static REFUSED_TEXTURE: Once = Once::new();
 struct UiState {
     bridge: Bridge,
     strings: Strings,
+    app: AppState,
+    timer: Timer,
     prompt: Option<(Scope, RestorePrompt)>,
     question_bridge: Option<Arc<QuestionBridge>>,
+    start: Instant,
+}
+
+/// Shared handles executed outside `UI_STATE` borrows so callbacks never re-enter `UI_STATE`.
+#[derive(Clone)]
+struct Env {
+    outbox: Arc<Outbox>,
+    workers: Arc<Workers>,
+    pictures: SharedPictures,
+    window: slint::Weak<ui::AppWindow>,
 }
 
 thread_local! {
     static UI_STATE: RefCell<Option<UiState>> = const { RefCell::new(None) };
+    static UI_ENV: RefCell<Option<Env>> = const { RefCell::new(None) };
 }
 
-fn with_ui(f: impl FnOnce(&mut UiState)) {
-    UI_STATE.with(|slot| {
-        if let Some(state) = slot.borrow_mut().as_mut() {
-            f(state);
+fn with_ui<R>(f: impl FnOnce(&mut UiState) -> R) -> Option<R> {
+    UI_STATE.with(|slot| slot.borrow_mut().as_mut().map(f))
+}
+
+fn drain_and_run(env: &Env) {
+    let updates = env.outbox.take();
+    let actions = with_ui(|ui| {
+        let now = ui.start.elapsed();
+        let strings = &ui.strings;
+        let app = &mut ui.app;
+        let mut out = Vec::new();
+        ui.bridge.update(|shell, _| {
+            out = app.on_updates(updates, shell, now, strings);
+        });
+        out
+    })
+    .unwrap_or_default();
+    execute_actions(env, actions);
+}
+
+fn run_step(
+    env: &Env,
+    step: impl FnOnce(&mut AppState, &Bridge, Duration, &Strings) -> Vec<Action>,
+) {
+    let actions = with_ui(|ui| {
+        let now = ui.start.elapsed();
+        step(&mut ui.app, &ui.bridge, now, &ui.strings)
+    })
+    .unwrap_or_default();
+    execute_actions(env, actions);
+}
+
+fn execute_actions(env: &Env, actions: Vec<Action>) {
+    for action in actions {
+        match action {
+            Action::RenderFiles(scope) => {
+                with_ui(|ui| {
+                    ui.bridge
+                        .show_files(scope, ui.app.files_page_mut(), &ui.strings);
+                });
+            }
+            Action::RenderFolder(scope) => {
+                with_ui(|ui| {
+                    if let Some(page) = ui.app.folder_page_mut(scope) {
+                        ui.bridge.show_folder(scope, page, &ui.strings);
+                    }
+                });
+            }
+            Action::RenderLibrary => {
+                if let Some(window) = env.window.upgrade() {
+                    let view = with_ui(|ui| ui.app.render_library(&ui.strings, None));
+                    if let Some(view) = view {
+                        show_library(&window, &view);
+                    }
+                }
+            }
+            Action::RenderSettings => {
+                if let Some(window) = env.window.upgrade() {
+                    let view = with_ui(|ui| ui.app.render_settings());
+                    if let Some(view) = view {
+                        show_settings(&window, view);
+                    }
+                }
+            }
+            Action::RenderAddFiles => {
+                if let Some(window) = env.window.upgrade() {
+                    let view = with_ui(|ui| ui.app.render_add_files());
+                    if let Some(view) = view {
+                        show_add_files(&window, &view);
+                    }
+                }
+            }
+            Action::ShowConfirm(prompt) => {
+                if let Some(window) = env.window.upgrade() {
+                    show_confirm(&window, &prompt);
+                }
+            }
+            Action::Change(change) => env.workers.store().change(change),
+            Action::Show(view, visit) => env.workers.store().show(view, visit),
+            Action::Scan(source) => env.workers.scan(source),
+            Action::LookAgain(source) => env.workers.look_again(source),
+            Action::ListFolder { source, wish } => env.workers.list(source, wish),
+            Action::RefreshDetails => env.workers.refresh_details(),
+            Action::PickFolder(title) => {
+                env.workers.pick_folder(title, koma_platform::pick_folder);
+            }
+            Action::RetryArtwork(item) => {
+                if let Some(pictures) = env.pictures.borrow_mut().as_mut() {
+                    pictures.retry(item);
+                }
+            }
+        }
+    }
+    reschedule_timer(env);
+}
+
+fn reschedule_timer(env: &Env) {
+    let env = env.clone();
+    with_ui(|ui| {
+        let now = ui.start.elapsed();
+        match ui.app.next_wake() {
+            Some(wake) => {
+                let tick_env = env.clone();
+                ui.timer
+                    .start(TimerMode::SingleShot, wake.saturating_sub(now), move || {
+                        run_step(&tick_env, |app, bridge, now, strings| {
+                            let mut out = Vec::new();
+                            bridge.update(|shell, _| {
+                                out = app.on_tick(shell, now, strings);
+                            });
+                            out
+                        });
+                    });
+            }
+            None => ui.timer.stop(),
         }
     });
+}
+
+fn make_outbox(window: &ui::AppWindow) -> Arc<Outbox> {
+    let weak = window.as_weak();
+    Arc::new(Outbox::new(move || {
+        let _ = weak.upgrade_in_event_loop(move |_| {
+            let env = UI_ENV.with(|slot| slot.borrow().clone());
+            if let Some(env) = env {
+                drain_and_run(&env);
+            }
+        });
+    }))
 }
 
 /// Opens Koma's first window, runs async database start-up behind the splash, and shuts down in
@@ -83,31 +223,51 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let start = Instant::now();
     let clock = move || start.elapsed();
 
+    let env_cell: Rc<RefCell<Option<Env>>> = Rc::new(RefCell::new(None));
     let question_bridge_cell: Rc<RefCell<Option<Arc<QuestionBridge>>>> =
         Rc::new(RefCell::new(None));
-    let bridge = create_bridge(&window, clock, Rc::clone(&question_bridge_cell));
-    let pictures = Rc::new(RefCell::new(start_pictures(
+    let bridge = create_bridge(
         &window,
-        context.pictures.clone(),
-        gpu.device.clone(),
-    )));
+        start,
+        clock,
+        Rc::clone(&question_bridge_cell),
+        Rc::clone(&env_cell),
+    );
+    let outbox = make_outbox(&window);
 
-    #[cfg(target_os = "linux")]
-    follow_desktop(&window);
-
-    let activation_cell = Rc::new(RefCell::new(start_activation_server(&window)));
-    let question_bridge = wire_restore(&window, &question_bridge_cell);
-    // Nothing takes the updates yet; the interface is connected in a later pull request.
     let online = Arc::new(Online::new());
-    let parts = JobParts::new(&online, context.answers, context.pictures);
+    let parts = JobParts::new(&online, context.answers, context.pictures.clone());
     let workers = Arc::new(Workers::new(
-        Arc::new(Outbox::new(|| {})),
+        Arc::clone(&outbox),
         online,
         context.data_path.to_path_buf(),
         local_roots(),
         Times::default(),
         parts,
     ));
+    let pictures = Rc::new(RefCell::new(start_pictures(
+        &window,
+        context.pictures,
+        gpu.device.clone(),
+        Arc::clone(&workers),
+    )));
+    let env = Env {
+        outbox,
+        workers: Arc::clone(&workers),
+        pictures: Rc::clone(&pictures),
+        window: window.as_weak(),
+    };
+    *env_cell.borrow_mut() = Some(env.clone());
+    UI_ENV.with(|slot| {
+        *slot.borrow_mut() = Some(env.clone());
+    });
+    wire_pages(&window, &env);
+
+    #[cfg(target_os = "linux")]
+    follow_desktop(&window);
+
+    let activation_cell = Rc::new(RefCell::new(start_activation_server(&window)));
+    let question_bridge = wire_restore(&window, &question_bridge_cell, &env);
     let driver = start_startup(
         &window,
         context.data_path,
@@ -166,21 +326,32 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
 
 fn create_bridge(
     window: &ui::AppWindow,
-    clock: impl Fn() -> std::time::Duration + 'static,
+    start: Instant,
+    clock: impl Fn() -> Duration + 'static,
     question_bridge_cell: Rc<RefCell<Option<Arc<QuestionBridge>>>>,
+    env_cell: Rc<RefCell<Option<Env>>>,
 ) -> Bridge {
     let bridge = Bridge::new(window, clock, move |event| {
-        if let Event::SheetClosed(name) = event
+        if let Event::SheetClosed(name) = &event
             && name == RESTORE_SHEET
         {
-            let had_prompt = UI_STATE.with(|slot| {
-                slot.borrow_mut()
-                    .as_mut()
-                    .and_then(|state| state.prompt.take())
-                    .is_some()
-            });
+            let had_prompt = with_ui(|state| state.prompt.take().is_some()).unwrap_or(false);
             if had_prompt && let Some(qbridge) = question_bridge_cell.borrow().as_ref() {
                 qbridge.answer(Answer::Quit);
+            }
+        }
+        let env = env_cell.borrow().clone();
+        if let Some(env) = env {
+            let page_changed = matches!(event, Event::PageChanged);
+            run_step(&env, |app, bridge, now, _| {
+                let mut out = Vec::new();
+                bridge.update(|shell, _| {
+                    out = app.on_event(event, shell, now);
+                });
+                out
+            });
+            if page_changed {
+                drain_and_run(&env);
             }
         }
     });
@@ -193,16 +364,99 @@ fn create_bridge(
         *slot.borrow_mut() = Some(UiState {
             bridge: bridge.clone(),
             strings,
+            app: AppState::new(CAN_PICK_FOLDERS),
+            timer: Timer::default(),
             prompt: None,
             question_bridge: None,
+            start,
         });
     });
     bridge
 }
 
+fn wire_pages(window: &ui::AppWindow, env: &Env) {
+    let files_env = env.clone();
+    ui::FilesBridge::get(window).on_chosen(move |scope, node| {
+        run_step(&files_env, |app, bridge, now, strings| {
+            let mut out = Vec::new();
+            bridge.update(|shell, _| {
+                out = app.on_files_chosen(Scope(scope), &node, shell, now, strings);
+            });
+            out
+        });
+    });
+
+    let lib_env = env.clone();
+    ui::LibraryBridge::get(window).on_chosen(move |_scope, node| {
+        run_step(&lib_env, |app, bridge, now, strings| {
+            let mut out = Vec::new();
+            bridge.update(|shell, _| {
+                out = app.on_library_chosen(&node, shell, now, strings);
+            });
+            out
+        });
+    });
+
+    let settings_env = env.clone();
+    ui::SettingsBridge::get(window).on_offline_toggled(move |offline| {
+        run_step(&settings_env, |app, _, _, _| {
+            app.on_offline_toggled(offline)
+        });
+    });
+
+    let confirm_env = env.clone();
+    ui::ConfirmBridge::get(window).on_acted(move |index| {
+        let idx = usize::try_from(index).unwrap_or(0);
+        run_step(&confirm_env, |app, bridge, now, _| {
+            let mut out = Vec::new();
+            bridge.update(|shell, _| {
+                out = app.on_confirm_acted(idx, shell, now);
+            });
+            out
+        });
+    });
+
+    let notice_env = env.clone();
+    ui::NoticeBridge::get(window).on_acted(move |index| {
+        let idx = usize::try_from(index).unwrap_or(1);
+        run_step(&notice_env, |app, bridge, now, _| {
+            let mut out = Vec::new();
+            bridge.update(|shell, _| {
+                out = app.on_notice_acted(idx, shell, now);
+            });
+            out
+        });
+    });
+
+    let pick_env = env.clone();
+    ui::AddFilesBridge::get(window).on_choose_folder(move || {
+        run_step(&pick_env, |app, _, _, strings| {
+            app.on_add_files_choose(strings)
+        });
+    });
+
+    let name_env = env.clone();
+    ui::AddFilesBridge::get(window).on_name_edited(move |name| {
+        run_step(&name_env, |app, _, _, _| app.on_add_files_name(name.into()));
+    });
+
+    let add_env = env.clone();
+    ui::AddFilesBridge::get(window).on_acted(move |index| {
+        let idx = usize::try_from(index).unwrap_or(0);
+        run_step(&add_env, |app, bridge, now, _| {
+            let mut out = Vec::new();
+            bridge.update(|shell, _| {
+                out = app.on_add_files_acted(idx, shell, now);
+            });
+            out
+        });
+    });
+}
+
 fn wire_restore(
     window: &ui::AppWindow,
     question_bridge_cell: &Rc<RefCell<Option<Arc<QuestionBridge>>>>,
+    env: &Env,
 ) -> Arc<QuestionBridge> {
     let weak = window.as_weak();
     let question_bridge = Arc::new(QuestionBridge::new(move |question: Question| {
@@ -232,6 +486,7 @@ fn wire_restore(
     *question_bridge_cell.borrow_mut() = Some(Arc::clone(&question_bridge));
 
     let restore_qbridge = Arc::clone(&question_bridge);
+    let restore_env = env.clone();
     ui::RestoreBridge::get(window).on_acted(move |index| {
         let mut answer = None;
         with_ui(|ui| {
@@ -252,6 +507,13 @@ fn wire_restore(
         if let Some(answer) = answer {
             restore_qbridge.answer(answer);
         }
+        run_step(&restore_env, |app, bridge, now, _| {
+            let mut out = Vec::new();
+            bridge.update(|shell, _| {
+                out = app.on_event(Event::SheetClosed(RESTORE_SHEET.to_owned()), shell, now);
+            });
+            out
+        });
     });
     question_bridge
 }
@@ -350,6 +612,7 @@ fn start_pictures(
     window: &ui::AppWindow,
     store: Option<DiskCache>,
     device: wgpu::Device,
+    workers: Arc<Workers>,
 ) -> Option<Pictures> {
     let store = store?;
     let weak = window.as_weak();
@@ -364,8 +627,7 @@ fn start_pictures(
         move || {
             let _ = weak.upgrade_in_event_loop(|window| window.window().request_redraw());
         },
-        // Pull request 7 queues the job that brings the picture back.
-        |_item| tracing::debug!("a picture is missing"),
+        move |item| workers.picture_missing(item),
     )
     .inspect_err(|error| {
         let kind = error.kind();
@@ -486,6 +748,9 @@ fn finish_shutdown(
     }
     let (databases, ended) = settle(joined, outcome);
     shutdown.on(Stage::Window, move |_| {
+        UI_ENV.with(|slot| {
+            drop(slot.borrow_mut().take());
+        });
         UI_STATE.with(|slot| {
             drop(slot.borrow_mut().take());
         });
@@ -535,11 +800,10 @@ fn start_activation_server(window: &ui::AppWindow) -> Option<ActivationServer> {
         let weak = weak.clone();
         let _ = weak.upgrade_in_event_loop(move |window| {
             ui::WindowBridge::get(&window).set_minimised(false);
-            let token = activation.token.as_deref();
             window.window().with_winit_window(|winit_window| {
                 winit_window.set_minimized(false);
                 #[cfg(target_os = "linux")]
-                if let Some(token) = token {
+                if let Some(token) = activation.token.as_deref() {
                     use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
                     if let (Ok(display), Ok(handle)) =
                         (winit_window.display_handle(), winit_window.window_handle())
@@ -547,7 +811,6 @@ fn start_activation_server(window: &ui::AppWindow) -> Option<ActivationServer> {
                         let _ = gpu::activate_wayland_surface(display, handle, token);
                     }
                 }
-                let _ = token;
                 winit_window.focus_window();
             });
             if let Some(file) = activation.file.as_deref() {

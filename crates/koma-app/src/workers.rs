@@ -331,37 +331,34 @@ impl Workers {
     ) {
         let sources = {
             let state = lock(&self.state);
-            if state.stopping {
+            if state.stopping || self.picking.swap(true, Ordering::AcqRel) {
                 return;
             }
             state.sources.clone()
         };
-        if self.picking.swap(true, Ordering::AcqRel) {
-            return;
-        }
         let guard = ClearOnDrop(Arc::clone(&self.picking));
         let outbox = Arc::clone(&self.outbox);
         let task = Box::new(move || {
             let _guard = guard;
-            let result = catch_non_fatal(|| pick(title));
+            let result = catch_non_fatal(|| {
+                pick(title).map(|chosen| chosen.map(|path| new_source::check_root(&path, &sources)))
+            });
             match result {
-                Ok(Ok(Some(path))) => match new_source::check_root(&path, &sources) {
-                    Ok(stored) => {
-                        let default_name = new_source::default_source_name(&stored);
-                        outbox.put(|updates| {
-                            updates.picked = Some(PickedFolder::Chosen {
-                                path: stored,
-                                default_name,
-                            });
+                Ok(Ok(Some(Ok(stored)))) => {
+                    let default_name = new_source::default_source_name(&stored);
+                    outbox.put(|updates| {
+                        updates.picked = Some(PickedFolder::Chosen {
+                            path: stored,
+                            default_name,
                         });
-                    }
-                    Err(reason) => {
-                        outbox.put(|updates| {
-                            updates.picked = Some(PickedFolder::Cancelled);
-                            updates.messages.push(Message::FolderRefused(reason));
-                        });
-                    }
-                },
+                    });
+                }
+                Ok(Ok(Some(Err(reason)))) => {
+                    outbox.put(|updates| {
+                        updates.picked = Some(PickedFolder::Cancelled);
+                        updates.messages.push(Message::FolderRefused(reason));
+                    });
+                }
                 Ok(Ok(None)) => {
                     outbox.put(|updates| updates.picked = Some(PickedFolder::Cancelled));
                 }
