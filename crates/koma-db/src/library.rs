@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
-    Credit, CreditRole, FileId, FileStat, ItemId, ItemKey, ItemKind, ItemMetadata, LibraryFile,
-    LibraryStore, LibraryWrite, Saved, SourceFolder, SourceId, StoreError, VPath,
+    BesideFile, Credit, CreditRole, FileId, FileStat, ItemId, ItemKey, ItemKind, ItemMetadata,
+    LibraryFile, LibraryStore, LibraryWrite, Saved, SourceFolder, SourceId, StoreError, VPath,
+    job_priority,
 };
 use rusqlite::types::FromSql;
 use rusqlite::{
@@ -59,11 +60,35 @@ impl Databases {
             .collect()
     }
 
+    /// The NFO and local artwork files that the library remembers beside videos in a source, by path.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read, and [`DbError::UnknownValue`] for a
+    /// path that Koma would not have written.
+    pub fn beside_files(&self, source: SourceId) -> Result<Vec<BesideFile>, DbError> {
+        let sql = "SELECT path, size, modified FROM beside_files WHERE source = ?1 ORDER BY path";
+        let library = self.library.lock();
+        let rows = all(&library.connection, sql, [source.0], |row| {
+            <(String, i64, i64)>::try_from(row)
+        })?;
+        rows.into_iter()
+            .map(|(path, size, modified)| {
+                stored_path(source.0, path).map(|path| BesideFile {
+                    path,
+                    stat: FileStat {
+                        size: size.cast_unsigned(),
+                        modified: from_nanos(modified),
+                    },
+                })
+            })
+            .collect()
+    }
+
     /// Changes the library at the time `now`. Everything that `change` does through the batch is saved together when it returns
     /// `Ok`, and nothing when it returns an error or panics. Keep batches short, because others wait for the library
     /// meanwhile.
     ///
-    /// `change` must not call this, [`Databases::files`], [`Databases::clean_up`], [`Databases::file`],
+    /// `change` must not call this, [`Databases::files`], [`Databases::beside_files`], [`Databases::clean_up`], [`Databases::file`],
     /// [`Databases::file_probe`], [`Databases::match_item`], [`Databases::show_episodes_to_match`],
     /// [`Databases::details_item`], [`Databases::folder_is_shared`], [`Databases::queue_old_details`],
     /// [`Databases::next_job`] or [`JobStore::write_jobs`](koma_core::JobStore::write_jobs): it would wait for its own
@@ -185,6 +210,104 @@ impl LibraryBatch<'_> {
     pub fn listed(&self, source: SourceId, started: SystemTime) -> Result<(), DbError> {
         let sql = "INSERT OR REPLACE INTO listings VALUES (?1, ?2)";
         self.run(sql, (source.0, millis(started))).map(drop)
+    }
+
+    /// Remembers a file beside videos with its size and modification time.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn save_beside(&self, file: &BesideFile) -> Result<(), DbError> {
+        let sql = "INSERT INTO beside_files (source, path, size, modified) VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT (source, path) DO UPDATE SET size = excluded.size, modified = excluded.modified";
+        let (size, modified) = stored(file.stat);
+        self.run(sql, (file.path.source().0, file.path.path(), size, modified))
+            .map(drop)
+    }
+
+    /// Forgets a file beside videos.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn forget_beside(&self, path: &VPath) -> Result<(), DbError> {
+        let sql = "DELETE FROM beside_files WHERE source = ?1 AND path = ?2";
+        self.run(sql, (path.source().0, path.path())).map(drop)
+    }
+
+    /// Queues the details of the items of these video files anew, and the match of a film or show that has none
+    /// (D31). Each job gets a new row so a running job cannot clear the fresh wish, keeping the higher priority if a
+    /// row already existed.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn beside_changed(&self, files: &[FileId]) -> Result<(), DbError> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<i64> = files.iter().map(|file| file.0).collect();
+        let ids_json = format!("{ids:?}");
+        let sql = "WITH affected(id) AS (
+                SELECT l.item FROM item_files l
+                WHERE l.file IN (SELECT value FROM json_each(?1))
+                UNION
+                SELECT i.show FROM item_files l
+                JOIN items i ON i.id = l.item
+                WHERE l.file IN (SELECT value FROM json_each(?1)) AND i.show IS NOT NULL
+            )
+            SELECT i.id, i.kind, i.state,
+                CASE
+                    WHEN i.kind = 'film' AND i.state IN ('none', 'review') THEN
+                        NOT EXISTS (
+                            SELECT 1 FROM item_files l
+                            JOIN files f ON f.id = l.file
+                            WHERE l.item = i.id AND f.gone IS NULL AND f.size <> 0 AND f.hash IS NULL
+                        )
+                    WHEN i.kind = 'show' AND i.state IN ('none', 'review') THEN
+                        NOT EXISTS (
+                            SELECT 1 FROM items e
+                            JOIN item_files l ON l.item = e.id
+                            JOIN files f ON f.id = l.file
+                            WHERE e.show = i.id AND f.gone IS NULL AND f.size <> 0 AND f.hash IS NULL
+                        )
+                    ELSE 0
+                END
+            FROM affected a
+            JOIN items i ON i.id = a.id
+            ORDER BY i.id";
+        let affected = self.rows(sql, [ids_json], |row| {
+            <(i64, String, String, bool)>::try_from(row)
+        })?;
+        if affected.is_empty() {
+            return Ok(());
+        }
+        let mut delete = FILE.sqlite(
+            self.library
+                .prepare("DELETE FROM jobs WHERE kind = ?1 AND target = ?2 RETURNING priority"),
+        )?;
+        let mut insert = FILE.sqlite(
+            self.library
+                .prepare("INSERT INTO jobs (kind, target, priority) VALUES (?1, ?2, ?3)"),
+        )?;
+        let mut requeue = |kind: &str, target: i64, min_priority: i32| -> Result<(), DbError> {
+            let old: Vec<i32> = FILE.sqlite(
+                delete
+                    .query_map((kind, target), |row| row.get(0))
+                    .and_then(Iterator::collect),
+            )?;
+            let priority = old.into_iter().fold(min_priority, i32::max);
+            FILE.sqlite(insert.execute((kind, target, priority)))?;
+            Ok(())
+        };
+        for (id, kind, state, can_match) in affected {
+            if matches!(kind.as_str(), "episode" | "other")
+                || matches!(state.as_str(), "found" | "chosen")
+            {
+                requeue("enrich", id, job_priority::DETAILS)?;
+            }
+            if can_match {
+                requeue("match", id, job_priority::NORMAL)?;
+            }
+        }
+        Ok(())
     }
 
     /// Stores the fingerprint of a file, by the SHA-256 of its first and last 64 KiB and the size and time it had then. Tells
@@ -946,8 +1069,8 @@ impl LibraryBatch<'_> {
 
 /// What is missing.
 impl LibraryBatch<'_> {
-    /// Deletes up to `limit` files from removed sources first, then files missing for more than 30 days once every
-    /// configured source has been listed since. Returns whether more files remain.
+    /// Deletes up to `limit` files and beside-file rows from removed sources first, then files missing for more than
+    /// 30 days once every configured source has been listed since. Returns whether more work remains.
     fn clean_up_step(&self, limit: usize) -> Result<bool, DbError> {
         let sources: Vec<i64> = self.user.sources()?.iter().map(|s| s.id.0).collect();
         let sources_json = format!("{sources:?}");
@@ -956,24 +1079,45 @@ impl LibraryBatch<'_> {
             WHERE source NOT IN (SELECT value FROM json_each(?1))
             ORDER BY id LIMIT ?2";
         let mut to_drop = self.column::<i64>(sql, (sources_json.as_str(), probe))?;
+        let mut beside_to_drop = Vec::new();
         let more = if to_drop.len() > limit {
             to_drop.truncate(limit);
             true
         } else {
             let left = limit - to_drop.len();
-            // Without a source, or with one that was never listed completely, nothing is old enough.
-            let sql = "SELECT ifnull(min(ifnull(started, 0)), 0)
-                FROM json_each(?1) LEFT JOIN listings ON source = value";
-            let listed: i64 = self.value(sql, [sources_json])?;
-            let before = listed.min(self.now - KEPT);
-            let probe_left = i64::try_from(left.saturating_add(1)).unwrap_or(i64::MAX);
-            let sql = "SELECT id FROM files WHERE gone < ?1 ORDER BY gone, id LIMIT ?2";
-            let missing = self.column::<i64>(sql, (before, probe_left))?;
-            let more = missing.len() > left;
-            to_drop.extend(missing.into_iter().take(left));
-            more
+            let probe_beside = i64::try_from(left.saturating_add(1)).unwrap_or(i64::MAX);
+            let sql = "SELECT source, path FROM beside_files
+                WHERE source NOT IN (SELECT value FROM json_each(?1))
+                ORDER BY source, path LIMIT ?2";
+            beside_to_drop = self.rows(sql, (sources_json.as_str(), probe_beside), |row| {
+                <(i64, String)>::try_from(row)
+            })?;
+            if beside_to_drop.len() > left {
+                beside_to_drop.truncate(left);
+                true
+            } else {
+                let left = left - beside_to_drop.len();
+                // Without a source, or with one that was never listed completely, nothing is old enough.
+                let sql = "SELECT ifnull(min(ifnull(started, 0)), 0)
+                    FROM json_each(?1) LEFT JOIN listings ON source = value";
+                let listed: i64 = self.value(sql, [sources_json])?;
+                let before = listed.min(self.now - KEPT);
+                let probe_left = i64::try_from(left.saturating_add(1)).unwrap_or(i64::MAX);
+                let sql = "SELECT id FROM files WHERE gone < ?1 ORDER BY gone, id LIMIT ?2";
+                let missing = self.column::<i64>(sql, (before, probe_left))?;
+                let more = missing.len() > left;
+                to_drop.extend(missing.into_iter().take(left));
+                more
+            }
         };
         self.drop_files(&to_drop)?;
+        if !beside_to_drop.is_empty() {
+            let sql = "DELETE FROM beside_files WHERE source = ?1 AND path = ?2";
+            let mut statement = FILE.sqlite(self.library.prepare(sql))?;
+            for (source, path) in beside_to_drop {
+                FILE.sqlite(statement.execute((source, path)))?;
+            }
+        }
         Ok(more)
     }
 
@@ -1223,6 +1367,10 @@ impl LibraryStore for Databases {
         Databases::files(self, source).map_err(to_store_error)
     }
 
+    fn beside_files(&self, source: SourceId) -> Result<Vec<BesideFile>, StoreError> {
+        Databases::beside_files(self, source).map_err(to_store_error)
+    }
+
     fn write(
         &self,
         now: SystemTime,
@@ -1278,6 +1426,18 @@ impl LibraryWrite for LibraryBatch<'_> {
 
     fn enqueue_job(&self, target: koma_core::JobTarget, priority: i32) -> Result<(), StoreError> {
         LibraryBatch::enqueue_job(self, target, priority).map_err(to_store_error)
+    }
+
+    fn save_beside(&self, file: &BesideFile) -> Result<(), StoreError> {
+        LibraryBatch::save_beside(self, file).map_err(to_store_error)
+    }
+
+    fn forget_beside(&self, path: &VPath) -> Result<(), StoreError> {
+        LibraryBatch::forget_beside(self, path).map_err(to_store_error)
+    }
+
+    fn beside_changed(&self, files: &[FileId]) -> Result<(), StoreError> {
+        LibraryBatch::beside_changed(self, files).map_err(to_store_error)
     }
 }
 

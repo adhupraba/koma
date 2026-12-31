@@ -6,9 +6,9 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use koma_core::fakes::MemorySource;
 use koma_core::{
-    Entry, EntryKind, FileId, FileStat, Interrupt, ItemId, ItemKey, ItemKind, LibraryFile,
-    LibraryStore, LibraryWrite, MediaSource, RandomAccess, SourceError, SourceFolder, SourceId,
-    StoreError, TitleKind, TitleOrder, TitleQuery, VPath,
+    BesideFile, Entry, EntryKind, FileId, FileStat, Interrupt, ItemId, ItemKey, ItemKind,
+    LibraryFile, LibraryStore, LibraryWrite, MediaSource, RandomAccess, SourceError, SourceFolder,
+    SourceId, StoreError, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use koma_db::Databases;
 use koma_sources::LocalSource;
@@ -176,6 +176,12 @@ impl LibraryStore for RecordingStore {
         Ok(state.files.clone())
     }
 
+    fn beside_files(&self, _source: SourceId) -> Result<Vec<BesideFile>, StoreError> {
+        let state = self.inner.lock().unwrap();
+        Self::maybe_fail(&state, "beside_files")?;
+        Ok(Vec::new())
+    }
+
     fn write(
         &self,
         _now: SystemTime,
@@ -290,6 +296,24 @@ impl LibraryWrite for RecordingBatch<'_> {
             ));
         }
         state.jobs.push((target, priority));
+        Ok(())
+    }
+
+    fn save_beside(&self, _file: &BesideFile) -> Result<(), StoreError> {
+        let state = self.store.inner.lock().unwrap();
+        RecordingStore::maybe_fail(&state, "save_beside")?;
+        Ok(())
+    }
+
+    fn forget_beside(&self, _path: &VPath) -> Result<(), StoreError> {
+        let state = self.store.inner.lock().unwrap();
+        RecordingStore::maybe_fail(&state, "forget_beside")?;
+        Ok(())
+    }
+
+    fn beside_changed(&self, _files: &[FileId]) -> Result<(), StoreError> {
+        let state = self.store.inner.lock().unwrap();
+        RecordingStore::maybe_fail(&state, "beside_changed")?;
         Ok(())
     }
 }

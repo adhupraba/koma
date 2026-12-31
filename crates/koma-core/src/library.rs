@@ -48,6 +48,24 @@ impl fmt::Debug for LibraryFile {
     }
 }
 
+/// A file beside videos (an NFO file or recognised local artwork) remembered by the library.
+/// Its `Debug` leaves the path out (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
+pub struct BesideFile {
+    /// Where it is.
+    pub path: VPath,
+    /// Its size and modification time when last scanned.
+    pub stat: FileStat,
+}
+
+impl fmt::Debug for BesideFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BesideFile")
+            .field("stat", &self.stat)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What an item with files is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemKind {
@@ -396,6 +414,12 @@ pub trait LibraryStore: Send + Sync {
     /// Fails when the store cannot be read or holds an invalid value.
     fn files(&self, source: SourceId) -> Result<Vec<LibraryFile>, StoreError>;
 
+    /// The NFO and local artwork files that the library remembers beside videos in a source.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read or holds an invalid value.
+    fn beside_files(&self, source: SourceId) -> Result<Vec<BesideFile>, StoreError>;
+
     /// Runs `change` inside one atomic transaction stamped with `now`.
     ///
     /// # Errors
@@ -463,6 +487,24 @@ pub trait LibraryWrite {
     /// # Errors
     /// Fails when the store cannot be written.
     fn enqueue_job(&self, target: JobTarget, priority: i32) -> Result<(), StoreError>;
+
+    /// Remembers a file beside videos with its size and modification time.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn save_beside(&self, file: &BesideFile) -> Result<(), StoreError>;
+
+    /// Forgets a file beside videos.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn forget_beside(&self, path: &VPath) -> Result<(), StoreError>;
+
+    /// Queues the details of the items of these files anew, and the match of a film or show that has none (D31).
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn beside_changed(&self, files: &[FileId]) -> Result<(), StoreError>;
 }
 
 #[cfg(test)]
@@ -495,6 +537,22 @@ mod tests {
         };
         let text = "ItemFile { id: FileId(3), version: 2, part: 1, size: 5, .. }";
         assert_eq!(format!("{file:?}"), text);
+    }
+
+    #[test]
+    fn debug_output_of_a_beside_file_holds_no_path() {
+        let beside = BesideFile {
+            path: VPath::new(SourceId(7), "Glass Harbour/poster.jpg").unwrap(),
+            stat: FileStat {
+                size: 42,
+                modified: SystemTime::UNIX_EPOCH,
+            },
+        };
+        let text = format!("{beside:?}");
+        assert!(!text.contains("Glass"), "{text}");
+        assert!(!text.contains("poster"), "{text}");
+        assert!(text.starts_with("BesideFile { stat: FileStat { size: 42,"));
+        assert!(text.ends_with(".. }"));
     }
 
     #[test]

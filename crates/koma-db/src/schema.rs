@@ -262,6 +262,15 @@ pub(crate) const CURRENT: Schemas = Schemas {
         END;
         INSERT INTO jobs (kind, target, priority) SELECT 'enrich', id, -10 FROM items
         WHERE kind IN ('episode', 'other') OR state IN ('found', 'chosen');",
+        "-- NFO and local artwork files beside videos, remembered by size and time (nanoseconds since 1970) so new, changed
+        -- or removed ones queue details and matching anew.
+        CREATE TABLE beside_files (
+            source INTEGER NOT NULL,
+            path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            modified INTEGER NOT NULL,
+            PRIMARY KEY (source, path)
+        ) STRICT, WITHOUT ROWID;",
     ],
     user: &[
         "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
