@@ -48,7 +48,11 @@ enum FolderOwners {
 }
 
 impl FolderOwners {
-    fn record(map: &mut HashMap<Option<String>, FolderOwners>, folder: Option<&str>, owner: &Owner) {
+    fn record(
+        map: &mut HashMap<Option<String>, FolderOwners>,
+        folder: Option<&str>,
+        owner: &Owner,
+    ) {
         let key = folder.map(str::to_owned);
         match map.get_mut(&key) {
             Some(FolderOwners::Many) => {}

@@ -449,8 +449,7 @@ fn version_4_becomes_5() {
                 "9|match|3|100|1|1600000000000",
             ]
         );
-        let enrich =
-            "SELECT id, target, priority, attempts, not_before, misses FROM jobs WHERE kind = 'enrich'";
+        let enrich = "SELECT id, target, priority, attempts, not_before, misses FROM jobs WHERE kind = 'enrich'";
         assert_eq!(table(&library, enrich), ["14|7|-10|2|1700000005000|3"]);
         let after: Vec<_> = tables.iter().map(|name| count(&library, name)).collect();
         assert_eq!(after, before);

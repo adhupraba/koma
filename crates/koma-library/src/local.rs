@@ -77,9 +77,11 @@ pub(crate) fn video_artwork_stem(filename: &str) -> Option<&str> {
         return None;
     }
     for suffix in ["-poster", "-fanart", "-thumb"] {
-        if stem.len() > suffix.len() && stem[stem.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        if let Some(start) = stem.len().checked_sub(suffix.len())
+            && let Some(tail) = stem.get(start..)
+            && tail.eq_ignore_ascii_case(suffix)
         {
-            let prefix = &stem[..stem.len() - suffix.len()];
+            let prefix = &stem[..start];
             return (!prefix.trim().is_empty()).then_some(prefix);
         }
     }
@@ -183,10 +185,7 @@ mod tests {
             video_artwork_stem("Glass Harbour-fanart.PNG"),
             Some("Glass Harbour")
         );
-        assert_eq!(
-            video_artwork_stem("ep01-Thumb.webp"),
-            Some("ep01")
-        );
+        assert_eq!(video_artwork_stem("ep01-Thumb.webp"), Some("ep01"));
         for rejected in [
             "poster.jpg",
             "season01-poster.jpg",
@@ -199,6 +198,7 @@ mod tests {
             "sub\\Glass-poster.jpg",
             "noext",
             "IMG_0001.jpg",
+            "éééé.jpg",
         ] {
             assert_eq!(video_artwork_stem(rejected), None, "{rejected:?}");
         }

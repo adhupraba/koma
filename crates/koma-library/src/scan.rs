@@ -837,11 +837,13 @@ fn apply_diff(
     diff: FileDiff,
     report: &mut ScanReport,
 ) -> Result<(), StoreError> {
-    let gone_before = report.gone;
     mark_gone_batches(store, now, interrupt, &diff.to_mark_gone, report)?;
-    let marked = report.gone - gone_before;
-    for &id in &diff.to_mark_gone[..marked] {
-        if let Some(file) = known.iter_mut().find(|file| file.id == id) {
+    let marked: BTreeSet<i64> = diff.to_mark_gone[..report.gone]
+        .iter()
+        .map(|id| id.0)
+        .collect();
+    for file in known.iter_mut() {
+        if marked.contains(&file.id.0) {
             file.gone = true;
         }
     }
@@ -849,41 +851,7 @@ fn apply_diff(
         report.complete = false;
         return Ok(());
     }
-    for chunk in diff.to_save.chunks(BATCH_SIZE) {
-        if interrupt.is_triggered() {
-            report.complete = false;
-            return Ok(());
-        }
-        store.write(now, &mut |batch| {
-            for entry in chunk {
-                let file_id = batch.save_file(&entry.path, entry.stat)?;
-                if entry.stat_changed {
-                    if entry.stat.size > 0 {
-                        batch.enqueue_job(
-                            JobTarget::Fingerprint(file_id),
-                            job_priority::FINGERPRINT,
-                        )?;
-                    }
-                    batch.enqueue_job(JobTarget::Probe(file_id), job_priority::NORMAL)?;
-                } else if !entry.fingerprinted && entry.stat.size > 0 {
-                    batch
-                        .enqueue_job(JobTarget::Fingerprint(file_id), job_priority::FINGERPRINT)?;
-                }
-            }
-            Ok(())
-        })?;
-        for entry in chunk {
-            if let Some(file) = known.iter_mut().find(|file| file.path == entry.path) {
-                file.gone = false;
-                file.stat = entry.stat;
-            }
-            if entry.returned {
-                report.returned += 1;
-            } else {
-                report.changed += 1;
-            }
-        }
-    }
+    save_changed_batches(store, now, interrupt, known, &diff.to_save, report)?;
     if interrupt.is_triggered() {
         report.complete = false;
         return Ok(());
@@ -947,6 +915,56 @@ fn apply_diff(
     }
     if interrupt.is_triggered() {
         report.complete = false;
+    }
+    Ok(())
+}
+
+fn save_changed_batches(
+    store: &dyn LibraryStore,
+    now: SystemTime,
+    interrupt: &Interrupt,
+    known: &mut [LibraryFile],
+    to_save: &[SavedFile],
+    report: &mut ScanReport,
+) -> Result<(), StoreError> {
+    for chunk in to_save.chunks(BATCH_SIZE) {
+        if interrupt.is_triggered() {
+            report.complete = false;
+            return Ok(());
+        }
+        store.write(now, &mut |batch| {
+            for entry in chunk {
+                let file_id = batch.save_file(&entry.path, entry.stat)?;
+                if entry.stat_changed {
+                    if entry.stat.size > 0 {
+                        batch.enqueue_job(
+                            JobTarget::Fingerprint(file_id),
+                            job_priority::FINGERPRINT,
+                        )?;
+                    }
+                    batch.enqueue_job(JobTarget::Probe(file_id), job_priority::NORMAL)?;
+                } else if !entry.fingerprinted && entry.stat.size > 0 {
+                    batch
+                        .enqueue_job(JobTarget::Fingerprint(file_id), job_priority::FINGERPRINT)?;
+                }
+            }
+            Ok(())
+        })?;
+        let mut updated: HashMap<&str, FileStat> = HashMap::new();
+        for entry in chunk {
+            updated.insert(entry.path.path(), entry.stat);
+            if entry.returned {
+                report.returned += 1;
+            } else {
+                report.changed += 1;
+            }
+        }
+        for file in known.iter_mut() {
+            if let Some(&stat) = updated.get(file.path.path()) {
+                file.gone = false;
+                file.stat = stat;
+            }
+        }
     }
     Ok(())
 }

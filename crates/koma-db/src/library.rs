@@ -220,8 +220,11 @@ impl LibraryBatch<'_> {
         let sql = "INSERT INTO beside_files (source, path, size, modified) VALUES (?1, ?2, ?3, ?4)
             ON CONFLICT (source, path) DO UPDATE SET size = excluded.size, modified = excluded.modified";
         let (size, modified) = stored(file.stat);
-        self.run(sql, (file.path.source().0, file.path.path(), size, modified))
-            .map(drop)
+        self.run(
+            sql,
+            (file.path.source().0, file.path.path(), size, modified),
+        )
+        .map(drop)
     }
 
     /// Forgets a file beside videos.
@@ -1111,12 +1114,11 @@ impl LibraryBatch<'_> {
             }
         };
         self.drop_files(&to_drop)?;
-        if !beside_to_drop.is_empty() {
-            let sql = "DELETE FROM beside_files WHERE source = ?1 AND path = ?2";
-            let mut statement = FILE.sqlite(self.library.prepare(sql))?;
-            for (source, path) in beside_to_drop {
-                FILE.sqlite(statement.execute((source, path)))?;
-            }
+        for (source, path) in beside_to_drop {
+            self.run(
+                "DELETE FROM beside_files WHERE source = ?1 AND path = ?2",
+                (source, path),
+            )?;
         }
         Ok(more)
     }

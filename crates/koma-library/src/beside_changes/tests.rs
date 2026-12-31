@@ -47,7 +47,9 @@ fn found_map(items: &[(&str, FileStat)]) -> BTreeMap<String, (VPath, FileStat)> 
         .collect()
 }
 
-fn dir_map(entries: &[(Option<&str>, &[(&str, EntryKind)])]) -> BTreeMap<Option<String>, DirListing> {
+type DirSpec<'a> = (Option<&'a str>, &'a [(&'a str, EntryKind)]);
+
+fn dir_map(entries: &[DirSpec<'_>]) -> BTreeMap<Option<String>, DirListing> {
     entries
         .iter()
         .map(|&(dir, list)| {
@@ -106,7 +108,11 @@ fn film_parts_and_versions_group_under_one_owner_and_climb_disc_folders() {
                 "save",
                 vec![]
             ),
-            ("Films/Glass (2001)/b-poster.jpg".to_owned(), "save", vec![17]),
+            (
+                "Films/Glass (2001)/b-poster.jpg".to_owned(),
+                "save",
+                vec![17]
+            ),
             (
                 "Films/Glass (2001)/movie.nfo".to_owned(),
                 "save",
@@ -141,7 +147,14 @@ fn movie_nfo_with_matching_video_name_still_queues_that_video_in_shared_folder()
         video(22, "Shared/Tide (2002).mkv", false),
     ];
     let found_exact = found_map(&[("Shared/movie.nfo", at(20))]);
-    let changes = plan(None, &[], &found_exact, &BTreeMap::new(), false, &videos_exact);
+    let changes = plan(
+        None,
+        &[],
+        &found_exact,
+        &BTreeMap::new(),
+        false,
+        &videos_exact,
+    );
     assert_eq!(
         ids(&changes),
         [("Shared/movie.nfo".to_owned(), "save", vec![41])]
@@ -180,11 +193,15 @@ fn tvshow_nfo_ignores_films_but_not_second_show_and_handles_season_with_title() 
         video(12, "Mixed/Bloom S01E01.mkv", false),
         video(33, "Mixed/Harbour (2010).mkv", false),
     ];
-    let found_direct = found_map(&[
-        ("Mixed/tvshow.nfo", at(10)),
-        ("Mixed/poster.jpg", at(10)),
-    ]);
-    let changes = plan(None, &[], &found_direct, &BTreeMap::new(), false, &mixed_direct);
+    let found_direct = found_map(&[("Mixed/tvshow.nfo", at(10)), ("Mixed/poster.jpg", at(10))]);
+    let changes = plan(
+        None,
+        &[],
+        &found_direct,
+        &BTreeMap::new(),
+        false,
+        &mixed_direct,
+    );
     assert_eq!(
         ids(&changes),
         [
