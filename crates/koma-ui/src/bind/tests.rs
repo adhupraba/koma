@@ -2165,6 +2165,11 @@ fn the_window_has_its_texts() {
     assert_eq!(strings.get_restore_action_restore(), "Restore backup");
     assert_eq!(strings.get_restore_action_empty(), "Start empty");
     assert_eq!(strings.get_restore_action_quit(), "Quit");
+    assert_eq!(
+        strings.get_toast_cannot_refresh(),
+        "Can’t refresh metadata right now."
+    );
+    assert_eq!(strings.get_pick_folder_title(), "Choose a folder");
 }
 
 #[test]

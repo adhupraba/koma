@@ -1309,3 +1309,26 @@ fn a_nudge_gives_one_step_after_changes_and_views() {
     assert!(matches!(inbox.next(soon), Work::Idle));
     assert!(Instant::now() >= soon);
 }
+
+#[test]
+fn play_updates_workers_playing_flag() {
+    let mut fixture = Fixture::new();
+    assert!(!fixture.workers.is_playing());
+    let (tx, rx) = mpsc::channel();
+    fixture.inbox().change(Change::Play {
+        item: Some(ItemId(99)),
+        answer: tx,
+    });
+    fixture.step();
+    assert_eq!(rx.recv_timeout(LIMIT).unwrap(), None);
+    assert!(fixture.workers.is_playing());
+
+    let (tx, rx) = mpsc::channel();
+    fixture.inbox().change(Change::Play {
+        item: None,
+        answer: tx,
+    });
+    fixture.step();
+    assert_eq!(rx.recv_timeout(LIMIT).unwrap(), None);
+    assert!(!fixture.workers.is_playing());
+}

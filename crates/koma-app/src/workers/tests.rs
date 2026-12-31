@@ -635,3 +635,140 @@ fn the_first_frame_wakes_koma_store() {
     assert!(matches!(workers.store().next(began + LIMIT), Work::Idle));
     assert!(began.elapsed() < LIMIT / 2);
 }
+
+#[allow(clippy::unnecessary_wraps)] // matches pick_folder_with's spawner signature
+fn run_sync(_name: String, task: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    task();
+    Ok(())
+}
+
+#[test]
+fn pick_folder_posts_chosen_refused_cancelled_and_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let films = dir.path().join("Films");
+    let nested = films.join("Action");
+    fs::create_dir_all(&nested).unwrap();
+    let workers = workers();
+    let stored = fs::canonicalize(&films)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    workers.set_sources(
+        vec![WatchedSource {
+            source: Source {
+                id: SEVEN,
+                name: "Films".to_owned(),
+                root: stored.clone(),
+            },
+            folders: Vec::new(),
+            has_files: false,
+        }],
+        Instant::now(),
+    );
+
+    // Chosen valid folder (same root is allowed) — exercises the real detached picker thread.
+    let chosen_path = films.clone();
+    workers.pick_folder("Choose".to_owned(), move |_| Ok(Some(chosen_path)));
+    let start = Instant::now();
+    while workers.picking.load(Ordering::Acquire) {
+        assert!(start.elapsed() < LIMIT, "picking flag never cleared");
+        thread::yield_now();
+    }
+    let updates = workers.outbox.take();
+    assert_eq!(
+        updates.picked,
+        Some(PickedFolder::Chosen {
+            path: stored,
+            default_name: "Films".to_owned(),
+        })
+    );
+    assert_eq!(updates.messages, []);
+
+    // Refused nested folder.
+    workers.pick_folder_with(
+        "Choose".to_owned(),
+        Box::new(move |_| Ok(Some(nested))),
+        run_sync,
+    );
+    let updates = workers.outbox.take();
+    assert_eq!(updates.picked, Some(PickedFolder::Cancelled));
+    assert_eq!(
+        updates.messages,
+        [Message::FolderRefused(new_source::Refused::InsideSource(
+            SEVEN
+        ))]
+    );
+
+    // Cancelled by user.
+    workers.pick_folder_with("Choose".to_owned(), Box::new(|_| Ok(None)), run_sync);
+    let updates = workers.outbox.take();
+    assert_eq!(updates.picked, Some(PickedFolder::Cancelled));
+    assert_eq!(updates.messages, []);
+
+    // Portal error.
+    workers.pick_folder_with(
+        "Choose".to_owned(),
+        Box::new(|_| Err(PickError::Unavailable)),
+        run_sync,
+    );
+    let updates = workers.outbox.take();
+    assert_eq!(updates.picked, Some(PickedFolder::Cancelled));
+    assert_eq!(updates.messages, [Message::CannotPickFolder]);
+
+    // Panic inside picker resets flag and reports error.
+    workers.pick_folder_with("Choose".to_owned(), Box::new(|_| panic!("boom")), run_sync);
+    let updates = workers.outbox.take();
+    assert_eq!(updates.picked, Some(PickedFolder::Cancelled));
+    assert_eq!(updates.messages, [Message::CannotPickFolder]);
+
+    // Spawn failure resets flag and reports error.
+    let ((), written) = logged(|| {
+        workers.pick_folder_with("Choose".to_owned(), Box::new(|_| Ok(None)), |_, _| {
+            Err(io::Error::from(io::ErrorKind::WouldBlock))
+        });
+    });
+    assert!(
+        written.contains("cannot start the folder picker thread"),
+        "{written}"
+    );
+    let updates = workers.outbox.take();
+    assert_eq!(updates.picked, Some(PickedFolder::Cancelled));
+    assert_eq!(updates.messages, [Message::CannotPickFolder]);
+}
+
+#[test]
+fn pick_folder_ignores_duplicate_click_and_stopped_workers() {
+    let workers = workers();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let thread_workers = Arc::clone(&workers);
+    let handle = thread::spawn(move || {
+        thread_workers.pick_folder("Choose".to_owned(), move |_| {
+            entered_tx.send(()).unwrap();
+            release_rx.recv_timeout(LIMIT).unwrap();
+            Ok(None)
+        });
+    });
+    entered_rx.recv_timeout(LIMIT).unwrap();
+    // Second click while open does nothing.
+    workers.pick_folder("Choose".to_owned(), |_| {
+        panic!("duplicate picker must not spawn");
+    });
+    release_tx.send(()).unwrap();
+    handle.join().unwrap();
+    // Wait until detached thread posts Cancelled and clears `picking`.
+    let start = Instant::now();
+    while workers.picking.load(Ordering::Acquire) {
+        assert!(start.elapsed() < LIMIT, "picking flag never cleared");
+        thread::yield_now();
+    }
+    assert_eq!(workers.outbox.take().picked, Some(PickedFolder::Cancelled));
+
+    // After stop, picking is ignored.
+    workers.stop();
+    workers.pick_folder("Choose".to_owned(), |_| {
+        panic!("stopped workers must not spawn picker");
+    });
+    assert_eq!(workers.outbox.take().picked, None);
+}

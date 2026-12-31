@@ -256,6 +256,7 @@ fn a_headless_run_says_that_it_started_only_with_open_databases() {
             launch: &launch,
             session: Arc::new(session),
             expired: || {},
+            answers: None,
             pictures: None,
         };
         let ended = run_headless(context, &|_| Answer::Quit);
@@ -366,8 +367,11 @@ fn the_real_log_holds_no_file_name() {
     assert!(log.contains("watchdog_failed=None"), "{log}");
 }
 
-/// Runs with a session that looks at the picture store and then starts headlessly.
-fn run_and_look(case: &Case, look: &dyn Fn(Option<&DiskCache>)) -> Ended {
+/// Runs with a session that looks at both caches and then starts headlessly.
+fn run_and_look_caches(
+    case: &Case,
+    look: &dyn Fn(Option<&DiskCache>, Option<&DiskCache>),
+) -> Ended {
     let host = Host {
         dirs: &|| Ok(case.dirs()),
         on_panic: &|_, _| {},
@@ -375,12 +379,16 @@ fn run_and_look(case: &Case, look: &dyn Fn(Option<&DiskCache>)) -> Ended {
         activation_token: &|| None,
         notify_running: &|_, _| Err(HandoverError::Unsupported),
         run_session: &|context| {
-            look(context.pictures.as_ref());
+            look(context.pictures.as_ref(), context.answers.as_ref());
             run_headless(context, &|_| Answer::Quit)
         },
         expired: || {},
     };
     run(&Launch::default(), "0.1.0", &host).unwrap()
+}
+
+fn run_and_look(case: &Case, look: &dyn Fn(Option<&DiskCache>)) -> Ended {
+    run_and_look_caches(case, &|pictures, _| look(pictures))
 }
 
 #[cfg(unix)]
@@ -400,17 +408,71 @@ fn the_cache_folder_is_private() {
 #[test]
 fn the_session_gets_the_picture_store() {
     let case = Case::new();
-    let name = RefCell::new(String::new());
-    let ended = run_and_look(&case, &|store| {
-        let store = store.expect("a store");
-        *name.borrow_mut() = store
+    let picture = RefCell::new(String::new());
+    let answer = RefCell::new(String::new());
+    let ended = run_and_look_caches(&case, &|pictures, answers| {
+        let pictures = pictures.expect("a picture store");
+        *picture.borrow_mut() = pictures
             .put_content(b"a picture", Duration::from_hours(1), SystemTime::now())
+            .unwrap();
+        let answers = answers.expect("an answer cache");
+        *answer.borrow_mut() = answers
+            .put_content(b"{}", Duration::from_hours(1), SystemTime::now())
             .unwrap();
     });
     assert_eq!(ended, Ended::Normally);
-    let file = format!("{}.cache", name.borrow());
-    assert!(case.dirs().cache.join("artwork").join(file).is_file());
+    let pic_file = format!("{}.cache", picture.borrow());
+    let ans_file = format!("{}.cache", answer.borrow());
+    assert!(case.dirs().cache.join("artwork").join(pic_file).is_file());
+    assert!(case.dirs().cache.join("answers").join(ans_file).is_file());
+    assert_eq!(ANSWERS_BYTES, 134_217_728);
     assert!(!case.dirs().data.join("artwork").exists());
+    assert!(!case.dirs().data.join("answers").exists());
+}
+
+#[test]
+fn caches_fail_independently_without_stopping_koma() {
+    let case = Case::new();
+    fs::create_dir_all(case.dirs().cache).unwrap();
+    fs::write(case.dirs().cache.join("answers"), "a file in the way").unwrap();
+    let file = case.dir.path().join("answers.log");
+    let out = fs::File::create(&file).unwrap();
+    let log = LogThread::start(Box::new(out), 16).unwrap();
+    let ended =
+        tracing::subscriber::with_default(logging::subscriber(log.lines(), Level::INFO), || {
+            run_and_look_caches(&case, &|pictures, answers| {
+                assert!(pictures.is_some());
+                assert!(answers.is_none());
+            })
+        });
+    log.finish();
+    assert_eq!(ended, Ended::Normally);
+    let written = fs::read_to_string(file).unwrap();
+    assert!(written.contains("cannot use the answer cache"), "{written}");
+    assert!(
+        !written.contains(case.dir.path().to_str().unwrap()),
+        "{written}"
+    );
+}
+
+#[test]
+fn an_unusable_cache_folder_starts_with_no_caches() {
+    let case = Case::new();
+    fs::write(case.dirs().cache, "a file in the way").unwrap();
+    let file = case.dir.path().join("cache.log");
+    let out = fs::File::create(&file).unwrap();
+    let log = LogThread::start(Box::new(out), 16).unwrap();
+    let ended =
+        tracing::subscriber::with_default(logging::subscriber(log.lines(), Level::INFO), || {
+            run_and_look_caches(&case, &|pictures, answers| {
+                assert!(pictures.is_none());
+                assert!(answers.is_none());
+            })
+        });
+    log.finish();
+    assert_eq!(ended, Ended::Normally);
+    let written = fs::read_to_string(file).unwrap();
+    assert!(written.contains("cannot use the cache folder"), "{written}");
 }
 
 #[test]

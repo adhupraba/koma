@@ -165,3 +165,28 @@ settings-title = Settings
 settings-metadata = Metadata
 settings-offline = Offline mode
 settings-offline-body = Stops every request to online services. Your own folders and servers keep working.
+
+## App toasts and folder picker
+
+toast-source-removed = Removed { $name }
+toast-refreshing =
+    { $count ->
+        [0] No titles to refresh
+        [one] Refreshing metadata for { $count } title…
+       *[other] Refreshing metadata for { $count } titles…
+    }
+toast-not-watched = Koma can’t watch { $name } for changes and checks it every hour.
+toast-folder-inside-source = That folder is already inside { $name }.
+toast-folder-contains-source = That folder already contains { $name }.
+toast-cannot-refresh = Can’t refresh metadata right now.
+toast-library-not-saved = Koma couldn’t save changes to the library.
+toast-cannot-save = Koma couldn’t save that change.
+toast-damaged = Koma’s library database looks damaged and will be checked at the next start.
+toast-not-watched-unnamed = Koma can’t watch this folder for changes and checks it every hour.
+toast-cannot-pick-folder = Koma couldn’t open the folder dialog.
+toast-folder-not-unicode = That folder’s path isn’t valid Unicode.
+toast-folder-whole-system = Koma can’t add the whole system as a source.
+toast-folder-inside-other = That folder is already inside another source.
+toast-folder-contains-other = That folder already contains another source.
+toast-folder-not-readable = Koma can’t read that folder.
+pick-folder-title = Choose a folder

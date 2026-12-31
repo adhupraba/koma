@@ -184,3 +184,9 @@ fn an_unreadable_or_missing_path_is_refused() {
         }
     }
 }
+
+#[test]
+fn default_source_name_uses_last_component_or_full_path() {
+    assert_eq!(super::default_source_name("/data/Films"), "Films");
+    assert_eq!(super::default_source_name("/"), "/");
+}

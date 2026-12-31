@@ -422,6 +422,19 @@ fn a_replaced_message_pushes_no_other_out() {
 }
 
 #[test]
+fn picked_folder_debug_is_redacted() {
+    let chosen = format!(
+        "{:?}",
+        PickedFolder::Chosen {
+            path: "/secret/Movies".to_owned(),
+            default_name: "Movies".to_owned(),
+        }
+    );
+    assert_eq!(chosen, "Chosen(..)");
+    assert_eq!(format!("{:?}", PickedFolder::Cancelled), "Cancelled");
+}
+
+#[test]
 fn no_name_is_shown_for_debugging() {
     let shown = format!(
         "{:?}",

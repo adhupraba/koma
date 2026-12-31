@@ -1092,7 +1092,7 @@ fn closing_the_notice_starts_the_matches() {
 #[test]
 fn the_client_shares_the_switch() {
     let online = Online::new();
-    let parts = JobParts::new(&online, None);
+    let parts = JobParts::new(&online, None, None);
     let request = HttpRequest::get(
         koma_net::ProviderId::Tmdb,
         "https://api.themoviedb.org/3/test",

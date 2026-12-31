@@ -214,7 +214,10 @@ fn asked(workers: &Workers) -> Vec<ScanTask> {
 #[test]
 fn the_times_are_those_of_the_plan() {
     let times = Times::default();
-    assert_eq!((times.look, times.scan, times.hourly), (LOOK, SCAN, HOUR));
+    assert_eq!(
+        (times.look, times.scan, times.hourly, times.settle),
+        (LOOK, SCAN, HOUR, koma_library::watch_plan::SETTLE)
+    );
 }
 
 #[test]
@@ -1134,4 +1137,30 @@ fn a_refused_watch_thread_is_started_by_the_next_step() {
     assert_eq!(tries.load(Ordering::Relaxed), 3);
     threads.workers.stop();
     assert!(threads.workers.join_watchers(LIMIT));
+}
+
+#[test]
+fn timed_scan_and_renewal_wait_for_playback() {
+    let fixture = Fixture::seven();
+    let mut watch = fixture.watch(SEVEN);
+    fixture.turn(&mut watch, Duration::ZERO, nothing());
+    assert_eq!(fixture.asked(), [back(SEVEN)]);
+    assert_eq!(fixture.root().took(), ["look", "watch"]);
+    assert_eq!(watch.until(), fixture.start + LOOK);
+
+    // At the 6-hour mark while playing, neither timed scan nor watcher renewal runs,
+    // and `until` returns `next_look` rather than the past `next_scan`.
+    fixture.workers.set_playing(true);
+    fixture.root().looks([seen(5)]);
+    fixture.turn(&mut watch, SCAN, nothing());
+    assert_eq!(fixture.asked(), []);
+    assert_eq!(fixture.root().took(), ["look"]);
+    assert_eq!(watch.until(), fixture.start + SCAN + LOOK);
+
+    // Once playback ends, `until` selects `next_scan` and the turn renews and scans.
+    fixture.workers.set_playing(false);
+    assert_eq!(watch.until(), fixture.start + SCAN);
+    fixture.turn(&mut watch, SCAN + SECOND, nothing());
+    assert_eq!(fixture.root().took(), ["dropped", "watch"]);
+    assert_eq!(fixture.asked(), [whole(SEVEN)]);
 }

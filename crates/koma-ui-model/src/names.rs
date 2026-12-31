@@ -12,7 +12,8 @@ pub(crate) fn on_one_line(name: &str) -> String {
 }
 
 /// A name in a sentence: on one line, and cut after [`NAME_LIMIT`] characters.
-pub(crate) fn shortened(name: &str) -> String {
+#[must_use]
+pub fn shortened(name: &str) -> String {
     let name = on_one_line(name);
     if name.chars().nth(NAME_LIMIT).is_none() {
         return name;
