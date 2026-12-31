@@ -5,11 +5,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::SystemTime;
 
 use koma_core::{
-    Entry, EntryKind, FileId, FileStat, Interrupt, ItemId, ItemKey, ItemKind, JobTarget,
-    LibraryFile, LibraryStore, LibraryWrite, MediaSource, SourceError, SourceFolder, SourceId,
-    StoreError, VPath, job_priority,
+    BesideFile, Entry, EntryKind, FileId, FileStat, Interrupt, ItemId, ItemKey, ItemKind,
+    JobTarget, LibraryFile, LibraryStore, LibraryWrite, MediaSource, SourceError, SourceFolder,
+    SourceId, StoreError, VPath, job_priority,
 };
 
+use crate::beside_changes::{self, BesideChange, BesideOp};
+use crate::local;
 use crate::name::{self, Tags};
 use crate::title;
 
@@ -95,6 +97,20 @@ pub fn is_video_file(name: &str) -> bool {
         .any(|known| ext.eq_ignore_ascii_case(known))
 }
 
+/// Whether `name` is a non-hidden NFO file or recognised local artwork file.
+pub(crate) fn is_beside_file(name: &str) -> bool {
+    if name.starts_with('.') {
+        return false;
+    }
+    if let Some((stem, ext)) = name.rsplit_once('.')
+        && !stem.is_empty()
+        && ext.eq_ignore_ascii_case("nfo")
+    {
+        return true;
+    }
+    local::classify_local_artwork(name, None).is_some() || local::video_artwork_stem(name).is_some()
+}
+
 /// Whether `name` is a hidden or system folder ignored by the scanner.
 #[must_use]
 pub fn is_ignored_folder(name: &str) -> bool {
@@ -137,6 +153,7 @@ fn scan_source_with(
     }
     let folders = store.source_folders(source_id)?;
     let mut known = store.files(source_id)?;
+    let known_beside = store.beside_files(source_id)?;
     let Ok(root_entries) = media.list_with_stat(None) else {
         return Ok(ScanReport::default());
     };
@@ -169,6 +186,21 @@ fn scan_source_with(
         .collect();
     let diff = diff_files(None, &in_scope, &result, &mut report);
     apply_diff(store, now, interrupt, &mut known, diff, &mut report)?;
+    if !interrupt.is_triggered() {
+        let in_scope_beside: Vec<&BesideFile> = known_beside
+            .iter()
+            .filter(|file| !is_excluded(&folders, &file.path))
+            .collect();
+        let changes = beside_changes::plan(
+            None,
+            &in_scope_beside,
+            &result.seen_beside,
+            &result.listed_dirs,
+            report.too_many,
+            &known,
+        );
+        apply_beside(store, now, interrupt, &changes, &mut report)?;
+    }
     if report.complete && !interrupt.is_triggered() {
         store.write(now, &mut |batch| batch.listed(source_id, now))?;
     }
@@ -217,6 +249,7 @@ fn scan_folders_with(
     let source_id = first.source();
     let chosen = store.source_folders(source_id)?;
     let mut known = store.files(source_id)?;
+    let known_beside = store.beside_files(source_id)?;
     let mut room = most;
     for folder in folders {
         if interrupt.is_triggered() {
@@ -227,7 +260,15 @@ fn scan_folders_with(
             continue;
         }
         let (report, seen) = scan_one_folder(
-            room, folder, media, store, now, interrupt, &chosen, &mut known,
+            room,
+            folder,
+            media,
+            store,
+            now,
+            interrupt,
+            &chosen,
+            &mut known,
+            &known_beside,
         )?;
         room -= seen;
         total.add(report);
@@ -249,15 +290,27 @@ fn scan_one_folder(
     interrupt: &Interrupt,
     folders: &[SourceFolder],
     known: &mut Vec<LibraryFile>,
+    known_beside: &[BesideFile],
 ) -> Result<(ScanReport, usize), StoreError> {
     let source_id = folder.source();
     let in_scope: Vec<&LibraryFile> = known
         .iter()
         .filter(|file| file.path.is_in(folder) && !is_excluded(folders, &file.path))
         .collect();
-    if let Some(report) =
-        check_folder_chain(folder, media, store, now, interrupt, known, &in_scope)?
-    {
+    let in_scope_beside: Vec<&BesideFile> = known_beside
+        .iter()
+        .filter(|file| file.path.is_in(folder) && !is_excluded(folders, &file.path))
+        .collect();
+    if let Some(report) = check_folder_chain(
+        folder,
+        media,
+        store,
+        now,
+        interrupt,
+        known,
+        &in_scope,
+        &in_scope_beside,
+    )? {
         return Ok((report, 0));
     }
     let root_entries = match media.list_with_stat(Some(folder)) {
@@ -302,6 +355,17 @@ fn scan_one_folder(
     let result = walker.result;
     let diff = diff_files(Some(folder), &in_scope, &result, &mut report);
     apply_diff(store, now, interrupt, known, diff, &mut report)?;
+    if !interrupt.is_triggered() {
+        let changes = beside_changes::plan(
+            Some(folder),
+            &in_scope_beside,
+            &result.seen_beside,
+            &result.listed_dirs,
+            report.too_many,
+            known,
+        );
+        apply_beside(store, now, interrupt, &changes, &mut report)?;
+    }
     Ok((report, seen))
 }
 
@@ -310,6 +374,7 @@ fn scan_one_folder(
 /// Returns `Ok(None)` only when `folder` and all its ancestors are real [`EntryKind::Folder`] entries. Returning
 /// `Ok(Some(report))` handles unmounted roots, links, `Other` entries, errors and genuinely deleted folders without
 /// ever following a symlink or junction target.
+#[allow(clippy::too_many_arguments)] // carries the folder's in-scope known video and beside files
 fn check_folder_chain(
     folder: &VPath,
     media: &dyn MediaSource,
@@ -318,6 +383,7 @@ fn check_folder_chain(
     interrupt: &Interrupt,
     known: &[LibraryFile],
     in_scope: &[&LibraryFile],
+    in_scope_beside: &[&BesideFile],
 ) -> Result<Option<ScanReport>, StoreError> {
     let source_id = folder.source();
     let Ok(mut current_entries) = media.list_with_stat(None) else {
@@ -387,14 +453,24 @@ fn check_folder_chain(
         .map(|file| file.id)
         .collect();
     mark_gone_batches(store, now, interrupt, &to_mark_gone, &mut report)?;
+    let to_forget_beside: Vec<BesideChange> = in_scope_beside
+        .iter()
+        .filter(|file| !keep_exact_file || file.path != *folder)
+        .map(|file| BesideChange {
+            op: BesideOp::Forget(file.path.clone()),
+            videos: Vec::new(),
+        })
+        .collect();
+    apply_beside(store, now, interrupt, &to_forget_beside, &mut report)?;
     Ok(Some(report))
 }
 
-type DirListing = BTreeMap<String, EntryKind>;
+pub(crate) type DirListing = BTreeMap<String, EntryKind>;
 
 #[derive(Default)]
 struct WalkResult {
     seen_files: BTreeMap<String, (VPath, FileStat)>,
+    seen_beside: BTreeMap<String, (VPath, FileStat)>,
     listed_dirs: BTreeMap<Option<String>, DirListing>,
 }
 
@@ -471,20 +547,30 @@ impl Walker<'_> {
                     self.queue.push_back(child_path);
                 }
                 EntryKind::File => {
-                    if !is_video_file(&entry.name) || is_excluded(self.folders, &child_path) {
+                    if is_excluded(self.folders, &child_path) {
                         continue;
                     }
-                    if let Some(stat) = stat {
+                    if is_video_file(&entry.name) {
+                        if let Some(stat) = stat {
+                            let key = child_path.path().to_owned();
+                            self.result
+                                .seen_files
+                                .entry(key)
+                                .or_insert((child_path, stat));
+                        } else {
+                            self.report.complete = false;
+                            if !self.known_paths.contains(child_path.path()) {
+                                self.report.unavailable += 1;
+                            }
+                        }
+                    } else if is_beside_file(&entry.name)
+                        && let Some(stat) = stat
+                    {
                         let key = child_path.path().to_owned();
                         self.result
-                            .seen_files
+                            .seen_beside
                             .entry(key)
                             .or_insert((child_path, stat));
-                    } else {
-                        self.report.complete = false;
-                        if !self.known_paths.contains(child_path.path()) {
-                            self.report.unavailable += 1;
-                        }
                     }
                 }
                 // Never follow links or treat `Other` as deleted; the ancestor walk checks whether any known file lives here.
@@ -514,7 +600,7 @@ struct FileDiff {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Absence {
+pub(crate) enum Absence {
     Missing,
     Unavailable,
     Unlisted,
@@ -578,7 +664,7 @@ fn diff_files(
 }
 
 /// Walks the component chain from `start` down to `path` inside `listed_dirs`.
-fn check_absence(
+pub(crate) fn check_absence(
     start: Option<&VPath>,
     path: &VPath,
     listed_dirs: &BTreeMap<Option<String>, DirListing>,
@@ -631,13 +717,13 @@ fn check_absence(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct PartGroupKey {
+pub(crate) struct PartGroupKey {
     folder: String,
     plain_title: String,
     year: Option<u16>,
 }
 
-enum NewItem {
+pub(crate) enum NewItem {
     Film {
         title: String,
         year: Option<u16>,
@@ -657,7 +743,7 @@ enum NewItem {
     },
 }
 
-fn classify(path: &VPath) -> Option<NewItem> {
+pub(crate) fn classify(path: &VPath) -> Option<NewItem> {
     let raw = path.path();
     classify_parsed(raw, name::parse(raw))
 }
@@ -752,41 +838,20 @@ fn apply_diff(
     report: &mut ScanReport,
 ) -> Result<(), StoreError> {
     mark_gone_batches(store, now, interrupt, &diff.to_mark_gone, report)?;
+    let marked: BTreeSet<i64> = diff.to_mark_gone[..report.gone]
+        .iter()
+        .map(|id| id.0)
+        .collect();
+    for file in known.iter_mut() {
+        if marked.contains(&file.id.0) {
+            file.gone = true;
+        }
+    }
     if interrupt.is_triggered() {
         report.complete = false;
         return Ok(());
     }
-    for chunk in diff.to_save.chunks(BATCH_SIZE) {
-        if interrupt.is_triggered() {
-            report.complete = false;
-            return Ok(());
-        }
-        store.write(now, &mut |batch| {
-            for entry in chunk {
-                let file_id = batch.save_file(&entry.path, entry.stat)?;
-                if entry.stat_changed {
-                    if entry.stat.size > 0 {
-                        batch.enqueue_job(
-                            JobTarget::Fingerprint(file_id),
-                            job_priority::FINGERPRINT,
-                        )?;
-                    }
-                    batch.enqueue_job(JobTarget::Probe(file_id), job_priority::NORMAL)?;
-                } else if !entry.fingerprinted && entry.stat.size > 0 {
-                    batch
-                        .enqueue_job(JobTarget::Fingerprint(file_id), job_priority::FINGERPRINT)?;
-                }
-            }
-            Ok(())
-        })?;
-        for entry in chunk {
-            if entry.returned {
-                report.returned += 1;
-            } else {
-                report.changed += 1;
-            }
-        }
-    }
+    save_changed_batches(store, now, interrupt, known, &diff.to_save, report)?;
     if interrupt.is_triggered() {
         report.complete = false;
         return Ok(());
@@ -850,6 +915,92 @@ fn apply_diff(
     }
     if interrupt.is_triggered() {
         report.complete = false;
+    }
+    Ok(())
+}
+
+fn save_changed_batches(
+    store: &dyn LibraryStore,
+    now: SystemTime,
+    interrupt: &Interrupt,
+    known: &mut [LibraryFile],
+    to_save: &[SavedFile],
+    report: &mut ScanReport,
+) -> Result<(), StoreError> {
+    for chunk in to_save.chunks(BATCH_SIZE) {
+        if interrupt.is_triggered() {
+            report.complete = false;
+            return Ok(());
+        }
+        store.write(now, &mut |batch| {
+            for entry in chunk {
+                let file_id = batch.save_file(&entry.path, entry.stat)?;
+                if entry.stat_changed {
+                    if entry.stat.size > 0 {
+                        batch.enqueue_job(
+                            JobTarget::Fingerprint(file_id),
+                            job_priority::FINGERPRINT,
+                        )?;
+                    }
+                    batch.enqueue_job(JobTarget::Probe(file_id), job_priority::NORMAL)?;
+                } else if !entry.fingerprinted && entry.stat.size > 0 {
+                    batch
+                        .enqueue_job(JobTarget::Fingerprint(file_id), job_priority::FINGERPRINT)?;
+                }
+            }
+            Ok(())
+        })?;
+        let mut updated: HashMap<&str, FileStat> = HashMap::new();
+        for entry in chunk {
+            updated.insert(entry.path.path(), entry.stat);
+            if entry.returned {
+                report.returned += 1;
+            } else {
+                report.changed += 1;
+            }
+        }
+        for file in known.iter_mut() {
+            if let Some(&stat) = updated.get(file.path.path()) {
+                file.gone = false;
+                file.stat = stat;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes beside-file changes and notifies the affected items in the same transaction, in batches of [`BATCH_SIZE`].
+fn apply_beside(
+    store: &dyn LibraryStore,
+    now: SystemTime,
+    interrupt: &Interrupt,
+    changes: &[BesideChange],
+    report: &mut ScanReport,
+) -> Result<(), StoreError> {
+    for chunk in changes.chunks(BATCH_SIZE) {
+        if interrupt.is_triggered() {
+            report.complete = false;
+            return Ok(());
+        }
+        let mut batch_videos = BTreeSet::new();
+        for change in chunk {
+            for &id in &change.videos {
+                batch_videos.insert(id.0);
+            }
+        }
+        let batch_videos: Vec<FileId> = batch_videos.into_iter().map(FileId).collect();
+        store.write(now, &mut |batch| {
+            for change in chunk {
+                match &change.op {
+                    BesideOp::Save(file) => batch.save_beside(file)?,
+                    BesideOp::Forget(path) => batch.forget_beside(path)?,
+                }
+            }
+            if !batch_videos.is_empty() {
+                batch.beside_changed(&batch_videos)?;
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }

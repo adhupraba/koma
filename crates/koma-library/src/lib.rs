@@ -6,6 +6,7 @@
 #![deny(missing_docs)]
 
 mod beside;
+mod beside_changes;
 mod enrich;
 pub mod fingerprint;
 pub mod jobs;

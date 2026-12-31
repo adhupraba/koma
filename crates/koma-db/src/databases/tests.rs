@@ -11,6 +11,7 @@ const LATER: Schemas = Schemas {
         CURRENT.library[1],
         CURRENT.library[2],
         CURRENT.library[3],
+        CURRENT.library[4],
         FILMS,
     ],
     user: &[CURRENT.user[0], FILMS],
@@ -20,6 +21,7 @@ const FILMS: &str = "CREATE TABLE films (title TEXT);";
 const VERSION_1: &str = include_str!("../../tests/fixtures/library-v1.sql");
 const VERSION_2: &str = include_str!("../../tests/fixtures/library-v2.sql");
 const VERSION_3: &str = include_str!("../../tests/fixtures/library-v3.sql");
+const VERSION_4: &str = include_str!("../../tests/fixtures/library-v4.sql");
 
 struct Folder(TempDir);
 
@@ -171,7 +173,7 @@ fn a_newer_library_is_refused() {
     let error = Databases::open_with(&folder.data(), current_user).err();
     let newer = DbError::Newer {
         file: DbFile::Library,
-        schema: 5,
+        schema: 6,
         koma: env!("CARGO_PKG_VERSION").to_owned(),
     };
     assert_eq!(error, Some(newer));
@@ -257,7 +259,7 @@ fn a_library_of_version_1_is_brought_to_the_current_version() {
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
     let library = databases.library.lock();
-    assert_eq!(version_of(&library), 4);
+    assert_eq!(version_of(&library), 5);
     // `episodes_by_show` has taken the place of the index by show.
     let old: i64 = library
         .query_row(
@@ -317,7 +319,7 @@ fn a_library_of_version_2_is_brought_to_the_current_version() {
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
     let library = databases.library.lock();
-    assert_eq!(version_of(&library), 4);
+    assert_eq!(version_of(&library), 5);
     let names = "SELECT id, name_title, name_year FROM files ORDER BY id";
     assert_eq!(
         table(&library, names),
@@ -384,7 +386,7 @@ fn version_3_keeps_its_jobs() {
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
     let library = databases.library.lock();
-    assert_eq!(version_of(&library), 4);
+    assert_eq!(version_of(&library), 5);
     assert_eq!(
         table(&library, JOBS),
         [
@@ -418,6 +420,61 @@ fn version_4_queues_what_has_no_details_yet() {
         table(&library, queued),
         ["2|-10|0|0", "5|-10|0|0", "7|-10|0|0", "8|-10|0|0"]
     );
+}
+
+#[test]
+fn version_4_of_the_library_is_what_was_released() {
+    let released = format!(
+        "{}\n{}\n{}\n{}",
+        CURRENT.library[0], CURRENT.library[1], CURRENT.library[2], CURRENT.library[3]
+    );
+    assert_eq!(schema_of(VERSION_4), schema_of(&released));
+}
+
+#[test]
+fn version_4_becomes_5() {
+    let tables = ["items", "files", "item_files", "item_genres", "credits"];
+    let (folder, before) = released(VERSION_4, &tables);
+    let databases = folder.open();
+    assert_eq!(databases.library_state(), LibraryState::Kept);
+    {
+        let library = databases.library.lock();
+        assert_eq!(version_of(&library), 5);
+        assert_eq!(
+            table(&library, JOBS),
+            [
+                "2|fingerprint|12|10|0|0",
+                "5|probe|13|0|3|1700000000000",
+                "6|match|9|0|0|0",
+                "9|match|3|100|1|1600000000000",
+            ]
+        );
+        let enrich = "SELECT id, target, priority, attempts, not_before, misses FROM jobs WHERE kind = 'enrich'";
+        assert_eq!(table(&library, enrich), ["14|7|-10|2|1700000005000|3"]);
+        let after: Vec<_> = tables.iter().map(|name| count(&library, name)).collect();
+        assert_eq!(after, before);
+        let check = "PRAGMA foreign_key_check";
+        assert_eq!(table(&library, check), Vec::<String>::new());
+        assert_eq!(count(&library, "beside_files"), 0);
+    }
+    let source = koma_core::SourceId(1);
+    assert_eq!(databases.beside_files(source), Ok(Vec::new()));
+    let path = koma_core::VPath::new(source, "Glass Harbour/poster.jpg").unwrap();
+    let beside = koma_core::BesideFile {
+        path: path.clone(),
+        stat: koma_core::FileStat {
+            size: 512,
+            modified: std::time::UNIX_EPOCH + std::time::Duration::from_secs(10),
+        },
+    };
+    databases
+        .write(std::time::UNIX_EPOCH, |batch| batch.save_beside(&beside))
+        .unwrap();
+    assert_eq!(databases.beside_files(source), Ok(vec![beside]));
+    databases
+        .write(std::time::UNIX_EPOCH, |batch| batch.forget_beside(&path))
+        .unwrap();
+    assert_eq!(databases.beside_files(source), Ok(Vec::new()));
 }
 
 #[test]
@@ -683,7 +740,7 @@ fn a_newer_file_with_unknown_syntax_is_newer_and_not_damaged() {
         let newer = DbError::Newer {
             file,
             schema: match file {
-                DbFile::Library => 5,
+                DbFile::Library => 6,
                 DbFile::User => 2,
             },
             koma: "unknown".to_owned(),
@@ -698,7 +755,7 @@ fn a_newer_file_with_unknown_syntax_is_newer_and_not_damaged() {
 fn the_check_tells_a_newer_file_from_a_damaged_one() {
     let newer = |file, koma: &str| {
         let schema = match file {
-            DbFile::Library => 5,
+            DbFile::Library => 6,
             DbFile::User => 2,
         };
         let koma = koma.to_owned();

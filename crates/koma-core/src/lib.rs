@@ -33,9 +33,9 @@ pub use jobs::{
     SearchCandidate, SearchError, SearchKind, TitleSearch, job_priority,
 };
 pub use library::{
-    Card, CardKind, Credit, CreditRole, FileId, FileStat, Genre, ItemDetails, ItemFile, ItemId,
-    ItemKind, ItemMetadata, LibraryCounts, LibraryFile, LibraryStore, LibraryWrite, SearchHits,
-    StoreError, TitleKind, TitleOrder, TitleQuery,
+    BesideFile, Card, CardKind, Credit, CreditRole, FileId, FileStat, Genre, ItemDetails, ItemFile,
+    ItemId, ItemKind, ItemMetadata, LibraryCounts, LibraryFile, LibraryStore, LibraryWrite,
+    SearchHits, StoreError, TitleKind, TitleOrder, TitleQuery,
 };
 pub use location::{Source, SourceFolder, SourceId, VPath, VPathError};
 pub use media::{

@@ -54,29 +54,52 @@ struct Folder<'a> {
     videos: Vec<&'a str>,
 }
 
+/// Which folders to step above when looking for files shared by an item.
+#[derive(Clone, Copy)]
+pub(crate) enum ClimbKind {
+    None,
+    Film,
+    Show,
+}
+
 /// The folder of a path, `None` for the root, and the name in it.
-fn split(path: &str) -> (Option<&str>, &str) {
+pub(crate) fn split(path: &str) -> (Option<&str>, &str) {
     path.rsplit_once('/')
         .map_or((None, path), |(folder, name)| (Some(folder), name))
 }
 
+/// Steps above part folders (for films) or season and part folders (for shows), returning the resulting folder and
+/// the child entry leading toward the original file.
+pub(crate) fn climb_folder<'a>(
+    mut path: Option<&'a str>,
+    mut next: &'a str,
+    kind: ClimbKind,
+) -> (Option<&'a str>, &'a str) {
+    // The folder of a disc or of a season is not where the files of a film or show are put.
+    let climbs: fn(&str, Option<&str>) -> bool = match kind {
+        ClimbKind::None => return (path, next),
+        ClimbKind::Film => |name, _| is_part_folder(name),
+        ClimbKind::Show => |name, above| is_season_folder(name, above) || is_part_folder(name),
+    };
+    let season_or_disc =
+        |&(above, name): &(Option<&str>, &str)| climbs(name, above.map(|above| split(above).1));
+    while let Some((above, name)) = path.map(split).filter(season_or_disc) {
+        (path, next) = (above, name);
+    }
+    (path, next)
+}
+
 /// The folders to look into, each once, in the order of the files.
 fn folders(item: &DetailsItem) -> Vec<Folder<'_>> {
-    // The folder of a disc or of a season is not where the files of a film or show are put.
-    let climbs: fn(&str, Option<&str>) -> bool = match item.kind {
-        MatchItemKind::Film => |name, _| is_part_folder(name),
-        MatchItemKind::Show => |name, above| is_season_folder(name, above) || is_part_folder(name),
-        MatchItemKind::Episode { .. } | MatchItemKind::Other => |_, _| false,
+    let climb = match item.kind {
+        MatchItemKind::Film => ClimbKind::Film,
+        MatchItemKind::Show => ClimbKind::Show,
+        MatchItemKind::Episode { .. } | MatchItemKind::Other => ClimbKind::None,
     };
     let mut folders: Vec<Folder<'_>> = Vec::new();
     for file in &item.files {
-        let (mut path, video) = split(file.path());
-        let mut next = video;
-        let season_or_disc =
-            |&(above, name): &(Option<&str>, &str)| climbs(name, above.map(|above| split(above).1));
-        while let Some((above, name)) = path.map(split).filter(season_or_disc) {
-            (path, next) = (above, name);
-        }
+        let (path, video) = split(file.path());
+        let (path, next) = climb_folder(path, video, climb);
         let video = video.rsplit_once('.').map_or(video, |(stem, _)| stem);
         let source = file.source();
         let known = folders

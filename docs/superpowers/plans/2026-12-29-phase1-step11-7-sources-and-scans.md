@@ -906,20 +906,20 @@ CREATE TABLE beside_files (
 ) STRICT, WITHOUT ROWID;
 ```
 
-- [ ] First look at how 5c decides which folder belongs to a show and when it is shared (`beside.rs`, `folder_is_shared` with its fourth argument `by_shows`, and `is_season_folder` with the folder above), and use the same functions here.
-- [ ] The walk keeps entries of the kind `File` that end in `.nfo` or have a recognised picture name. They count against `MOST_FILES`.
-- [ ] `beside_changes.rs` is a pure function from the known files, the found files, the listed folders and the videos to "save", "forget" and "videos concerned" (D30). A file is forgotten only when its folder **was listed** without it, or is gone by the rule that the scanner has for videos.
-- [ ] Batches of 64 after the videos were written; the rows and `beside_changed` for their videos are in **one** transaction. What an interrupt leaves out, the next scan finds.
-- [ ] `beside_changed` deletes and inserts the row in `jobs`, with the old priority if it was higher. `Match` only for `none` and `review`, and only when no file of the item waits for its fingerprint.
-- [ ] `clean_up` drops the rows of removed sources, in its steps.
-- [ ] The first scan with version 5 finds every such file new and queues its items once. If a version of Koma has been released by then, the first scan only saves the rows.
+- [x] First look at how 5c decides which folder belongs to a show and when it is shared (`beside.rs`, `folder_is_shared` with its fourth argument `by_shows`, and `is_season_folder` with the folder above), and use the same functions here.
+- [x] The walk keeps entries of the kind `File` that end in `.nfo` or have a recognised picture name. They count against `MOST_FILES`.
+- [x] `beside_changes.rs` is a pure function from the known files, the found files, the listed folders and the videos to "save", "forget" and "videos concerned" (D30). A file is forgotten only when its folder **was listed** without it, or is gone by the rule that the scanner has for videos.
+- [x] Batches of 64 after the videos were written; the rows and `beside_changed` for their videos are in **one** transaction. What an interrupt leaves out, the next scan finds.
+- [x] `beside_changed` deletes and inserts the row in `jobs`, with the old priority if it was higher. `Match` only for `none` and `review`, and only when no file of the item waits for its fingerprint.
+- [x] `clean_up` drops the rows of removed sources, in its steps.
+- [x] The first scan with version 5 finds every such file new and queues its items once. If a version of Koma has been released by then, the first scan only saves the rows.
 
 **Tests:** `an_nfo_with_the_name_of_a_video_queues_only_that` (three films in one folder, the file belongs to the one in the middle), `a_poster_in_a_shared_folder_queues_nothing`, `tvshow_nfo_queues_the_show_and_its_episodes` (also in a folder "Bloom S01"), `an_old_file_copied_in_is_noticed`, `a_file_from_the_future_is_noticed_once`, `a_removed_poster_is_noticed`, `an_unreadable_folder_forgets_nothing` (also a dead link, kind `Other`), `a_title_in_review_is_matched_again`, `no_match_before_the_fingerprint`, `a_change_during_the_job_is_not_lost` (the job is taken, the change comes, the job is completed: one job is left), `an_interrupt_between_batches_is_made_up_for`, `a_scan_of_one_folder_forgets_only_there`, `version_4_becomes_5` (with a fixture).
 
 **Commits:** `feat(db): remember files beside videos`, `feat(library): notice new nfo and picture files`
 
 ### Task 27: Documents and Gate of 7i
-- [ ] The scan example again, before and after; tables of `library.db`; the finding D26 of plan 5 goes from the progress file.
+- [x] The scan example again, before and after; tables of `library.db`; the finding D26 of plan 5 goes from the progress file.
 
 ## Behaviour in Special Cases
 

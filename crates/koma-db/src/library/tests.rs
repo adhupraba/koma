@@ -2957,6 +2957,18 @@ const CHANGES: &[Change] = &[
             batch.enqueue_matches_for_file(&path)
         })
     },
+    |library| {
+        let file = file_id(library, "d")?;
+        let beside = BesideFile {
+            path: library.path("d/poster.jpg"),
+            stat: stat(17),
+        };
+        library.databases.write(day(206), |batch| {
+            batch.save_beside(&beside)?;
+            batch.beside_changed(&[file])?;
+            batch.forget_beside(&beside.path)
+        })
+    },
     // Marks by hand and at the end of a video, with their undo. The second mark is the same as the first, so that it
     // can be made again when its undo fails.
     |library| {
@@ -3990,4 +4002,482 @@ fn a_removed_source_goes_at_once() {
     assert_eq!(library.databases.clean_up(day(2)), Ok(false));
     assert!(library.items().is_empty());
     assert!(library.watched(&key(1)));
+}
+
+#[test]
+fn beside_files_round_trip_update_forget_and_isolate_sources() {
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("Archive", "/archive")
+        .unwrap();
+    let path_a = VPath::new(library.source, "Alpha/poster.jpg").unwrap();
+    let path_b = VPath::new(other, "Alpha/poster.jpg").unwrap();
+    let nfo_a = VPath::new(library.source, "Alpha/Alpha.nfo").unwrap();
+    let file_a = BesideFile {
+        path: path_a.clone(),
+        stat: FileStat {
+            size: 100,
+            modified: day(1),
+        },
+    };
+    let file_b = BesideFile {
+        path: path_b.clone(),
+        stat: FileStat {
+            size: 200,
+            modified: day(2),
+        },
+    };
+    let file_nfo = BesideFile {
+        path: nfo_a.clone(),
+        stat: FileStat {
+            size: 300,
+            modified: day(3),
+        },
+    };
+    library.write(day(1), |batch| {
+        batch.save_beside(&file_nfo)?;
+        batch.save_beside(&file_a)?;
+        batch.save_beside(&file_b)
+    });
+    // Ordered by path within each source, never mixing sources with equal relative paths.
+    assert_eq!(
+        library.databases.beside_files(library.source),
+        Ok(vec![file_nfo.clone(), file_a])
+    );
+    assert_eq!(library.databases.beside_files(other), Ok(vec![file_b]));
+
+    let updated_a = BesideFile {
+        path: path_a.clone(),
+        stat: FileStat {
+            size: 150,
+            modified: day(5),
+        },
+    };
+    library.write(day(5), |batch| batch.save_beside(&updated_a));
+    assert_eq!(
+        library.databases.beside_files(library.source),
+        Ok(vec![file_nfo.clone(), updated_a])
+    );
+
+    library.write(day(6), |batch| batch.forget_beside(&path_a));
+    assert_eq!(
+        library.databases.beside_files(library.source),
+        Ok(vec![file_nfo])
+    );
+    assert_eq!(library.databases.beside_files(other).unwrap().len(), 1);
+}
+
+fn add_show_episode(
+    library: &Library,
+    name: &str,
+    title: &str,
+    year: u16,
+    ep_path: &str,
+    content: u8,
+) -> (ItemId, FileId, ItemId) {
+    let show = library.write(day(1), |batch| {
+        batch.add_show(&show_key(name), title, Some(year))
+    });
+    let (file, ep) = library.add(
+        ep_path,
+        content,
+        ItemKind::Episode {
+            show,
+            season: Some(1),
+            episode: 1,
+        },
+        day(1),
+    );
+    (show, file, ep)
+}
+
+#[test]
+fn beside_changed_queues_enrich_and_match_by_state_and_kind() {
+    use koma_core::{JobKind, JobTarget, job_priority};
+
+    let library = Library::new();
+    // Empty and unknown file ids are no-ops.
+    library.write(day(1), |batch| {
+        batch.beside_changed(&[])?;
+        batch.beside_changed(&[FileId(9999)])
+    });
+
+    // Matched film: Enrich only.
+    let (matched_file, matched_item) = library.film("Matched/a.mkv", 1, day(1));
+    let matched_item = library.matched(matched_item, &film(11), day(1));
+    // Chosen film: Enrich only.
+    let (chosen_file, chosen_item) = library.film("Chosen/b.mkv", 2, day(1));
+    library.write(day(1), |batch| {
+        batch.set_match(chosen_item, &film(12), true).map(drop)
+    });
+    // Film in review, fingerprinted: Match only (no Enrich).
+    let (review_file, review_item) = library.film("Review/c.mkv", 3, day(1));
+    library.write(day(1), |batch| batch.needs_review(review_item));
+    // Film in none, un-fingerprinted non-empty: neither Match nor Enrich.
+    let (unfp_file, unfp_item) = library.add("Unfp/d.mkv", 4, ItemKind::Film, day(1));
+    // Film in none, 0-byte file: Match only (0-byte does not block Match).
+    let (empty_file, empty_item) = library.write(day(1), |batch| {
+        let f = batch.save_file(&library.path("Empty/e.mkv"), stat(0))?;
+        let i = batch.add_item(ItemKind::Film, "Empty", None)?;
+        batch.add_part(i, f, 1)?;
+        Ok((f, i))
+    });
+    // Other video: Enrich only.
+    let (other_file, other_item) = library.add("Other/clip.mkv", 5, ItemKind::Other, day(1));
+    let (show_found, ep_found_file, ep_found_item) = add_show_episode(
+        &library,
+        "found show",
+        "Found Show",
+        2020,
+        "FoundShow/s01e01.mkv",
+        6,
+    );
+    let show_found = library.matched(show_found, &ItemKey::show(21), day(1));
+    let (show_none, ep_none_file, ep_none_item) = add_show_episode(
+        &library,
+        "none show",
+        "None Show",
+        2021,
+        "NoneShow/s01e01.mkv",
+        7,
+    );
+    library.fingerprint(ep_none_file, 7, day(1));
+    let (show_blocked, ep_blocked_file, ep_blocked_item) = add_show_episode(
+        &library,
+        "blocked show",
+        "Blocked Show",
+        2022,
+        "BlockedShow/s01e01.mkv",
+        8,
+    );
+    library.write(day(1), |batch| batch.needs_review(show_blocked));
+    let files = [
+        matched_file,
+        chosen_file,
+        review_file,
+        unfp_file,
+        empty_file,
+        other_file,
+        ep_found_file,
+        ep_none_file,
+        ep_blocked_file,
+    ];
+    library
+        .databases
+        .library
+        .lock()
+        .execute("DELETE FROM jobs", [])
+        .unwrap();
+    library.write(day(2), |batch| batch.beside_changed(&files));
+    let conn = library.databases.library.lock();
+    let sql = "SELECT kind, target, priority FROM jobs ORDER BY kind, target";
+    let jobs = all(&conn, sql, [], |row| <(String, i64, i32)>::try_from(row)).unwrap();
+    drop(conn);
+    let mut expected = vec![
+        ("enrich".to_owned(), matched_item.0, job_priority::DETAILS),
+        ("enrich".to_owned(), chosen_item.0, job_priority::DETAILS),
+        ("enrich".to_owned(), other_item.0, job_priority::DETAILS),
+        ("enrich".to_owned(), show_found.0, job_priority::DETAILS),
+        ("enrich".to_owned(), ep_found_item.0, job_priority::DETAILS),
+        ("enrich".to_owned(), ep_none_item.0, job_priority::DETAILS),
+        (
+            "enrich".to_owned(),
+            ep_blocked_item.0,
+            job_priority::DETAILS,
+        ),
+        ("match".to_owned(), review_item.0, job_priority::NORMAL),
+        ("match".to_owned(), empty_item.0, job_priority::NORMAL),
+        ("match".to_owned(), show_none.0, job_priority::NORMAL),
+    ];
+    expected.sort();
+    assert_eq!(jobs, expected);
+    assert!(
+        !jobs
+            .iter()
+            .any(|(_, target, _)| *target == unfp_item.0 || *target == show_blocked.0)
+    );
+    let _ = (JobKind::Enrich, JobTarget::Enrich(matched_item));
+}
+
+#[test]
+fn a_change_during_the_job_is_not_lost() {
+    use koma_core::{JobKind, job_priority};
+
+    let library = Library::new();
+    let (file, item) = library.film("Harbour/a.mkv", 1, day(1));
+    let item = library.matched(item, &film(77), day(1));
+    library.write(day(1), |batch| {
+        batch.enqueue_job(koma_core::JobTarget::Enrich(item), job_priority::VISIBLE)
+    });
+    let old = library
+        .databases
+        .next_job(day(1), &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    library.write(day(1), |batch| {
+        batch.count_miss(old.id)?;
+        batch.fail_job(old.id, old.attempts, day(2))
+    });
+    // Change arrives while the old job is running.
+    library.write(day(1), |batch| batch.beside_changed(&[file]));
+    // Completing the old job must not remove the newly inserted row.
+    library.write(day(1), |batch| batch.complete_job(old.id));
+
+    let fresh = library
+        .databases
+        .next_job(day(1), &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    assert!(fresh.id.0 > old.id.0, "expected fresh row id > old row id");
+    assert_eq!(fresh.target, koma_core::JobTarget::Enrich(item));
+    assert_eq!(fresh.priority, job_priority::VISIBLE);
+    assert_eq!(fresh.attempts, 0);
+    assert_eq!(fresh.not_before, UNIX_EPOCH);
+    assert_eq!(fresh.misses, 0);
+
+    // If deleting or inserting a job fails, beside_changed propagates the error and rolls back.
+    let (rev_file, rev_item) = library.film("RevErr/r.mkv", 9, day(1));
+    library.write(day(1), |batch| {
+        batch.needs_review(rev_item)?;
+        batch.enqueue_job(koma_core::JobTarget::Match(rev_item), 0)
+    });
+    library
+        .databases
+        .library
+        .lock()
+        .execute_batch(
+            "CREATE TRIGGER block_job_delete BEFORE DELETE ON jobs
+             BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+        )
+        .unwrap();
+    for target in [file, rev_file] {
+        let err = library
+            .databases
+            .write(day(2), |batch| batch.beside_changed(&[target]))
+            .unwrap_err();
+        assert!(matches!(err, DbError::Sqlite { file: FILE, .. }), "{err:?}");
+    }
+    library
+        .databases
+        .library
+        .lock()
+        .execute_batch(
+            "DROP TRIGGER block_job_delete;
+             CREATE TRIGGER block_job_insert BEFORE INSERT ON jobs
+             BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+        )
+        .unwrap();
+    let err = library
+        .databases
+        .write(day(2), |batch| batch.beside_changed(&[file]))
+        .unwrap_err();
+    assert!(matches!(err, DbError::Sqlite { file: FILE, .. }), "{err:?}");
+
+    // An invalid stored path in beside_files returns UnknownValue.
+    library
+        .databases
+        .library
+        .lock()
+        .execute(
+            "INSERT INTO beside_files (source, path, size, modified) VALUES (?1, ?2, 1, 0)",
+            (library.source.0, "../bad"),
+        )
+        .unwrap();
+    let err = library.databases.beside_files(library.source).unwrap_err();
+    assert_eq!(err, DbError::UnknownValue(FILE));
+}
+
+#[test]
+fn clean_up_drops_beside_files_of_removed_sources_in_steps() {
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("Removed", "/removed")
+        .unwrap();
+    let kept_beside = BesideFile {
+        path: library.path("Keep/poster.jpg"),
+        stat: stat(10),
+    };
+    library.write(day(1), |batch| batch.save_beside(&kept_beside));
+
+    // 200 beside files from a removed source finish in one step.
+    library.write(day(1), |batch| {
+        for idx in 0..200_u64 {
+            batch.save_beside(&BesideFile {
+                path: VPath::new(other, format!("f{idx}/poster.jpg")).unwrap(),
+                stat: stat(idx + 1),
+            })?;
+        }
+        Ok(())
+    });
+    library.databases.user().remove_source(other).unwrap();
+    assert_eq!(library.databases.clean_up(day(2)), Ok(false));
+    assert_eq!(library.databases.beside_files(other), Ok(Vec::new()));
+    assert_eq!(
+        library.databases.beside_files(library.source),
+        Ok(vec![kept_beside.clone()])
+    );
+
+    // 201 beside files from a removed source take two steps.
+    let other2 = library
+        .databases
+        .user()
+        .add_source("Removed2", "/removed2")
+        .unwrap();
+    library.write(day(1), |batch| {
+        for idx in 0..201_u64 {
+            batch.save_beside(&BesideFile {
+                path: VPath::new(other2, format!("g{idx}/poster.jpg")).unwrap(),
+                stat: stat(idx + 1),
+            })?;
+        }
+        Ok(())
+    });
+    library.databases.user().remove_source(other2).unwrap();
+    assert_eq!(library.databases.clean_up(day(2)), Ok(true));
+    assert_eq!(library.databases.beside_files(other2).unwrap().len(), 1);
+    assert_eq!(library.databases.clean_up(day(2)), Ok(false));
+    assert_eq!(library.databases.beside_files(other2), Ok(Vec::new()));
+    assert_eq!(
+        library.databases.beside_files(library.source),
+        Ok(vec![kept_beside.clone()])
+    );
+
+    // 200 removed-source files + 1 removed-source beside file return `true`.
+    let other3 = library
+        .databases
+        .user()
+        .add_source("Removed3", "/removed3")
+        .unwrap();
+    library.write(day(1), |batch| {
+        for idx in 0..200_u64 {
+            let name = format!("h{idx}.mkv");
+            let file = batch.save_file(&VPath::new(other3, &name).unwrap(), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)?;
+        }
+        batch.save_beside(&BesideFile {
+            path: VPath::new(other3, "h0/poster.jpg").unwrap(),
+            stat: stat(99),
+        })
+    });
+    library.databases.user().remove_source(other3).unwrap();
+    assert_eq!(library.databases.clean_up(day(2)), Ok(true));
+    assert!(library.items().is_empty());
+    assert_eq!(library.databases.beside_files(other3).unwrap().len(), 1);
+    assert_eq!(library.databases.clean_up(day(2)), Ok(false));
+    assert_eq!(library.databases.beside_files(other3), Ok(Vec::new()));
+    assert_eq!(
+        library.databases.beside_files(library.source),
+        Ok(vec![kept_beside])
+    );
+}
+
+#[test]
+fn clean_up_surfaces_beside_delete_error() {
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("Removed", "/removed")
+        .unwrap();
+    library.write(day(1), |batch| {
+        batch.save_beside(&BesideFile {
+            path: VPath::new(other, "x/poster.jpg").unwrap(),
+            stat: stat(1),
+        })
+    });
+    library.databases.user().remove_source(other).unwrap();
+    library
+        .databases
+        .library
+        .lock()
+        .execute_batch(
+            "CREATE TRIGGER block_beside_delete BEFORE DELETE ON beside_files
+             BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+        )
+        .unwrap();
+    let err = library.databases.clean_up(day(2)).unwrap_err();
+    assert!(matches!(err, DbError::Sqlite { file: FILE, .. }), "{err:?}");
+    library
+        .databases
+        .library
+        .lock()
+        .execute_batch("DROP TABLE beside_files;")
+        .unwrap();
+    let err = library.databases.beside_files(library.source).unwrap_err();
+    assert!(matches!(err, DbError::Sqlite { file: FILE, .. }), "{err:?}");
+}
+
+#[test]
+fn clean_up_caps_combined_beside_and_missing_files() {
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("Removed", "/removed")
+        .unwrap();
+    library.write(day(1), |batch| {
+        for idx in 0..100_u64 {
+            batch.save_beside(&BesideFile {
+                path: VPath::new(other, format!("b{idx}/poster.jpg")).unwrap(),
+                stat: stat(idx + 1),
+            })?;
+        }
+        for idx in 0..101_u64 {
+            let name = format!("m{idx}.mkv");
+            let file = batch.save_file(&library.path(&name), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)?;
+            batch.file_gone(file)?;
+        }
+        Ok(())
+    });
+    library.databases.user().remove_source(other).unwrap();
+    library.listed(library.source, day(90));
+    assert_eq!(library.databases.clean_up(day(90)), Ok(true));
+    assert_eq!(library.databases.beside_files(other), Ok(Vec::new()));
+    assert_eq!(library.items().len(), 1);
+    assert_eq!(library.databases.clean_up(day(90)), Ok(false));
+    assert!(library.items().is_empty());
+}
+
+#[test]
+fn store_and_write_traits_forward_beside_methods() {
+    let library = Library::new();
+    let (file, item) = library.film("Trait/a.mkv", 1, day(1));
+    let item = library.matched(item, &film(55), day(1));
+    let beside = BesideFile {
+        path: library.path("Trait/poster.jpg"),
+        stat: stat(12),
+    };
+    let store: &dyn LibraryStore = &library.databases;
+    library
+        .databases
+        .library
+        .lock()
+        .execute("DELETE FROM jobs", [])
+        .unwrap();
+    store
+        .write(day(2), &mut |batch: &dyn LibraryWrite| {
+            batch.save_beside(&beside)?;
+            batch.beside_changed(&[file])
+        })
+        .unwrap();
+    assert_eq!(store.beside_files(library.source), Ok(vec![beside.clone()]));
+    let job = library
+        .databases
+        .next_job(day(2), &[koma_core::JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.target, koma_core::JobTarget::Enrich(item));
+    store
+        .write(day(3), &mut |batch: &dyn LibraryWrite| {
+            batch.forget_beside(&beside.path)
+        })
+        .unwrap();
+    assert_eq!(store.beside_files(library.source), Ok(Vec::new()));
 }
