@@ -45,8 +45,9 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
             base,
             shard,
             in_place,
+            no_mutants,
         } => tools::HostOs::current()
-            .and_then(|os| gates::ci(os, sys, out, &base, shard.as_deref(), in_place)),
+            .and_then(|os| gates::ci(os, sys, out, &base, shard.as_deref(), in_place, no_mutants)),
         cli::Command::Mutants {
             base,
             shard,
@@ -63,9 +64,9 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull { shard } => tools::HostOs::current()
             .and_then(|os| gates::mutants_full(os, sys, out, shard.as_deref())),
-        cli::Command::FfmpegBuild => {
-            tools::HostOs::current().and_then(|os| ffmpeg::build(os, sys, out))
-        }
+        cli::Command::FfmpegBuild => tools::HostOs::current().and_then(|os| {
+            tools::HostArch::current().and_then(|arch| ffmpeg::build(os, arch, sys, out))
+        }),
         cli::Command::FfmpegEnv => tools::HostOs::current().map(|os| {
             let _ = write!(out, "{}", ffmpeg::render(os, &ffmpeg::environment(os, sys)));
             true
@@ -80,7 +81,10 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
             tools::HostOs::current().and_then(|os| cross::run::macos(os, sys, out))
         }
         cli::Command::Package => tools::HostOs::current()
-            .and_then(|os| package::run(os, env!("CARGO_PKG_VERSION"), sys, out))
+            .and_then(|os| {
+                tools::HostArch::current()
+                    .and_then(|arch| package::run(os, arch, env!("CARGO_PKG_VERSION"), sys, out))
+            })
             .map(|()| true),
         cli::Command::ReleaseCheck { tag } => {
             release::check(&tag, env!("CARGO_PKG_VERSION"), sys, out)
@@ -338,6 +342,24 @@ mod tests {
         assert_eq!(
             run(&args(&["check-docs"]), &mut sys, &mut Vec::new()),
             ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn run_dispatches_ci_with_no_mutants() {
+        use crate::gates::tests::{RUST_DIFF, passing_system};
+        let mut sys = passing_system(RUST_DIFF);
+        let mut out = Vec::new();
+        let code = run(&args(&["ci", "--no-mutants"]), &mut sys, &mut out);
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert_eq!(
+            sys.commands.last().map(String::as_str),
+            Some("cargo test --workspace --doc --locked")
+        );
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .ends_with("[ok] doc tests (0.0 s)\n")
         );
     }
 

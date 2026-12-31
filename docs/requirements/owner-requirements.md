@@ -69,7 +69,12 @@
   whole codebase.
 - **Git**: trunk-based development on `main`; "each commit should be production ready. the quality must be
   maintained at high standards." Changes reach `main` through short-lived pull requests with the gate required
-  on Linux, Windows and macOS (owner decision 2026-12-03, §11).
+  on Linux, Windows and macOS (owner decision 2026-12-03, §11). **Current state (2026-12-31):** macOS is off in
+  pull-request CI since 2026-12-23 (owner request; release builds still run on macOS), and arm64 Linux and Windows
+  gates and packages were added on 2026-12-31 ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)); the
+  committed `.github/rulesets/main-protection.json` and the live `main protection` ruleset (id 28830149, updated
+  2026-12-31) list the same 11 checks (four gate, two x86_64 mutants, four package, `flatpak`;
+  [docs/progress.md](../progress.md)).
 - **Name**: **Koma** (コマ, Japanese for a single film frame; `koma` was free on crates.io on 2026-12-01).
 - **No hallucination; capture everything; review all docs with another agent** (owner instruction).
 - **Legal caution** (owner concern, 2026-12-01): public docs don't name or reference other commercial products
@@ -97,7 +102,8 @@ source builders supply their own; every user can override every key in Settings.
 | External monitor | Samsung **Odyssey G40B** over HDMI (NVIDIA). EDID (2026-12-01): native **1920x1080**, timings at 60, 120 and 239.76 Hz; **HDR10 (SMPTE ST 2084)**, BT.2020, desired max luminance ≈ 400 cd/m². |
 | Windows 11 PC (x86_64) | Available for local development and testing. |
 | MacBook Air M5 (2026, Apple Silicon) | Available for local development and testing. Display capabilities (XDR/EDR headroom, refresh rate) **[Verify]**. |
-| Windows on ARM | **Not available.** |
+| Windows on ARM | **Not available** (CI-only coverage: arm64 build, tests and package, no hardware validation; [ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)). |
+| Linux on arm64 | **Not available** (CI-only coverage as for Windows on ARM). |
 | AV receiver / Dolby Atmos soundbar | **Not available.** |
 
 ## 9. Reference material
@@ -119,7 +125,9 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
 - Ambient mode as a render pass, mid phase.
 - "Show in file manager" per OS.
 - Platforms: tier 1 = Windows 11 x86_64, macOS (Apple Silicon) at the version the owner's MacBook Air runs,
-  Linux x86_64; best effort = macOS 14–15, Windows 10, Windows arm64, Linux arm64; Intel Macs not targeted.
+  Linux x86_64; best effort = macOS 14–15, Windows 10, Windows arm64, Linux arm64 (Windows arm64 and Linux arm64
+  are built, tested and packaged in CI on every pull request and release, with no mutation testing and without
+  owner hardware; [ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)); Intel Macs not targeted.
 - Audio passthrough implemented and spec-tested but labelled **experimental** until verified on real hardware
   (owner has no receiver).
 
@@ -129,6 +137,9 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
 2. **Merge model:** short-lived pull requests merged the same day, with `cargo xtask ci` required on Linux, Windows
    and macOS before merge, rulesets on `main`, and CODEOWNERS review for `unsafe` modules, CI, licence and
    security files (disabled since 2026-12-06, ADR-0036). Still trunk-based ([ADR-0011](../adr/0011-trunk-based-development.md)).
+   *Historical decision of 2026-12-03;* current state (2026-12-31): macOS is off in pull-request CI since
+   2026-12-23 and Linux/Windows arm64 checks were added on 2026-12-31; see §5, [ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)
+   and [docs/progress.md](../progress.md).
 3. **Slint licence:** keep Royalty-free 2.0; Koma is described as open-source (MIT) code with the binary terms
    stated ([ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
 4. **Start of implementation:** spikes S2 and S1 first, on Linux, as one throwaway program; phase 1 step 1
@@ -151,6 +162,9 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
    titles are looked up online; → and ← stop at the ends of a row; the scanner may be tried read-only on the owner's own folder,
    with no file name from it in the repository; ADR-0062 is accepted
    ([design doc §18](../superpowers/specs/2026-12-01-koma-design.md#18-resolved-owner-decisions)).
+9. **Owner decision of 2026-12-31:** Linux arm64 and Windows arm64 get tests and packaging on every pull request and
+   release, with mutation testing skipped on arm64; both stay best effort with no owner hardware
+   ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)).
 
 ## 12. Pending owner decisions (raised 2026-12-01)
 Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before

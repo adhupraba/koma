@@ -1,6 +1,8 @@
-# The commit gate on every tier-1 OS (ADR-0011, ADR-0030). The mutants of a change are split in two shards (ADR-0050):
-# `gate` runs every gate with shard 0/2, `mutants` runs shard 1/2 alone. Required checks: gate and mutants on linux,
-# windows and macos. Third-party actions are pinned by commit SHA; the comment names the release.
+# The commit gate on Linux and Windows x86_64 and arm64 (macOS is off in pull-request CI; release.yml builds macOS;
+# ADR-0011, ADR-0030, ADR-0077). On x64 the mutants
+# of a change are split in two shards (ADR-0050): `gate` runs every gate with shard 0/2, `mutants` runs shard 1/2 alone.
+# Arm64 gate jobs skip mutation testing; there are no arm64 mutants jobs. Labels are architecture-qualified. Third-party
+# actions are pinned by commit SHA; the comment names the release.
 name: ci
 
 on:
@@ -25,14 +27,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, label: linux, job: gate }
-          - { os: windows-latest, label: windows, job: gate }
+          - { os: ubuntu-latest, label: linux-x64, job: gate }
+          - { os: windows-latest, label: windows-x64, job: gate }
+          - { os: ubuntu-24.04-arm, label: linux-arm64, job: gate }
+          - { os: windows-11-arm, label: windows-arm64, job: gate }
           # macOS is off in CI since 2026-12-23 by owner request, until the end of the phase. To restore, uncomment both macOS
           # entries here and the one in package.yml, and add gate, mutants and package / macos back to the required checks of
-          # the "main protection" ruleset.
+          # the "main protection" ruleset. macOS keeps its mutants job: only -arm64 labels skip mutation testing (ADR-0077).
           # - { os: macos-latest, label: macos, job: gate }
-          - { os: ubuntu-latest, label: linux, job: mutants }
-          - { os: windows-latest, label: windows, job: mutants }
+          - { os: ubuntu-latest, label: linux-x64, job: mutants }
+          - { os: windows-latest, label: windows-x64, job: mutants }
           # - { os: macos-latest, label: macos, job: mutants }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -51,7 +55,11 @@ jobs:
           save-if: ${{ matrix.job == 'gate' && github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.2 (checked 2026-12-19)
         with:
-          tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-deny@0.19.4
+          tool: cargo-llvm-cov@0.8.7,cargo-deny@0.19.4
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.2 (checked 2026-12-19)
+        if: ${{ !endsWith(matrix.label, '-arm64') }}
+        with:
+          tool: cargo-mutants@27.1.0
       # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype; libass configure uses fontconfig, freetype, harfbuzz and fribidi (step 6b); Linux FFmpeg links VA-API/libdrm (step 5b).
       - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype, harfbuzz, fribidi, VA-API, libdrm)
         if: runner.os == 'Linux'
@@ -73,8 +81,10 @@ jobs:
       - name: Install the FFmpeg build tools (Windows)
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
         run: |
-          # MSYS2 pkgconf serves FFmpeg's MSYS shell; UCRT64 pkgconf is the native program build.rs selects via PKG_CONFIG for Meson.
-          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make pkgconf nasm diffutils patch mingw-w64-ucrt-x86_64-pkgconf
+          # MSYS2 pkgconf serves FFmpeg's MSYS shell; the native pkgconf for the architecture (ucrt64 on x64, clangarm64
+          # on arm64) is the program build.rs selects via PKG_CONFIG for Meson.
+          $pkgconf = if ($env:RUNNER_ARCH -eq 'ARM64') { 'mingw-w64-clang-aarch64-pkgconf' } else { 'mingw-w64-ucrt-x86_64-pkgconf' }
+          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make pkgconf nasm diffutils patch $pkgconf
           Rename-Item C:\msys64\usr\bin\link.exe link.exe.msys2
           # Pinned on 2026-12-10 (both versions exist on PyPI, checked with pip index versions).
           pip install meson==1.10.1 ninja==1.13.2
@@ -88,9 +98,10 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$arch -host_arch=$arch"
           cargo xtask ffmpeg build
-      # "cargo xtask cross-setup" takes this build to run the Windows tests under Wine (ADR-0069).
+      # "cargo xtask cross-setup" takes the x64 build to run the Windows tests under Wine (ADR-0069).
       - name: Read the FFmpeg stamp (Windows)
         id: ffmpeg-stamp
         if: runner.os == 'Windows' && matrix.job == 'gate'
@@ -102,7 +113,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-22)
         with:
-          name: ffmpeg-windows-${{ steps.ffmpeg-stamp.outputs.stamp }}
+          name: ffmpeg-${{ matrix.label }}-${{ steps.ffmpeg-stamp.outputs.stamp }}
           path: .ffmpeg/install
           # The build is below a hidden folder.
           include-hidden-files: true
@@ -120,14 +131,21 @@ jobs:
         env:
           # Pull requests: mutants test the diff from the base branch. Pushes to main: the last commit.
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
-          # The gate and mutants jobs run cargo-mutants in place (ADR-0050), sharing this target folder with the
+          # The x64 gate and mutants jobs run cargo-mutants in place (ADR-0050), sharing this target folder with the
           # earlier gates so cached dependency and workspace artifacts stay valid instead of rebuilding under a
           # scratch path. Only for a throwaway checkout: cargo-mutants mutates and restores source files, and the
-          # last mutant's build stays in the folder, so no cargo build or test may follow this step.
+          # last mutant's build stays in the folder, so no cargo build or test may follow this step. The arm64 gate
+          # skips mutation testing (ADR-0077) and does not run in place.
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           # rust-cache turns incremental builds off, but the mutation gate rebuilds one crate hundreds of times.
           CARGO_INCREMENTAL: "1"
           JOB: ${{ matrix.job }}
+          NO_MUTANTS: ${{ endsWith(matrix.label, '-arm64') }}
+          # Microsoft link.exe on Windows arm64 pads three bytes between `.lprfn$A` and `.lprfn$M`, blanking
+          # profraw symbol names (LLVM #243922, rust#150123, cargo-llvm-cov#436; checked 2026-12-31). rust-lld
+          # links readable coverage profiles (confirmed 2026-12-31, run 52979423655; ADR-0077, V-138);
+          # x86_64 and Linux arm64 keep the default linker.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && endsWith(matrix.label, '-arm64') && '-C linker=rust-lld' || '' }}
         run: |
           # The tests write many small databases. On Windows they take four to nine times longer in the default temporary
           # folder on C: than on D:, where the checkout is (measured 2026-12-30, docs/progress.md).
@@ -135,13 +153,17 @@ jobs:
             export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"
           fi
           if [ "$JOB" = gate ]; then
-            cargo xtask ci --base "$BASE" --shard 0/2 --in-place
+            if [ "$NO_MUTANTS" = true ]; then
+              cargo xtask ci --base "$BASE" --no-mutants
+            else
+              cargo xtask ci --base "$BASE" --shard 0/2 --in-place
+            fi
           else
             cargo xtask mutants --base "$BASE" --shard 1/2 --in-place
           fi
       # cargo-mutants passes --verbose to cargo, so these logs show why the baseline rebuilt a crate (V-86).
       - name: Upload the mutation logs
-        if: always()
+        if: always() && !endsWith(matrix.label, '-arm64')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-22)
         with:
           name: mutants-logs-${{ matrix.label }}-${{ matrix.job }}

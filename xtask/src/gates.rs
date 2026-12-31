@@ -80,7 +80,8 @@ pub(crate) enum Verdict {
     Skipped(&'static str),
 }
 
-/// Runs every gate in order and stops at the first failure; the mutation gate tests only `shard` when given.
+/// Runs every gate in order and stops at the first failure; the mutation gate tests only `shard` when given, and
+/// is left out when `no_mutants` is set (the arm64 CI jobs).
 ///
 /// # Errors
 /// Fails when a tool cannot be started, git fails, or a file cannot be read or written.
@@ -91,12 +92,13 @@ pub fn ci(
     base: &str,
     shard: Option<&str>,
     in_place: bool,
+    no_mutants: bool,
 ) -> anyhow::Result<bool> {
     if !prepare(os, sys, out) {
         return Ok(false);
     }
     let mut exclusions = Vec::new();
-    let gates = [
+    let mut gates = vec![
         ("fmt", Gate::Cargo(strings(&["fmt", "--all", "--check"]))),
         ("clippy", Gate::Cargo(strings(CLIPPY_ARGS))),
         ("check-exclusions", Gate::Exclusions),
@@ -108,9 +110,11 @@ pub fn ci(
         ("deny", Gate::Cargo(strings(&["deny", "check"]))),
         ("coverage", Gate::Coverage),
         ("doc tests", Gate::Cargo(strings(DOC_TEST_ARGS))),
-        // Stays last: in CI it leaves the last mutant's build in the shared target folder (docs/testing/strategy.md).
-        ("mutants", Gate::Mutants),
     ];
+    if !no_mutants {
+        // Stays last: in CI it leaves the last mutant's build in the shared target folder (docs/testing/strategy.md).
+        gates.push(("mutants", Gate::Mutants));
+    }
     for (name, gate) in gates {
         let verdict = match gate {
             Gate::Cargo(args) => cargo(sys, &args)?,
@@ -549,7 +553,7 @@ pub(crate) mod tests {
         base: &str,
         shard: Option<&str>,
     ) -> anyhow::Result<bool> {
-        super::ci(os, sys, out, base, shard, false)
+        super::ci(os, sys, out, base, shard, false, false)
     }
 
     /// Runs [`super::mutants`] in the default copy mode, which is required on developer machines.
@@ -598,6 +602,59 @@ pub(crate) mod tests {
             "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] check-identity\n\
              [ok] check-features\n[ok] check-os-files\n[ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
         );
+    }
+
+    #[test]
+    fn ci_no_mutants_runs_every_gate_but_mutants() {
+        let mut sys = passing_system(RUST_DIFF);
+        let mut out = Vec::new();
+        assert!(super::ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None, false, true).unwrap());
+        assert_eq!(
+            sys.commands,
+            vec![
+                "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
+                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
+                "cargo fmt --all --check",
+                "cargo clippy --workspace --all-targets --locked -- -D warnings",
+                LS_FILES,
+                LS_FILES,
+                LS_FILES,
+                LS_FILES,
+                "cargo deny check",
+                r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$",
+                "cargo test --workspace --doc --locked",
+            ]
+        );
+        assert_eq!(
+            output(out),
+            "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] check-identity\n\
+             [ok] check-features\n[ok] check-os-files\n[ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n"
+        );
+    }
+
+    #[test]
+    fn ci_no_mutants_refuses_a_stale_ffmpeg_build() {
+        let mut sys = passing_system(RUST_DIFF).with_file(STAMP, "stale");
+        let mut out = Vec::new();
+        assert!(!super::ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None, false, true).unwrap());
+        assert_eq!(
+            output(out),
+            "[FAILED] ffmpeg: not built for the current pins; run cargo xtask ffmpeg build\n"
+        );
+        assert!(sys.commands.is_empty());
+    }
+
+    #[test]
+    fn ci_no_mutants_stops_at_a_failing_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_run(
+            "cargo clippy --workspace --all-targets --locked -- -D warnings",
+            false,
+            3,
+        );
+        let mut out = Vec::new();
+        assert!(!super::ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None, false, true).unwrap());
+        assert_eq!(sys.commands.len(), 4);
+        assert_eq!(output(out), "[ok] fmt (0.0 s)\n[FAILED] clippy\n");
     }
 
     #[test]
@@ -937,7 +994,8 @@ pub(crate) mod tests {
                 &mut Vec::new(),
                 "HEAD",
                 Some("1/2"),
-                true
+                true,
+                false
             )
             .unwrap()
         );

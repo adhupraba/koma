@@ -56,7 +56,7 @@ const AWAIT_FILE: &str = "until [ -e \"$0\" ]; do sleep 1; done";
 
 /// Why there may be nothing to download, and how to get it.
 const NO_BUILD: &str = "no CI run of this repository has a Windows FFmpeg for the current pins (they expire after \
-                        90 days); the `gate / windows` job uploads one, so open a pull request or push to main and \
+                        90 days); the `gate / windows-x64` job uploads one, so open a pull request or push to main and \
                         run this again when it has passed";
 
 /// Adds the Rust targets, downloads the Windows SDK, sets up a Wine prefix and takes CI's Windows build of FFmpeg; false when a program is
@@ -197,7 +197,7 @@ fn has_stamp(sys: &dyn System, folder: &str, wanted: &str) -> bool {
 
 /// Downloads the artefact of the newest CI run that may be trusted, and keeps it only when it is of these pins.
 fn download_ffmpeg(sys: &mut dyn System, wanted: &str) -> anyhow::Result<()> {
-    let name = format!("ffmpeg-windows-{wanted}");
+    let name = format!("ffmpeg-windows-x64-{wanted}");
     let query = format!("repos/{{owner}}/{{repo}}/actions/artifacts?name={name}&per_page=100");
     let listing = stdout_of(sys, "gh", &["api", &query, "--jq", FIELDS])?;
     let run = run_to_download(&listing).context(NO_BUILD)?;
@@ -249,7 +249,7 @@ pub(crate) mod tests {
     }
 
     fn name() -> String {
-        format!("ffmpeg-windows-{}", stamp(PINS))
+        format!("ffmpeg-windows-x64-{}", stamp(PINS))
     }
 
     fn api() -> String {
@@ -447,7 +447,7 @@ pub(crate) mod tests {
         let mut sys = without_ffmpeg(online("42\t9\t7\tfalse\n"));
         let error = set_up(&mut sys).unwrap_err().to_string();
         assert_eq!(error, NO_BUILD);
-        assert!(error.contains("gate / windows"), "{error}");
+        assert!(error.contains("gate / windows-x64"), "{error}");
         assert!(!started(&sys, "gh run"));
     }
 

@@ -11,6 +11,8 @@ pub enum Command {
         shard: Option<String>,
         /// Run cargo-mutants in place; only safe in a throwaway CI checkout.
         in_place: bool,
+        /// Skip the mutation gate; the arm64 CI jobs use it.
+        no_mutants: bool,
     },
     /// Runs only the mutation gate of `ci`, as CI does for the second shard.
     Mutants {
@@ -79,10 +81,11 @@ pub enum Command {
 pub const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
-  ci [--base <rev>] [--shard <k/n>] [--in-place]
+  ci [--base <rev>] [--shard <k/n>] [--in-place] [--no-mutants]
                      run every gate; mutants test the diff against <rev> (default HEAD),
                      only shard k of n (counted from 0) when given; --in-place mutates
-                     the source tree, so use it only in a throwaway CI checkout
+                     the source tree, so use it only in a throwaway CI checkout;
+                     --no-mutants skips the mutation gate (the arm64 CI jobs)
   check-docs         check links, anchors, crate READMEs and the ADR index
   check-identity     check that the Flatpak files, authors and Windows metadata match the identity
   check-features     check that every koma-features entry is a dependency another crate has
@@ -116,18 +119,17 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["ci", rest @ ..] => diff_options(rest).map(|(base, shard, in_place)| Command::Ci {
-            base,
-            shard,
-            in_place,
+        ["ci", rest @ ..] => diff_options(rest, true).map(|options| Command::Ci {
+            base: options.base,
+            shard: options.shard,
+            in_place: options.in_place,
+            no_mutants: options.no_mutants,
         }),
-        ["mutants", rest @ ..] => {
-            diff_options(rest).map(|(base, shard, in_place)| Command::Mutants {
-                base,
-                shard,
-                in_place,
-            })
-        }
+        ["mutants", rest @ ..] => diff_options(rest, false).map(|options| Command::Mutants {
+            base: options.base,
+            shard: options.shard,
+            in_place: options.in_place,
+        }),
         ["check-docs"] => Ok(Command::CheckDocs),
         ["check-identity"] => Ok(Command::CheckIdentity),
         ["check-features"] => Ok(Command::CheckFeatures),
@@ -168,9 +170,19 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     }
 }
 
-/// Reads `--base <rev>`, `--shard <k/n>` and `--in-place`, each at most once and in any order; the base defaults to `HEAD`.
-fn diff_options(mut rest: &[&str]) -> Result<(String, Option<String>, bool), String> {
-    let (mut base, mut shard, mut in_place) = (None, None, false);
+/// The options shared by `ci` and `mutants`; `no_mutants` is accepted only for `ci`.
+struct DiffOptions {
+    base: String,
+    shard: Option<String>,
+    in_place: bool,
+    no_mutants: bool,
+}
+
+/// Reads `--base <rev>`, `--shard <k/n>`, `--in-place` and, when `allow_no_mutants`, `--no-mutants`, each at most
+/// once and in any order; the base defaults to `HEAD`. `--no-mutants` cannot be combined with `--shard` or
+/// `--in-place`.
+fn diff_options(mut rest: &[&str], allow_no_mutants: bool) -> Result<DiffOptions, String> {
+    let (mut base, mut shard, mut in_place, mut no_mutants) = (None, None, false, false);
     while let Some((flag, tail)) = rest.split_first() {
         match *flag {
             "--in-place" => {
@@ -178,6 +190,13 @@ fn diff_options(mut rest: &[&str]) -> Result<(String, Option<String>, bool), Str
                     return Err(USAGE.to_owned());
                 }
                 in_place = true;
+                rest = tail;
+            }
+            "--no-mutants" => {
+                if !allow_no_mutants || no_mutants {
+                    return Err(USAGE.to_owned());
+                }
+                no_mutants = true;
                 rest = tail;
             }
             "--base" | "--shard" => {
@@ -200,7 +219,15 @@ fn diff_options(mut rest: &[&str]) -> Result<(String, Option<String>, bool), Str
             _ => return Err(USAGE.to_owned()),
         }
     }
-    Ok((base.unwrap_or_else(|| "HEAD".to_owned()), shard, in_place))
+    if no_mutants && (shard.is_some() || in_place) {
+        return Err(USAGE.to_owned());
+    }
+    Ok(DiffOptions {
+        base: base.unwrap_or_else(|| "HEAD".to_owned()),
+        shard,
+        in_place,
+        no_mutants,
+    })
 }
 
 #[cfg(test)]
@@ -227,6 +254,7 @@ mod tests {
                 base: "HEAD".to_owned(),
                 shard: None,
                 in_place: false,
+                no_mutants: false,
             })
         );
     }
@@ -239,6 +267,7 @@ mod tests {
                 base: "origin/main".to_owned(),
                 shard: None,
                 in_place: false,
+                no_mutants: false,
             })
         );
     }
@@ -249,6 +278,7 @@ mod tests {
             base: "origin/main".to_owned(),
             shard: Some("1/2".to_owned()),
             in_place: false,
+            no_mutants: false,
         });
         assert_eq!(
             parse(&args(&["ci", "--base", "origin/main", "--shard", "1/2"])),
@@ -268,8 +298,48 @@ mod tests {
                 base: "HEAD".to_owned(),
                 shard: Some("0/2".to_owned()),
                 in_place: false,
+                no_mutants: false,
             })
         );
+    }
+
+    #[test]
+    fn ci_accepts_no_mutants_in_any_position() {
+        let expected = Ok(Command::Ci {
+            base: "origin/main".to_owned(),
+            shard: None,
+            in_place: false,
+            no_mutants: true,
+        });
+        assert_eq!(
+            parse(&args(&["ci", "--no-mutants", "--base", "origin/main"])),
+            expected
+        );
+        assert_eq!(
+            parse(&args(&["ci", "--base", "origin/main", "--no-mutants"])),
+            expected
+        );
+        assert_eq!(
+            parse(&args(&["ci", "--no-mutants"])),
+            Ok(Command::Ci {
+                base: "HEAD".to_owned(),
+                shard: None,
+                in_place: false,
+                no_mutants: true,
+            })
+        );
+    }
+
+    #[test]
+    fn no_mutants_is_usage_error_with_mutants_or_other_mutant_options() {
+        for bad in [
+            &["ci", "--no-mutants", "--no-mutants"][..],
+            &["ci", "--no-mutants", "--shard", "0/2"],
+            &["ci", "--no-mutants", "--in-place"],
+            &["mutants", "--no-mutants"],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -336,6 +406,7 @@ mod tests {
             base: "origin/main".to_owned(),
             shard: Some("0/2".to_owned()),
             in_place: true,
+            no_mutants: false,
         });
         assert_eq!(
             parse(&args(&[

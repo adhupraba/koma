@@ -36,7 +36,10 @@ runs:
       if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
       shell: pwsh
       run: |
-        C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make pkgconf nasm diffutils patch mingw-w64-ucrt-x86_64-pkgconf
+        # MSYS2 pkgconf serves FFmpeg's MSYS shell; the native pkgconf for the architecture (ucrt64 on x64, clangarm64
+        # on arm64) is the program build.rs selects via PKG_CONFIG for Meson.
+        $pkgconf = if ($env:RUNNER_ARCH -eq 'ARM64') { 'mingw-w64-clang-aarch64-pkgconf' } else { 'mingw-w64-ucrt-x86_64-pkgconf' }
+        C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make pkgconf nasm diffutils patch $pkgconf
         Rename-Item C:\msys64\usr\bin\link.exe link.exe.msys2
         pip install meson==1.10.1 ninja==1.13.2
     # `cargo xtask` runs xtask in the dev profile (see .cargo/config.toml), so build exactly that here.
@@ -54,7 +57,8 @@ runs:
       run: |
         $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
         Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-        Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+        $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
+        Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$arch -host_arch=$arch"
         cargo xtask ffmpeg build
     - name: Save the FFmpeg build
       if: steps.ffmpeg-cache.outputs.cache-hit != 'true'

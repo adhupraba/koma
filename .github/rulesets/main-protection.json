@@ -41,39 +41,43 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "gate / linux",
+            "context": "gate / linux-x64",
             "integration_id": 15368
           },
           {
-            "context": "gate / windows",
+            "context": "gate / linux-arm64",
             "integration_id": 15368
           },
           {
-            "context": "gate / macos",
+            "context": "gate / windows-x64",
             "integration_id": 15368
           },
           {
-            "context": "mutants / linux",
+            "context": "gate / windows-arm64",
             "integration_id": 15368
           },
           {
-            "context": "mutants / windows",
+            "context": "mutants / linux-x64",
             "integration_id": 15368
           },
           {
-            "context": "mutants / macos",
+            "context": "mutants / windows-x64",
             "integration_id": 15368
           },
           {
-            "context": "package / linux",
+            "context": "package / linux-x64",
             "integration_id": 15368
           },
           {
-            "context": "package / windows",
+            "context": "package / linux-arm64",
             "integration_id": 15368
           },
           {
-            "context": "package / macos",
+            "context": "package / windows-x64",
+            "integration_id": 15368
+          },
+          {
+            "context": "package / windows-arm64",
             "integration_id": 15368
           },
           {

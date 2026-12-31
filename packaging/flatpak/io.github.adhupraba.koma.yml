@@ -64,7 +64,7 @@ modules:
       - type: archive
         url: https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
         sha256: ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
-  # Pinned libass matching xtask/ffmpeg.toml with three upstream patches and Koma's own (ISC).
+  # Pinned libass matching xtask/ffmpeg.toml with three upstream patches and Koma's own two (ISC).
   - name: libass
     buildsystem: autotools
     config-opts:
@@ -96,6 +96,8 @@ modules:
         path: ../../xtask/patches/libass/587bec52029c73d8f9a5fd8ce1663939d7991639.patch
       - type: patch
         path: ../../xtask/patches/libass/koma-memory-bounds.patch
+      - type: patch
+        path: ../../xtask/patches/libass/koma-clang-arm64-asm.patch
   # Pinned LGPL FFmpeg matching xtask/ffmpeg.toml (uses buildsystem: simple because flatpak-builder's
   # autotools flags are rejected by FFmpeg's configure).
   - name: ffmpeg

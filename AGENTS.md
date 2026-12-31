@@ -27,11 +27,17 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
 5. **PR-branch development into `main`** ([ADR-0047](docs/adr/0047-pr-branch-workflow.md), superseding
    [ADR-0011](docs/adr/0011-trunk-based-development.md)): every change is developed on a branch from `main`
    and reaches `main` only through a squash-merged pull request. Batch related plan tasks into PRs sized for
-   the per-shard macOS mutation budget ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md),
-   [ADR-0054](docs/adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)). Ten CI checks (`gate`, `mutants`, `package` on
-   Linux, Windows and macOS, plus `flatpak`, [ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md))
-   and a recorded independent review ([ADR-0036](docs/adr/0036-review-requirement-with-one-maintainer.md)) are
-   required before merge.
+   the per-shard mutation budget ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md),
+   [ADR-0054](docs/adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)). Eleven CI checks are listed in the
+   committed `.github/rulesets/main-protection.json` and the live ruleset (updated 2026-12-31, id 28830149):
+   `gate` and `package` on Linux and Windows x86_64 and arm64; `mutants` on Linux x86_64 and Windows x86_64
+   only (the arm64 gate jobs run `cargo xtask ci --no-mutants`, and the x64 gate jobs run it with `--shard 0/2`);
+   and `flatpak`
+   ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md),
+   [ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). A recorded independent review
+   ([ADR-0036](docs/adr/0036-review-requirement-with-one-maintainer.md)) is also required. macOS is off in
+   pull-request CI by owner request (2026-12-23; restoring it needs `gate / macos`, `mutants / macos` and
+   `package / macos` back in CI and the ruleset; [docs/progress.md](docs/progress.md)).
 6. **Don't over-engineer:** simplest design that meets the quality bar. No trait without ≥2 implementations
    (a needed test fake counts). No speculative configuration. Complex only where quality demands it.
 7. **Theme tokens only** ([ADR-0007](docs/adr/0007-centralised-theme-tokens.md)): no colour, length or

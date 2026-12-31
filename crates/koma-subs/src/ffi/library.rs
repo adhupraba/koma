@@ -36,9 +36,12 @@ impl Library {
             live::opened();
 
             // SAFETY: `raw` is a live `ASS_Library`. The callback declares `va_list` as a
-            // pointer-sized `*mut c_void` (valid on x86_64 SysV array decay, Windows x64 `char*`
-            // and Apple arm64 `char*`), never reads `_args` or `_fmt`, never panics and holds no
-            // state.
+            // pointer-sized `*mut c_void` (valid on x86_64 SysV array decay, Windows x64 and
+            // Windows arm64 `char*`, Apple arm64 `char*`, and Linux arm64 AAPCS64 where the
+            // `va_list` struct is passed by reference as a pointer), never reads `_args` or
+            // `_fmt`, never panics and holds no state. V-137 (confirmed 2026-12-31 on
+            // `gate / linux-arm64` and `gate / windows-arm64`, run 52979423655): the Linux arm64
+            // and Windows arm64 declarations.
             unsafe {
                 ass_set_message_cb(raw.as_ptr(), Some(discard_message), ptr::null_mut());
             }

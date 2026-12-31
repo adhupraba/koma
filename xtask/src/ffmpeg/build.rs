@@ -5,30 +5,36 @@
 
 use super::pins::{Archive, PINS_PATH, Pins, parse_pins, stamp};
 use super::recipe::{
-    BUILD, DOWNLOADS, INSTALL, SRC, STAMP, Step, WINDOWS_MSYS_PROGRAMS,
-    WINDOWS_UCRT64_PKGCONF_HINT, clean_bindings_steps, component_problems, config_problems,
-    dav1d_steps, dylib_name, ffmpeg_steps, freetype_steps, fribidi_steps, harfbuzz_steps, in_dir,
-    install_name_step, libass_bin_problems, libass_config_problems, libass_link_check,
-    libass_link_problem, libass_steps, link_check, link_problem, msys_path, required_tools,
-    run_path_check, run_path_problem, shell, vulkan_headers_steps, vulkan_pc, zlib_static_name,
+    BUILD, DOWNLOADS, INSTALL, SRC, STAMP, Step, WINDOWS_MSYS_PROGRAMS, clean_bindings_steps,
+    component_problems, config_problems, dav1d_cc, dav1d_steps, dylib_name, ffmpeg_steps,
+    freetype_steps, fribidi_steps, harfbuzz_steps, in_dir, install_name_step, libass_bin_problems,
+    libass_config_problems, libass_link_check, libass_link_problem, libass_steps, link_check,
+    link_problem, msys_path, required_tools, run_path_check, run_path_problem, shell,
+    vulkan_headers_steps, vulkan_pc, windows_pkgconf_hint, windows_pkgconf_path, zlib_static_name,
     zlib_steps,
 };
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
-use crate::tools::{HostOs, sha256_hex};
+use crate::tools::{HostArch, HostOs, sha256_hex};
 use anyhow::{Context, bail};
 use std::io::Write;
 
 /// Where MSYS2 is installed unless `KOMA_MSYS2` says otherwise.
 const DEFAULT_MSYS2_ROOT: &str = r"C:\msys64";
 
-/// Builds FFmpeg unless the installed build is current; prints `[ok]` or `[FAILED]` and returns whether it worked.
+/// Builds FFmpeg for `os` and `arch` unless the installed build is current; prints `[ok]` or `[FAILED]` and
+/// returns whether it worked.
 ///
 /// # Errors
 /// Never fails: every problem is reported as a `[FAILED]` line and `false`. The `Result` keeps the signature of
 /// the other commands.
 #[allow(clippy::unnecessary_wraps)] // same signature as the other commands, which can fail with an error
-pub fn build(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> {
-    match try_build(os, sys) {
+pub fn build(
+    os: HostOs,
+    arch: HostArch,
+    sys: &mut dyn System,
+    out: &mut dyn Write,
+) -> anyhow::Result<bool> {
+    match try_build(os, arch, sys) {
         Ok(message) => {
             let _ = writeln!(out, "[ok] ffmpeg: {message}");
             Ok(true)
@@ -40,7 +46,7 @@ pub fn build(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> anyhow::R
     }
 }
 
-fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
+fn try_build(os: HostOs, arch: HostArch, sys: &mut dyn System) -> anyhow::Result<String> {
     let root = sys.absolute("");
     if root.chars().any(char::is_whitespace) {
         bail!(
@@ -60,7 +66,7 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
         .env_var("KOMA_MSYS2")
         .unwrap_or_else(|| DEFAULT_MSYS2_ROOT.to_owned());
     let sh = shell(os, &msys2_root);
-    check_tools(os, sys, &root, &msys2_root)?;
+    check_tools(os, arch, sys, &root, &msys2_root)?;
 
     for folder in [SRC, BUILD, INSTALL] {
         remove_dir_if_present(sys, folder).with_context(|| format!("cannot remove {folder}"))?;
@@ -97,18 +103,17 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
     };
     sys.set_child_env("PKG_CONFIG_PATH", &pkg_config);
     if os == HostOs::Windows {
-        // [Verify] V-105: Meson on Windows uses the native UCRT64 pkgconf because MSYS's msys-2.0 pkgconf
+        // Meson on Windows uses the native pkgconf for its architecture because MSYS's msys-2.0 pkgconf
         // splits PKG_CONFIG_PATH on ':' and cannot read Windows `.pc` paths; FFmpeg's MSYS shell keeps its own
-        // pkgconf and PKG_CONFIG_PATH.
-        sys.set_child_env(
-            "PKG_CONFIG",
-            &format!(r"{msys2_root}\ucrt64\bin\pkgconf.exe"),
-        );
+        // pkgconf and PKG_CONFIG_PATH. V-105 (confirmed 2026-12-21, PR #74 run 50774081272): x64
+        // `ucrt64` pkgconf. V-132 (confirmed 2026-12-31, CI run 52979423655): arm64 `clangarm64`
+        // pkgconf.
+        sys.set_child_env("PKG_CONFIG", &windows_pkgconf_path(arch, &msys2_root));
     }
     let jobs = sys.parallelism();
     let libass_dylib = if os == HostOs::Linux {
         install_vulkan_headers(sys, &pins, &root)?;
-        run_steps(sys, &dav1d_steps(&pins, &root))?;
+        run_dav1d_steps(sys, os, arch, &pins, &root)?;
         run_steps(sys, &libass_steps(os, &pins, &root, jobs, &sh))?;
         String::new()
     } else if os == HostOs::Windows {
@@ -116,7 +121,7 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
         run_steps(sys, &harfbuzz_steps(&pins, &root))?;
         run_steps(sys, &fribidi_steps(&pins, &root))?;
         run_steps(sys, &libass_steps(os, &pins, &root, jobs, &sh))?;
-        run_steps(sys, &dav1d_steps(&pins, &root))?;
+        run_dav1d_steps(sys, os, arch, &pins, &root)?;
         String::new()
     } else {
         run_steps(sys, &freetype_steps(&pins, &root))?;
@@ -127,11 +132,11 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
         fix_install_name(sys, &root, "libfribidi.", "FriBidi")?;
         run_steps(sys, &libass_steps(os, &pins, &root, jobs, &sh))?;
         let name = fix_install_name(sys, &root, "libass.", "libass")?;
-        run_steps(sys, &dav1d_steps(&pins, &root))?;
+        run_dav1d_steps(sys, os, arch, &pins, &root)?;
         fix_install_name(sys, &root, "libdav1d.", "dav1d")?;
         name
     };
-    run_steps(sys, &ffmpeg_steps(os, &pins, &root, jobs, &sh))?;
+    run_steps(sys, &ffmpeg_steps(os, arch, &pins, &root, jobs, &sh))?;
 
     verify(os, &pins, sys, &root, &libass_dylib)?;
     // cargo keeps bindings generated from the old headers. The output is captured and dropped: a failure only
@@ -226,12 +231,13 @@ fn answers(sys: &mut dyn System, program: &str, args: &[String]) -> bool {
 /// Fails with one line naming every missing tool and how to install it.
 fn check_tools(
     os: HostOs,
+    arch: HostArch,
     sys: &mut dyn System,
     root: &str,
     msys2_root: &str,
 ) -> anyhow::Result<()> {
     let mut missing = Vec::new();
-    for tool in required_tools(os) {
+    for tool in required_tools(os, arch) {
         if !answers(sys, tool.program, &[tool.version_arg.to_owned()]) {
             missing.push(format!("{} ({})", tool.program, tool.hint));
         }
@@ -255,9 +261,9 @@ fn check_tools(
                 sh.program
             ));
         }
-        let native_pkgconf = format!(r"{msys2_root}\ucrt64\bin\pkgconf.exe");
+        let native_pkgconf = windows_pkgconf_path(arch, msys2_root);
         if !answers(sys, &native_pkgconf, &["--version".to_owned()]) {
-            missing.push(format!("{native_pkgconf} ({WINDOWS_UCRT64_PKGCONF_HINT})"));
+            missing.push(format!("{native_pkgconf} ({})", windows_pkgconf_hint(arch)));
         }
         let link = format!(r"{msys2_root}\usr\bin\link.exe");
         if sys.exists(&link) {
@@ -304,6 +310,25 @@ fn run_steps(sys: &mut dyn System, steps: &[Step]) -> anyhow::Result<()> {
         run_checked(sys, &step.program, &args)?;
     }
     Ok(())
+}
+
+/// Runs dav1d's steps, selecting its C compiler via `CC` when `dav1d_cc` asks for one and restoring `CC=cl`
+/// afterwards, even when a step fails.
+fn run_dav1d_steps(
+    sys: &mut dyn System,
+    os: HostOs,
+    arch: HostArch,
+    pins: &Pins,
+    root: &str,
+) -> anyhow::Result<()> {
+    let steps = dav1d_steps(pins, root);
+    let Some(cc) = dav1d_cc(os, arch) else {
+        return run_steps(sys, &steps);
+    };
+    sys.set_child_env("CC", cc);
+    let result = run_steps(sys, &steps);
+    sys.set_child_env("CC", "cl");
+    result
 }
 
 /// FFmpeg's configure looks for `z.lib`; zlib installs its static library under another name.
@@ -516,7 +541,7 @@ mod tests {
     }
 
     /// A system where every tool answers, except those in "skip"; no downloads, no build products.
-    fn tools_ready_at(os: HostOs, skip: &[&str], msys2: &str) -> FakeSystem {
+    fn tools_ready_at(os: HostOs, arch: HostArch, skip: &[&str], msys2: &str) -> FakeSystem {
         let mut sys = add_fake_patches(FakeSystem::default().with_file(PINS_PATH, &pins_text()));
         if os == HostOs::Windows {
             sys = sys
@@ -527,12 +552,16 @@ mod tests {
                     sys = sys.with_capture(&line(&in_shell_at(msys2, program)), "");
                 }
             }
-            if !skip.contains(&"ucrt64-pkgconf") {
-                let native = format!(r"{msys2}\ucrt64\bin\pkgconf.exe");
+            let key = match arch {
+                HostArch::X64 => "ucrt64-pkgconf",
+                HostArch::Arm64 => "clangarm64-pkgconf",
+            };
+            if !skip.contains(&key) {
+                let native = windows_pkgconf_path(arch, msys2);
                 sys = sys.with_capture(&format!("{native} --version"), "");
             }
         }
-        for tool in required_tools(os) {
+        for tool in required_tools(os, arch) {
             if !skip.contains(&tool.program) {
                 sys = sys.with_capture(&format!("{} {}", tool.program, tool.version_arg), "");
             }
@@ -540,8 +569,8 @@ mod tests {
         sys
     }
 
-    fn tools_ready(os: HostOs, skip: &[&str]) -> FakeSystem {
-        tools_ready_at(os, skip, MSYS)
+    fn tools_ready(os: HostOs, arch: HostArch, skip: &[&str]) -> FakeSystem {
+        tools_ready_at(os, arch, skip, MSYS)
     }
 
     fn archive_list(os: HostOs, pins: &Pins) -> Vec<(&'static str, &Archive, &'static str)> {
@@ -584,16 +613,16 @@ mod tests {
     }
 
     /// Everything a successful build needs, with empty downloads that curl fetches on demand.
-    fn fresh_downloads(os: HostOs, msys2: &str) -> FakeSystem {
+    fn fresh_downloads(os: HostOs, arch: HostArch, msys2: &str) -> FakeSystem {
         let pins = pins();
-        let mut sys = tools_ready_at(os, &[], msys2);
+        let mut sys = tools_ready_at(os, arch, &[], msys2);
         for (_, archive, contents) in archive_list(os, &pins) {
             let path = format!("{DOWNLOADS}/{}", archive.file_name());
             let curl = format!("curl -fsSL --retry 3 -o {path} {}", archive.url);
             sys = sys.with_run_writing(&curl, &path, contents);
         }
         // Add the post-build files without the preloaded downloads.
-        let complete = complete_at(os, msys2);
+        let complete = complete_at(os, arch, msys2);
         let required = [
             format!("{SRC}/ffmpeg-9.1/config.h"),
             format!("{SRC}/ffmpeg-9.1/config_components.h"),
@@ -666,8 +695,8 @@ mod tests {
     }
 
     /// Everything a successful build needs, with the downloads in place.
-    fn complete_at(os: HostOs, msys2: &str) -> FakeSystem {
-        let mut sys = with_downloads(tools_ready_at(os, &[], msys2), os)
+    fn complete_at(os: HostOs, arch: HostArch, msys2: &str) -> FakeSystem {
+        let mut sys = with_downloads(tools_ready_at(os, arch, &[], msys2), os)
             .with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &config_h(os))
             .with_file(
                 &format!("{SRC}/ffmpeg-9.1/config_components.h"),
@@ -721,30 +750,30 @@ mod tests {
         sys
     }
 
-    fn complete(os: HostOs) -> FakeSystem {
-        complete_at(os, MSYS)
+    fn complete(os: HostOs, arch: HostArch) -> FakeSystem {
+        complete_at(os, arch, MSYS)
     }
 
-    fn build_on(os: HostOs, sys: &mut FakeSystem) -> (bool, String) {
+    fn build_on(os: HostOs, arch: HostArch, sys: &mut FakeSystem) -> (bool, String) {
         let mut out = Vec::new();
-        let ok = build(os, sys, &mut out).unwrap();
+        let ok = build(os, arch, sys, &mut out).unwrap();
         (ok, String::from_utf8(out).unwrap())
     }
 
-    fn tool_lines_at(os: HostOs, msys2: &str) -> Vec<String> {
-        let mut lines: Vec<String> = required_tools(os)
+    fn tool_lines_at(os: HostOs, arch: HostArch, msys2: &str) -> Vec<String> {
+        let mut lines: Vec<String> = required_tools(os, arch)
             .iter()
             .map(|tool| format!("{} {}", tool.program, tool.version_arg))
             .collect();
         if os == HostOs::Windows {
             lines.extend(WINDOWS_MSYS_PROGRAMS.map(|p| line(&in_shell_at(msys2, p))));
-            lines.push(format!(r"{msys2}\ucrt64\bin\pkgconf.exe --version"));
+            lines.push(format!("{} --version", windows_pkgconf_path(arch, msys2)));
         }
         lines
     }
 
-    fn tool_lines(os: HostOs) -> Vec<String> {
-        tool_lines_at(os, MSYS)
+    fn tool_lines(os: HostOs, arch: HostArch) -> Vec<String> {
+        tool_lines_at(os, arch, MSYS)
     }
 
     #[test]
@@ -752,7 +781,7 @@ mod tests {
         let mut sys = FakeSystem::default()
             .with_file(PINS_PATH, &pins_text())
             .with_file(STAMP, &stamp(&pins_text()));
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(ok);
         assert_eq!(out, "[ok] ffmpeg: up to date\n");
         assert!(sys.commands.is_empty());
@@ -760,15 +789,15 @@ mod tests {
 
     #[test]
     fn build_ignores_a_stamp_of_another_pin_file() {
-        let mut sys = tools_ready(HostOs::Linux, &["nasm"]).with_file(STAMP, "old");
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &["nasm"]).with_file(STAMP, "old");
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: missing tools"));
     }
 
     #[test]
     fn build_fails_without_the_pin_file() {
-        let (ok, out) = build_on(HostOs::Linux, &mut FakeSystem::default());
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut FakeSystem::default());
         assert!(!ok);
         assert_eq!(
             out,
@@ -779,15 +808,15 @@ mod tests {
     #[test]
     fn build_fails_on_a_bad_pin_file() {
         let mut sys = FakeSystem::default().with_file(PINS_PATH, "revision = ");
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: xtask/ffmpeg.toml is not valid TOML"));
     }
 
     #[test]
     fn build_reports_every_missing_tool_with_its_hint() {
-        let mut sys = tools_ready(HostOs::Linux, &["nasm", "meson"]);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &["nasm", "meson"]);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         let hint = "sudo apt install nasm meson ninja-build patch";
         assert!(!ok);
         assert_eq!(
@@ -803,9 +832,9 @@ mod tests {
 
     #[test]
     fn a_tool_that_exits_with_failure_is_missing() {
-        let mut sys =
-            tools_ready(HostOs::Linux, &["nasm"]).with_failed_capture("nasm --version", "broken");
-        let (_, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &["nasm"])
+            .with_failed_capture("nasm --version", "broken");
+        let (_, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(out.contains("missing tools: nasm"));
     }
 
@@ -817,14 +846,14 @@ mod tests {
             pins.ffmpeg.file_name(),
             pins.ffmpeg.url
         );
-        let mut sys = tools_ready(HostOs::Linux, &[])
+        let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &[])
             .with_file(&format!("{INSTALL}/old.txt"), "old")
             .with_run_writing(
                 &curl_ffmpeg,
                 &format!("{DOWNLOADS}/{}", pins.ffmpeg.file_name()),
                 "ffmpeg archive",
             );
-        let _ = build_on(HostOs::Linux, &mut sys);
+        let _ = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         let position = |wanted: &str| sys.commands.iter().position(|c| c == wanted).unwrap();
         let curl = position(&curl_ffmpeg);
         assert!(position("[remove] .ffmpeg/src") < curl);
@@ -834,8 +863,8 @@ mod tests {
 
     #[test]
     fn build_reuses_a_download_with_the_right_hash() {
-        let mut sys = complete(HostOs::Linux);
-        let (ok, _) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64);
+        let (ok, _) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(ok);
         assert!(!sys.commands.iter().any(|c| c.starts_with("curl -fsSL")));
     }
@@ -845,10 +874,10 @@ mod tests {
         let pins = pins();
         let path = format!("{DOWNLOADS}/{}", pins.dav1d.file_name());
         let curl = format!("curl -fsSL --retry 3 -o {path} {}", pins.dav1d.url);
-        let mut sys = complete(HostOs::Linux)
+        let mut sys = complete(HostOs::Linux, HostArch::X64)
             .with_file(&path, "corrupt")
             .with_run_writing(&curl, &path, "dav1d archive");
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         assert_eq!(
             sys.commands
@@ -864,8 +893,8 @@ mod tests {
     fn a_second_hash_mismatch_fails_naming_both_hashes() {
         let pins = pins();
         let path = format!("{DOWNLOADS}/{}", pins.dav1d.file_name());
-        let mut sys = complete(HostOs::Linux).with_file(&path, "corrupt");
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_file(&path, "corrupt");
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -881,8 +910,8 @@ mod tests {
 
     #[test]
     fn a_download_that_leaves_no_file_fails() {
-        let mut sys = tools_ready(HostOs::Linux, &[]);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &[]);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.contains("has SHA-256 (unreadable), expected "));
     }
@@ -895,8 +924,8 @@ mod tests {
             pins.ffmpeg.file_name(),
             pins.ffmpeg.url
         );
-        let mut sys = tools_ready(HostOs::Linux, &[]).with_run(&curl, false, 0);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &[]).with_run(&curl, false, 0);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(out, format!("[FAILED] ffmpeg: \x60{curl}\x60 failed\n"));
     }
@@ -904,15 +933,15 @@ mod tests {
     #[test]
     fn build_runs_dav1d_then_ffmpeg_and_writes_the_stamp() {
         let pins = pins();
-        let mut sys = complete(HostOs::Linux);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         assert_eq!(
             out,
             "[ok] ffmpeg: built FFmpeg 9.1 and the libass stack into .ffmpeg/install\n"
         );
         let sh = shell(HostOs::Linux, MSYS);
-        let mut expected = tool_lines(HostOs::Linux);
+        let mut expected = tool_lines(HostOs::Linux, HostArch::X64);
         expected.extend(
             [
                 "[remove] .ffmpeg/src",
@@ -933,7 +962,14 @@ mod tests {
         expected.extend(lines(&vulkan_headers_steps(&pins, "/ws")));
         expected.extend(lines(&dav1d_steps(&pins, "/ws")));
         expected.extend(lines(&libass_steps(HostOs::Linux, &pins, "/ws", 4, &sh)));
-        expected.extend(lines(&ffmpeg_steps(HostOs::Linux, &pins, "/ws", 4, &sh)));
+        expected.extend(lines(&ffmpeg_steps(
+            HostOs::Linux,
+            HostArch::X64,
+            &pins,
+            "/ws",
+            4,
+            &sh,
+        )));
         expected.push("readelf -d /ws/.ffmpeg/install/lib/libavcodec.so".to_owned());
         expected.push("readelf -d /ws/.ffmpeg/install/lib/libass.so".to_owned());
         expected.extend(lines(&clean_bindings_steps()));
@@ -948,25 +984,27 @@ mod tests {
 
     #[test]
     fn linux_vulkan_headers_errors_stop_the_build() {
-        let mut sys = complete(HostOs::Linux).with_uncreatable(&format!("{INSTALL}/include"));
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys =
+            complete(HostOs::Linux, HostArch::X64).with_uncreatable(&format!("{INSTALL}/include"));
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot create .ffmpeg/install/include"));
 
-        let mut sys = complete(HostOs::Linux).with_uncreatable(&format!("{INSTALL}/lib/pkgconfig"));
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64)
+            .with_uncreatable(&format!("{INSTALL}/lib/pkgconfig"));
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot create .ffmpeg/install/lib/pkgconfig"));
 
         let cp = line(&vulkan_headers_steps(&pins(), "/ws")[0]);
-        let mut sys = complete(HostOs::Linux).with_run(&cp, false, 0);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_run(&cp, false, 0);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(out, format!("[FAILED] ffmpeg: `{cp}` failed\n"));
 
-        let mut sys =
-            complete(HostOs::Linux).with_unwritable(&format!("{INSTALL}/lib/pkgconfig/vulkan.pc"));
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64)
+            .with_unwritable(&format!("{INSTALL}/lib/pkgconfig/vulkan.pc"));
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(
             out.starts_with(
@@ -977,8 +1015,8 @@ mod tests {
 
     #[test]
     fn build_checks_the_install_names_on_macos() {
-        let mut sys = complete(HostOs::MacOs);
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let mut sys = complete(HostOs::MacOs, HostArch::X64);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         let otool = sys.commands.len() - 4 - clean_bindings_steps().len();
         assert_eq!(
@@ -1002,8 +1040,9 @@ mod tests {
     #[test]
     fn a_failing_run_path_check_fails() {
         let check = line(&run_path_check(HostOs::MacOs, "/ws", "libavcodec.dylib").unwrap());
-        let mut sys = complete(HostOs::MacOs).with_failed_capture(&check, "no such file");
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let mut sys =
+            complete(HostOs::MacOs, HostArch::X64).with_failed_capture(&check, "no such file");
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(
             out.starts_with(
@@ -1017,11 +1056,11 @@ mod tests {
     #[test]
     fn macos_without_a_loader_path_rpath_fails_without_the_stamp() {
         let check = line(&run_path_check(HostOs::MacOs, "/ws", "libavcodec.dylib").unwrap());
-        let mut sys = complete(HostOs::MacOs).with_capture(
+        let mut sys = complete(HostOs::MacOs, HostArch::X64).with_capture(
             &check,
             "Load command 9\n          cmd LC_RPATH\n         path /elsewhere (offset 12)\n",
         );
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.contains("@loader_path"), "{out}");
         assert!(sys.read_to_string(STAMP).is_err());
@@ -1030,13 +1069,13 @@ mod tests {
     #[test]
     fn macos_sets_the_dav1d_install_name_between_dav1d_and_ffmpeg() {
         let pins = pins();
-        let mut sys = complete(HostOs::MacOs);
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let mut sys = complete(HostOs::MacOs, HostArch::X64);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         let install = "meson install -C /ws/.ffmpeg/build/dav1d";
         let rename = "install_name_tool -id @rpath/libdav1d.7.dylib /ws/.ffmpeg/install/lib/libdav1d.7.dylib";
         let sh = shell(HostOs::MacOs, "");
-        let configure = line(&ffmpeg_steps(HostOs::MacOs, &pins, "/ws", 4, &sh)[0]);
+        let configure = line(&ffmpeg_steps(HostOs::MacOs, HostArch::X64, &pins, "/ws", 4, &sh)[0]);
         let at = |wanted: &str| sys.commands.iter().position(|c| c == wanted).unwrap();
         assert_eq!(at(rename), at(install) + 1);
         assert_eq!(at(&configure), at(rename) + 1);
@@ -1045,8 +1084,8 @@ mod tests {
     #[test]
     fn only_macos_sets_an_install_name() {
         for os in [HostOs::Linux, HostOs::Windows] {
-            let mut sys = complete(os);
-            let _ = build_on(os, &mut sys);
+            let mut sys = complete(os, HostArch::X64);
+            let _ = build_on(os, HostArch::X64, &mut sys);
             assert!(
                 !sys.commands
                     .iter()
@@ -1057,12 +1096,12 @@ mod tests {
 
     #[test]
     fn macos_fails_when_dav1d_installed_no_versioned_dylib() {
-        let mut sys = complete(HostOs::MacOs).with_unreadable(".ffmpeg/install/lib");
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let mut sys = complete(HostOs::MacOs, HostArch::X64).with_unreadable(".ffmpeg/install/lib");
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot list .ffmpeg/install/lib"));
         let mut sys = add_fake_patches(with_downloads(
-            tools_ready(HostOs::MacOs, &[]),
+            tools_ready(HostOs::MacOs, HostArch::X64, &[]),
             HostOs::MacOs,
         ))
         .with_file(&format!("{INSTALL}/lib/libfreetype.6.dylib"), "dylib")
@@ -1070,17 +1109,17 @@ mod tests {
         .with_file(&format!("{INSTALL}/lib/libfribidi.0.dylib"), "dylib")
         .with_file(&format!("{INSTALL}/lib/libass.9.dylib"), "dylib")
         .with_file(&format!("{INSTALL}/lib/libdav1d.dylib"), "link");
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
             "[FAILED] ffmpeg: dav1d installed no versioned dylib in .ffmpeg/install/lib\n"
         );
         let mut sys = add_fake_patches(with_downloads(
-            tools_ready(HostOs::MacOs, &[]),
+            tools_ready(HostOs::MacOs, HostArch::X64, &[]),
             HostOs::MacOs,
         ));
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1091,11 +1130,11 @@ mod tests {
     #[test]
     fn macos_rejects_an_absolute_dav1d_reference() {
         let check = line(&link_check(HostOs::MacOs, "/ws").unwrap());
-        let mut sys = complete(HostOs::MacOs).with_capture(
+        let mut sys = complete(HostOs::MacOs, HostArch::X64).with_capture(
             &check,
             "libavcodec.dylib:\n\t@rpath/libavcodec.61.dylib (compatibility version 61.0.0)\n\t/ws/.ffmpeg/install/lib/libdav1d.7.dylib (compatibility version 7.0.0)\n",
         );
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.contains("/ws/.ffmpeg/install/lib/libdav1d.7.dylib"));
         assert!(sys.read_to_string(STAMP).is_err());
@@ -1103,8 +1142,8 @@ mod tests {
 
     #[test]
     fn a_real_build_cleans_the_cached_bindings_last() {
-        let mut sys = complete(HostOs::Linux);
-        let (ok, _) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64);
+        let (ok, _) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(ok);
         let n = sys.commands.len();
         assert_eq!(sys.commands[n - 2], "cargo clean -p ffmpeg-sys-next");
@@ -1116,11 +1155,11 @@ mod tests {
 
     #[test]
     fn a_failing_bindings_clean_does_not_fail_the_build() {
-        let mut sys = complete(HostOs::Linux).with_failed_capture(
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_failed_capture(
             "cargo clean -p ffmpeg-sys-next",
             "error: package ID specification `ffmpeg-sys-next` did not match any packages",
         );
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         assert_eq!(sys.read_to_string(STAMP).unwrap(), stamp(&pins_text()));
     }
@@ -1128,17 +1167,17 @@ mod tests {
     #[test]
     fn a_failed_build_does_not_clean_the_bindings() {
         let bad = format!("{}#define CONFIG_GPL 1\n", config_h(HostOs::Linux));
-        let mut sys =
-            complete(HostOs::Linux).with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &bad);
-        let _ = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64)
+            .with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &bad);
+        let _ = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!sys.commands.iter().any(|c| c.starts_with("cargo clean")));
     }
 
     #[test]
     fn a_workspace_path_with_whitespace_is_refused_before_anything_runs() {
         for root in ["/home/a b/koma", "/home/a\tb/koma", r"C:\Users\A B\koma"] {
-            let mut sys = tools_ready(HostOs::Linux, &[]).with_root(root);
-            let (ok, out) = build_on(HostOs::Linux, &mut sys);
+            let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &[]).with_root(root);
+            let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
             assert!(!ok, "{root}");
             assert_eq!(
                 out,
@@ -1153,12 +1192,12 @@ mod tests {
     #[test]
     fn windows_build_uses_msys2_and_builds_zlib_first() {
         let pins = pins();
-        let mut sys = complete(HostOs::Windows);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = complete(HostOs::Windows, HostArch::X64);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         let sh = shell(HostOs::Windows, MSYS);
         let tar = format!(r"{MSYS}\usr\bin\tar.exe -xJf");
-        let mut expected = tool_lines(HostOs::Windows);
+        let mut expected = tool_lines(HostOs::Windows, HostArch::X64);
         expected.extend([
             "[remove] .ffmpeg/src".to_owned(),
             "[remove] .ffmpeg/build".to_owned(),
@@ -1197,6 +1236,7 @@ mod tests {
         expected.extend(lines(&dav1d_steps(&pins, r"C:\ws")));
         expected.extend(lines(&ffmpeg_steps(
             HostOs::Windows,
+            HostArch::X64,
             &pins,
             r"C:\ws",
             4,
@@ -1209,8 +1249,8 @@ mod tests {
 
     #[test]
     fn windows_build_honours_komamsys2() {
-        let mut sys = complete(HostOs::Windows).with_env("KOMA_MSYS2", r"D:\msys");
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = complete(HostOs::Windows, HostArch::X64).with_env("KOMA_MSYS2", r"D:\msys");
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.contains(r"D:\msys\usr\bin\bash.exe"));
     }
@@ -1222,11 +1262,11 @@ mod tests {
                 .with_windows_root()
                 .with_file(PINS_PATH, &pins_text()),
         );
-        for tool in required_tools(HostOs::Windows) {
+        for tool in required_tools(HostOs::Windows, HostArch::X64) {
             sys = sys.with_capture(&format!("{} {}", tool.program, tool.version_arg), "");
         }
         sys = sys.with_capture(&format!(r"{MSYS}\ucrt64\bin\pkgconf.exe --version"), "");
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1238,8 +1278,12 @@ mod tests {
 
     #[test]
     fn windows_build_needs_make_nasm_and_pkgconf_in_msys2() {
-        let mut sys = tools_ready(HostOs::Windows, &["make", "nasm", "patch", "pkgconf"]);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = tools_ready(
+            HostOs::Windows,
+            HostArch::X64,
+            &["make", "nasm", "patch", "pkgconf"],
+        );
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1250,8 +1294,8 @@ mod tests {
     #[test]
     fn windows_refuses_msys2_link_exe() {
         let link = format!(r"{MSYS}\usr\bin\link.exe");
-        let mut sys = tools_ready(HostOs::Windows, &[]).with_file(&link, "");
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = tools_ready(HostOs::Windows, HostArch::X64, &[]).with_file(&link, "");
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1262,8 +1306,11 @@ mod tests {
 
     #[test]
     fn windows_build_fails_without_a_zlib_static_library() {
-        let mut sys = with_downloads(tools_ready(HostOs::Windows, &[]), HostOs::Windows);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = with_downloads(
+            tools_ready(HostOs::Windows, HostArch::X64, &[]),
+            HostOs::Windows,
+        );
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1275,8 +1322,8 @@ mod tests {
     fn a_failing_step_fails_naming_the_command() {
         let pins = pins();
         let setup = line(&dav1d_steps(&pins, "/ws")[0]);
-        let mut sys = complete(HostOs::Linux).with_run(&setup, false, 0);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_run(&setup, false, 0);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(out, format!("[FAILED] ffmpeg: \x60{setup}\x60 failed\n"));
         assert!(sys.read_to_string(STAMP).is_err());
@@ -1359,9 +1406,9 @@ mod tests {
         ];
         for (os, sh, root, step) in cases {
             let step_line = line(&step);
-            let ffmpeg_configure = line(&ffmpeg_steps(os, &pins, root, 4, sh)[0]);
-            let mut sys = complete(os).with_run(&step_line, false, 0);
-            let (ok, out) = build_on(os, &mut sys);
+            let ffmpeg_configure = line(&ffmpeg_steps(os, HostArch::X64, &pins, root, 4, sh)[0]);
+            let mut sys = complete(os, HostArch::X64).with_run(&step_line, false, 0);
+            let (ok, out) = build_on(os, HostArch::X64, &mut sys);
             assert!(!ok, "{os:?}");
             assert_eq!(
                 out,
@@ -1376,8 +1423,8 @@ mod tests {
     #[test]
     fn a_failing_install_name_fix_fails_naming_the_command() {
         let fix = line(&install_name_step("/ws", "libfreetype.6.dylib"));
-        let mut sys = complete(HostOs::MacOs).with_run(&fix, false, 0);
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let mut sys = complete(HostOs::MacOs, HostArch::X64).with_run(&fix, false, 0);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(out, format!("[FAILED] ffmpeg: \x60{fix}\x60 failed\n"));
         assert!(sys.read_to_string(STAMP).is_err());
@@ -1386,8 +1433,8 @@ mod tests {
     #[test]
     fn a_failing_unpack_fails() {
         let tar = "tar -xJf .ffmpeg/downloads/ffmpeg-9.1.tar.xz -C .ffmpeg/src";
-        let mut sys = complete(HostOs::Linux).with_run(tar, false, 0);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_run(tar, false, 0);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(out, format!("[FAILED] ffmpeg: \x60{tar}\x60 failed\n"));
     }
@@ -1395,8 +1442,8 @@ mod tests {
     #[test]
     fn a_failing_zlib_step_fails() {
         let configure = line(&zlib_steps(&pins(), r"C:\ws")[0]);
-        let mut sys = complete(HostOs::Windows).with_run(&configure, false, 0);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = complete(HostOs::Windows, HostArch::X64).with_run(&configure, false, 0);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1407,9 +1454,9 @@ mod tests {
     #[test]
     fn a_failing_ffmpeg_step_fails() {
         let sh = shell(HostOs::Linux, MSYS);
-        let make = line(&ffmpeg_steps(HostOs::Linux, &pins(), "/ws", 4, &sh)[1]);
-        let mut sys = complete(HostOs::Linux).with_run(&make, false, 0);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let make = line(&ffmpeg_steps(HostOs::Linux, HostArch::X64, &pins(), "/ws", 4, &sh)[1]);
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_run(&make, false, 0);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(out, format!("[FAILED] ffmpeg: \x60{make}\x60 failed\n"));
         assert!(sys.read_to_string(STAMP).is_err());
@@ -1418,9 +1465,9 @@ mod tests {
     #[test]
     fn a_bad_config_h_fails_without_writing_the_stamp() {
         let bad = format!("{}#define CONFIG_GPL 1\n", config_h(HostOs::Linux));
-        let mut sys =
-            complete(HostOs::Linux).with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &bad);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64)
+            .with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &bad);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1431,15 +1478,19 @@ mod tests {
 
     #[test]
     fn several_config_problems_are_joined() {
-        let mut sys = complete(HostOs::Linux).with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), "");
-        let (_, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64)
+            .with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), "");
+        let (_, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(out.contains("dav1d support (CONFIG_LIBDAV1D is not 1); config.h lacks zlib"));
     }
 
     #[test]
     fn a_missing_config_h_fails() {
-        let mut sys = with_downloads(tools_ready(HostOs::Linux, &[]), HostOs::Linux);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = with_downloads(
+            tools_ready(HostOs::Linux, HostArch::X64, &[]),
+            HostOs::Linux,
+        );
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1449,11 +1500,15 @@ mod tests {
 
     #[test]
     fn a_missing_config_components_h_fails() {
-        let mut sys = with_downloads(tools_ready(HostOs::Linux, &[]), HostOs::Linux).with_file(
+        let mut sys = with_downloads(
+            tools_ready(HostOs::Linux, HostArch::X64, &[]),
+            HostOs::Linux,
+        )
+        .with_file(
             &format!("{SRC}/ffmpeg-9.1/config.h"),
             &config_h(HostOs::Linux),
         );
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1463,11 +1518,11 @@ mod tests {
 
     #[test]
     fn a_missing_opus_decoder_fails() {
-        let mut sys = complete(HostOs::Linux).with_file(
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_file(
             &format!("{SRC}/ffmpeg-9.1/config_components.h"),
             "#define CONFIG_OPUS_DECODER 0\n",
         );
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.contains("the Opus decoder (CONFIG_OPUS_DECODER is not 1)"));
     }
@@ -1475,9 +1530,9 @@ mod tests {
     #[test]
     fn a_missing_runpath_fails_without_writing_the_stamp() {
         let check = line(&link_check(HostOs::Linux, "/ws").unwrap());
-        let mut sys =
-            complete(HostOs::Linux).with_capture(&check, " 0x0001 (NEEDED) libdav1d.so\n");
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64)
+            .with_capture(&check, " 0x0001 (NEEDED) libdav1d.so\n");
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
@@ -1489,8 +1544,9 @@ mod tests {
     #[test]
     fn a_failing_link_check_fails() {
         let check = line(&link_check(HostOs::Linux, "/ws").unwrap());
-        let mut sys = complete(HostOs::Linux).with_failed_capture(&check, "no such file");
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys =
+            complete(HostOs::Linux, HostArch::X64).with_failed_capture(&check, "no such file");
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with(
             "[FAILED] ffmpeg: \x60readelf -d /ws/.ffmpeg/install/lib/libavcodec.so\x60 failed"
@@ -1499,49 +1555,54 @@ mod tests {
 
     #[test]
     fn an_unwritable_stamp_fails() {
-        let mut sys = complete(HostOs::Linux).with_unwritable(STAMP);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_unwritable(STAMP);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot write .ffmpeg/install/koma-ffmpeg.stamp"));
     }
 
     #[test]
     fn an_undeletable_folder_fails() {
-        let mut sys = tools_ready(HostOs::Linux, &[]).with_unwritable(SRC);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &[]).with_unwritable(SRC);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot remove .ffmpeg/src"));
     }
 
     #[test]
     fn an_uncreatable_source_folder_fails() {
-        let mut sys =
-            with_downloads(tools_ready(HostOs::Linux, &[]), HostOs::Linux).with_uncreatable(SRC);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = with_downloads(
+            tools_ready(HostOs::Linux, HostArch::X64, &[]),
+            HostOs::Linux,
+        )
+        .with_uncreatable(SRC);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot create .ffmpeg/src"));
     }
 
     #[test]
     fn windows_build_fails_when_the_library_folder_cannot_be_listed() {
-        let mut sys = complete(HostOs::Windows).with_unreadable(".ffmpeg/install/lib");
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys =
+            complete(HostOs::Windows, HostArch::X64).with_unreadable(".ffmpeg/install/lib");
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot list .ffmpeg/install/lib"));
     }
 
     #[test]
     fn windows_build_fails_when_z_lib_cannot_be_written() {
-        let mut sys = complete(HostOs::Windows).with_unwritable(".ffmpeg/install/lib/z.lib");
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys =
+            complete(HostOs::Windows, HostArch::X64).with_unwritable(".ffmpeg/install/lib/z.lib");
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot copy zlibstatic.lib to z.lib"));
     }
 
     #[test]
     fn an_uncreatable_folder_fails() {
-        let mut sys = tools_ready(HostOs::Linux, &[]).with_uncreatable(DOWNLOADS);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = tools_ready(HostOs::Linux, HostArch::X64, &[]).with_uncreatable(DOWNLOADS);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot create .ffmpeg/downloads"));
     }
@@ -1549,8 +1610,8 @@ mod tests {
     #[test]
     fn build_fetches_only_the_archives_the_os_builds() {
         for os in [HostOs::Linux, HostOs::MacOs, HostOs::Windows] {
-            let mut sys = fresh_downloads(os, MSYS);
-            let (ok, out) = build_on(os, &mut sys);
+            let mut sys = fresh_downloads(os, HostArch::X64, MSYS);
+            let (ok, out) = build_on(os, HostArch::X64, &mut sys);
             assert!(ok, "{os:?}: {out}");
             let expected: Vec<String> = archive_list(os, &pins())
                 .iter()
@@ -1601,8 +1662,8 @@ mod tests {
         };
 
         let sh = shell(HostOs::Linux, MSYS);
-        let mut sys = complete(HostOs::Linux);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         assert!(
             !sys.commands
@@ -1613,32 +1674,34 @@ mod tests {
         );
         let dav1d_setup = line(&dav1d_steps(&pins, "/ws")[0]);
         let libass_lines = lines(&libass_steps(HostOs::Linux, &pins, "/ws", 4, &sh));
-        let ffmpeg_configure = line(&ffmpeg_steps(HostOs::Linux, &pins, "/ws", 4, &sh)[0]);
+        let ffmpeg_configure =
+            line(&ffmpeg_steps(HostOs::Linux, HostArch::X64, &pins, "/ws", 4, &sh)[0]);
         assert!(pos(&sys, &dav1d_setup) < pos(&sys, &libass_lines[0]));
-        assert!(pos(&sys, &libass_lines[0]) < pos(&sys, &libass_lines[3]));
-        assert!(pos(&sys, &libass_lines[3]) < pos(&sys, &ffmpeg_configure));
+        assert!(pos(&sys, &libass_lines[0]) < pos(&sys, &libass_lines[4]));
+        assert!(pos(&sys, &libass_lines[4]) < pos(&sys, &ffmpeg_configure));
 
         let root = r"C:\ws";
         let sh = shell(HostOs::Windows, MSYS);
-        let mut sys = complete(HostOs::Windows);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = complete(HostOs::Windows, HostArch::X64);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         let freetype_setup = line(&freetype_steps(&pins, root)[0]);
         let harfbuzz_setup = line(&harfbuzz_steps(&pins, root)[0]);
         let fribidi_setup = line(&fribidi_steps(&pins, root)[0]);
         let libass_lines = lines(&libass_steps(HostOs::Windows, &pins, root, 4, &sh));
         let dav1d_setup = line(&dav1d_steps(&pins, root)[0]);
-        let ffmpeg_configure = line(&ffmpeg_steps(HostOs::Windows, &pins, root, 4, &sh)[0]);
+        let ffmpeg_configure =
+            line(&ffmpeg_steps(HostOs::Windows, HostArch::X64, &pins, root, 4, &sh)[0]);
         assert!(pos(&sys, &freetype_setup) < pos(&sys, &harfbuzz_setup));
         assert!(pos(&sys, &harfbuzz_setup) < pos(&sys, &fribidi_setup));
         assert!(pos(&sys, &fribidi_setup) < pos(&sys, &libass_lines[0]));
-        assert!(pos(&sys, &libass_lines[0]) < pos(&sys, &libass_lines[3]));
-        assert!(pos(&sys, &libass_lines[3]) < pos(&sys, &dav1d_setup));
+        assert!(pos(&sys, &libass_lines[0]) < pos(&sys, &libass_lines[4]));
+        assert!(pos(&sys, &libass_lines[4]) < pos(&sys, &dav1d_setup));
         assert!(pos(&sys, &dav1d_setup) < pos(&sys, &ffmpeg_configure));
 
         let sh = shell(HostOs::MacOs, "");
-        let mut sys = complete(HostOs::MacOs);
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let mut sys = complete(HostOs::MacOs, HostArch::X64);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         let freetype_install = line(&freetype_steps(&pins, "/ws")[1]);
         let freetype_fix = line(&install_name_step("/ws", "libfreetype.6.dylib"));
@@ -1651,15 +1714,16 @@ mod tests {
         let libass_lines = lines(&libass_steps(HostOs::MacOs, &pins, "/ws", 4, &sh));
         let libass_fix = line(&install_name_step("/ws", "libass.9.dylib"));
         let dav1d_setup = line(&dav1d_steps(&pins, "/ws")[0]);
-        let ffmpeg_configure = line(&ffmpeg_steps(HostOs::MacOs, &pins, "/ws", 4, &sh)[0]);
+        let ffmpeg_configure =
+            line(&ffmpeg_steps(HostOs::MacOs, HostArch::X64, &pins, "/ws", 4, &sh)[0]);
         assert!(pos(&sys, &freetype_install) < pos(&sys, &freetype_fix));
         assert!(pos(&sys, &freetype_fix) < pos(&sys, &harfbuzz_setup));
         assert!(pos(&sys, &harfbuzz_install) < pos(&sys, &harfbuzz_fix));
         assert!(pos(&sys, &harfbuzz_fix) < pos(&sys, &fribidi_setup));
         assert!(pos(&sys, &fribidi_install) < pos(&sys, &fribidi_fix));
         assert!(pos(&sys, &fribidi_fix) < pos(&sys, &libass_lines[0]));
-        assert!(pos(&sys, &libass_lines[0]) < pos(&sys, &libass_lines[3]));
-        assert!(pos(&sys, &libass_lines[5]) < pos(&sys, &libass_fix));
+        assert!(pos(&sys, &libass_lines[0]) < pos(&sys, &libass_lines[4]));
+        assert!(pos(&sys, &libass_lines[6]) < pos(&sys, &libass_fix));
         assert!(pos(&sys, &libass_fix) < pos(&sys, &dav1d_setup));
         assert!(pos(&sys, &dav1d_setup) < pos(&sys, &ffmpeg_configure));
     }
@@ -1669,8 +1733,8 @@ mod tests {
         let pins = pins();
         for entry in &pins.libass_patches {
             let patch_path = entry.path();
-            let mut sys = complete(HostOs::Linux).with_file(&patch_path, "corrupt");
-            let (ok, out) = build_on(HostOs::Linux, &mut sys);
+            let mut sys = complete(HostOs::Linux, HostArch::X64).with_file(&patch_path, "corrupt");
+            let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
             assert!(!ok);
             assert_eq!(
                 out,
@@ -1681,8 +1745,8 @@ mod tests {
                 )
             );
             assert!(sys.commands.is_empty());
-            let mut sys = complete(HostOs::Linux).with_unreadable(&patch_path);
-            let (ok, out) = build_on(HostOs::Linux, &mut sys);
+            let mut sys = complete(HostOs::Linux, HostArch::X64).with_unreadable(&patch_path);
+            let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
             assert!(!ok);
             assert!(
                 out.starts_with(&format!(
@@ -1702,8 +1766,8 @@ mod tests {
             } else {
                 format!("{SRC}/libass-0.17.5/config.h")
             };
-            let mut sys = complete(os).with_file(&path, "#define CONFIG_ASM 0\n");
-            let (ok, out) = build_on(os, &mut sys);
+            let mut sys = complete(os, HostArch::X64).with_file(&path, "#define CONFIG_ASM 0\n");
+            let (ok, out) = build_on(os, HostArch::X64, &mut sys);
             assert!(!ok, "{os:?}");
             assert!(out.contains("font provider"), "{os:?}: {out}");
             assert!(out.contains("CONFIG_ASM"), "{os:?}: {out}");
@@ -1717,7 +1781,7 @@ mod tests {
             (HostOs::Linux, format!("{SRC}/libass-0.17.5/config.h")),
             (HostOs::Windows, format!("{BUILD}/libass/config.h")),
         ] {
-            let mut sys = with_downloads(tools_ready(os, &[]), os)
+            let mut sys = with_downloads(tools_ready(os, HostArch::X64, &[]), os)
                 .with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &config_h(os))
                 .with_file(
                     &format!("{SRC}/ffmpeg-9.1/config_components.h"),
@@ -1726,7 +1790,7 @@ mod tests {
             if os == HostOs::Windows {
                 sys = sys.with_file(&format!("{INSTALL}/lib/zlibstatic.lib"), "lib");
             }
-            let (ok, out) = build_on(os, &mut sys);
+            let (ok, out) = build_on(os, HostArch::X64, &mut sys);
             assert!(!ok, "{os:?}");
             assert_eq!(
                 out,
@@ -1740,8 +1804,8 @@ mod tests {
     fn macos_fixes_each_stack_dylib_before_libass() {
         let pins = pins();
         let sh = shell(HostOs::MacOs, "");
-        let mut sys = complete(HostOs::MacOs);
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let mut sys = complete(HostOs::MacOs, HostArch::X64);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         let at = |wanted: &str| sys.commands.iter().position(|c| c == wanted).unwrap();
         let freetype_install = line(&freetype_steps(&pins, "/ws")[1]);
@@ -1761,7 +1825,7 @@ mod tests {
         assert!(at(&harfbuzz_fix) < at(&fribidi_setup));
         assert_eq!(at(&fribidi_fix), at(&fribidi_install) + 1);
         assert!(at(&fribidi_fix) < at(&libass_lines[0]));
-        assert_eq!(at(&libass_fix), at(&libass_lines[6]) + 1);
+        assert_eq!(at(&libass_fix), at(&libass_lines[7]) + 1);
         assert!(at(&libass_fix) < at(&dav1d_setup));
         assert!(
             sys.commands
@@ -1771,15 +1835,16 @@ mod tests {
 
     #[test]
     fn windows_sets_native_pkgconf_for_meson() {
-        let mut sys = complete(HostOs::Windows);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = complete(HostOs::Windows, HostArch::X64);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         assert!(
             sys.commands
                 .contains(&r"[env] PKG_CONFIG=C:\msys64\ucrt64\bin\pkgconf.exe".to_owned())
         );
-        let mut sys = complete_at(HostOs::Windows, r"D:\msys").with_env("KOMA_MSYS2", r"D:\msys");
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = complete_at(HostOs::Windows, HostArch::X64, r"D:\msys")
+            .with_env("KOMA_MSYS2", r"D:\msys");
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         assert!(
             sys.commands
@@ -1790,68 +1855,200 @@ mod tests {
     #[test]
     fn windows_checks_the_installed_dlls() {
         let with_dlls = |dlls: &[&str]| {
-            let mut sys = with_downloads(tools_ready(HostOs::Windows, &[]), HostOs::Windows)
-                .with_file(
-                    &format!("{SRC}/ffmpeg-9.1/config.h"),
-                    &config_h(HostOs::Windows),
-                )
-                .with_file(
-                    &format!("{SRC}/ffmpeg-9.1/config_components.h"),
-                    &config_components_h(HostOs::Windows),
-                )
-                .with_file(
-                    &format!("{BUILD}/libass/config.h"),
-                    &libass_config_h(HostOs::Windows),
-                )
-                .with_file(&format!("{INSTALL}/lib/zlibstatic.lib"), "lib");
+            let mut sys = with_downloads(
+                tools_ready(HostOs::Windows, HostArch::X64, &[]),
+                HostOs::Windows,
+            )
+            .with_file(
+                &format!("{SRC}/ffmpeg-9.1/config.h"),
+                &config_h(HostOs::Windows),
+            )
+            .with_file(
+                &format!("{SRC}/ffmpeg-9.1/config_components.h"),
+                &config_components_h(HostOs::Windows),
+            )
+            .with_file(
+                &format!("{BUILD}/libass/config.h"),
+                &libass_config_h(HostOs::Windows),
+            )
+            .with_file(&format!("{INSTALL}/lib/zlibstatic.lib"), "lib");
             for dll in dlls {
                 sys = sys.with_file(&format!("{INSTALL}/bin/{dll}"), "dll");
             }
             sys
         };
         let mut sys = with_dlls(&["ass-9.dll", "fribidi-0.dll"]);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         let mut sys = with_dlls(&["ass-9.dll"]);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
             "[FAILED] ffmpeg: FriBidi installed no fribidi*.dll in bin\n"
         );
         let mut sys = with_dlls(&["fribidi-0.dll"]);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert_eq!(
             out,
             "[FAILED] ffmpeg: libass installed no ass*.dll in bin\n"
         );
         let mut sys = with_dlls(&[]);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.contains("libass installed no ass*.dll in bin"));
         assert!(out.contains("FriBidi installed no fribidi*.dll in bin"));
-        let mut sys = complete(HostOs::Windows).with_unreadable(".ffmpeg/install/bin");
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys =
+            complete(HostOs::Windows, HostArch::X64).with_unreadable(".ffmpeg/install/bin");
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(out.starts_with("[FAILED] ffmpeg: cannot list .ffmpeg/install/bin"));
     }
 
     #[test]
     fn windows_missing_ucrt64_pkgconf_fails_with_hint() {
-        let mut sys = tools_ready_at(HostOs::Windows, &["ucrt64-pkgconf"], MSYS);
-        let (ok, out) = build_on(HostOs::Windows, &mut sys);
+        let mut sys = tools_ready_at(HostOs::Windows, HostArch::X64, &["ucrt64-pkgconf"], MSYS);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::X64, &mut sys);
         assert!(!ok);
-        let missing = format!(r"C:\msys64\ucrt64\bin\pkgconf.exe ({WINDOWS_UCRT64_PKGCONF_HINT})");
+        let missing = format!(
+            "{} ({})",
+            windows_pkgconf_path(HostArch::X64, MSYS),
+            windows_pkgconf_hint(HostArch::X64)
+        );
         assert_eq!(out, format!("[FAILED] ffmpeg: missing tools: {missing}\n"));
         assert!(!sys.commands.iter().any(|c| c.starts_with("[remove]")));
         assert!(!sys.commands.iter().any(|c| c.starts_with("curl -fsSL")));
     }
 
     #[test]
+    fn windows_arm64_build_uses_clangarm64_pkgconf_clang_and_clang_cc_for_dav1d() {
+        let pins = pins();
+        let mut sys = complete(HostOs::Windows, HostArch::Arm64);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::Arm64, &mut sys);
+        assert!(ok, "{out}");
+        let sh = shell(HostOs::Windows, MSYS);
+        let mut expected = tool_lines(HostOs::Windows, HostArch::Arm64);
+        for tool in ["clang --version", "clang-cl --version"] {
+            assert!(expected.contains(&tool.to_owned()), "{tool}");
+        }
+        assert!(expected.contains(&format!(
+            "{} --version",
+            windows_pkgconf_path(HostArch::Arm64, MSYS)
+        )));
+        let tar = format!(r"{MSYS}\usr\bin\tar.exe -xJf");
+        expected.extend([
+            "[remove] .ffmpeg/src".to_owned(),
+            "[remove] .ffmpeg/build".to_owned(),
+            "[remove] .ffmpeg/install".to_owned(),
+            "[mkdir] .ffmpeg/downloads".to_owned(),
+            "[mkdir] .ffmpeg/src".to_owned(),
+            format!("{tar} .ffmpeg/downloads/ffmpeg-9.1.tar.xz -C .ffmpeg/src"),
+            format!("{tar} .ffmpeg/downloads/dav1d-1.5.5.tar.xz -C .ffmpeg/src"),
+            format!(
+                "{tar} .ffmpeg/downloads/{} -C .ffmpeg/src",
+                pins.zlib.file_name()
+            ),
+            format!("{tar} .ffmpeg/downloads/libass-0.17.5.tar.xz -C .ffmpeg/src"),
+            format!("{tar} .ffmpeg/downloads/freetype-2.15.0.tar.xz -C .ffmpeg/src"),
+            format!("{tar} .ffmpeg/downloads/harfbuzz-15.2.0.tar.xz -C .ffmpeg/src"),
+            format!("{tar} .ffmpeg/downloads/fribidi-1.0.18.tar.xz -C .ffmpeg/src"),
+            "[env] MSYSTEM=MSYS".to_owned(),
+            "[env] MSYS2_PATH_TYPE=inherit".to_owned(),
+            "[env] CHERE_INVOKING=1".to_owned(),
+        ]);
+        expected.extend(lines(&zlib_steps(&pins, r"C:\ws")));
+        expected
+            .push("[copy] .ffmpeg/install/lib/zlibstatic.lib .ffmpeg/install/lib/z.lib".to_owned());
+        expected.push("[env] PKG_CONFIG_PATH=/c/ws/.ffmpeg/install/lib/pkgconfig".to_owned());
+        expected.push("[env] PKG_CONFIG=C:\\msys64\\clangarm64\\bin\\pkgconf.exe".to_owned());
+        expected.extend(lines(&freetype_steps(&pins, r"C:\ws")));
+        expected.extend(lines(&harfbuzz_steps(&pins, r"C:\ws")));
+        expected.extend(lines(&fribidi_steps(&pins, r"C:\ws")));
+        expected.extend(lines(&libass_steps(
+            HostOs::Windows,
+            &pins,
+            r"C:\ws",
+            4,
+            &sh,
+        )));
+        expected.push("[env] CC=clang-cl".to_owned());
+        expected.extend(lines(&dav1d_steps(&pins, r"C:\ws")));
+        expected.push("[env] CC=cl".to_owned());
+        let ffmpeg = ffmpeg_steps(HostOs::Windows, HostArch::Arm64, &pins, r"C:\ws", 4, &sh);
+        let configure = &ffmpeg[0].args;
+        let arch_at = configure
+            .iter()
+            .position(|arg| arg == "--arch=aarch64")
+            .unwrap();
+        assert_eq!(configure[arch_at + 1], "--as=clang");
+        expected.extend(lines(&ffmpeg));
+        expected.extend(lines(&clean_bindings_steps()));
+        assert_eq!(sys.commands, expected);
+        assert_eq!(sys.read_to_string(STAMP).unwrap(), stamp(&pins_text()));
+        // `CC=cl` is restored before FFmpeg's configure.
+        let at = |wanted: &str| sys.commands.iter().position(|c| c == wanted).unwrap();
+        assert_eq!(
+            at("[env] CC=cl"),
+            at("[env] CC=clang-cl") + 1 + dav1d_steps(&pins, r"C:\ws").len()
+        );
+        assert!(
+            at("[env] CC=cl") < at(&line(&ffmpeg[0])),
+            "FFmpeg configure comes after CC is restored"
+        );
+    }
+
+    #[test]
+    fn windows_arm64_missing_clang_tools_and_pkgconf_fail_with_hints() {
+        let mut sys = tools_ready(HostOs::Windows, HostArch::Arm64, &["clang", "clang-cl"]);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::Arm64, &mut sys);
+        assert!(!ok);
+        assert_eq!(
+            out,
+            "[FAILED] ffmpeg: missing tools: clang (install LLVM's clang and add it to PATH); clang-cl (install LLVM's clang and add it to PATH)\n"
+        );
+        let mut sys = tools_ready_at(
+            HostOs::Windows,
+            HostArch::Arm64,
+            &["clangarm64-pkgconf"],
+            MSYS,
+        );
+        let (ok, out) = build_on(HostOs::Windows, HostArch::Arm64, &mut sys);
+        assert!(!ok);
+        let missing = format!(
+            "{} ({})",
+            windows_pkgconf_path(HostArch::Arm64, MSYS),
+            windows_pkgconf_hint(HostArch::Arm64)
+        );
+        assert_eq!(out, format!("[FAILED] ffmpeg: missing tools: {missing}\n"));
+        assert!(!sys.commands.iter().any(|c| c.starts_with("[remove]")));
+        assert!(!sys.commands.iter().any(|c| c.starts_with("curl -fsSL")));
+    }
+
+    #[test]
+    fn windows_arm64_restores_cc_cl_when_dav1d_fails() {
+        let pins = pins();
+        let setup = line(&dav1d_steps(&pins, r"C:\ws")[0]);
+        let mut sys = complete(HostOs::Windows, HostArch::Arm64).with_run(&setup, false, 0);
+        let (ok, out) = build_on(HostOs::Windows, HostArch::Arm64, &mut sys);
+        assert!(!ok);
+        assert_eq!(out, format!("[FAILED] ffmpeg: `{setup}` failed\n"));
+        let at = |wanted: &str| sys.commands.iter().position(|c| c == wanted).unwrap();
+        let set = at("[env] CC=clang-cl");
+        let restored = at("[env] CC=cl");
+        assert!(set < restored);
+        assert_eq!(restored, at(&setup) + 1);
+        let sh = shell(HostOs::Windows, MSYS);
+        let configure =
+            line(&ffmpeg_steps(HostOs::Windows, HostArch::Arm64, &pins, r"C:\ws", 4, &sh)[0]);
+        assert!(!sys.commands.contains(&configure));
+        assert!(sys.read_to_string(STAMP).is_err());
+    }
+
+    #[test]
     fn the_banner_names_libass() {
-        let mut sys = complete(HostOs::Linux);
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64);
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(ok, "{out}");
         assert_eq!(
             out,
@@ -1862,16 +2059,17 @@ mod tests {
     #[test]
     fn a_failing_libass_link_check_or_run_path_fails_without_stamp() {
         let linux_check = line(&libass_link_check(HostOs::Linux, "/ws", "").unwrap());
-        let mut sys = complete(HostOs::Linux).with_capture(&linux_check, "");
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64).with_capture(&linux_check, "");
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(
             out.contains("libass.so does not link the shared FriBidi"),
             "{out}"
         );
         assert!(sys.read_to_string(STAMP).is_err());
-        let mut sys = complete(HostOs::Linux).with_failed_capture(&linux_check, "no such file");
-        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        let mut sys = complete(HostOs::Linux, HostArch::X64)
+            .with_failed_capture(&linux_check, "no such file");
+        let (ok, out) = build_on(HostOs::Linux, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(
             out.contains("readelf -d /ws/.ffmpeg/install/lib/libass.so"),
@@ -1879,11 +2077,11 @@ mod tests {
         );
 
         let mac_check = line(&libass_link_check(HostOs::MacOs, "/ws", "libass.9.dylib").unwrap());
-        let mut sys = complete(HostOs::MacOs).with_capture(
+        let mut sys = complete(HostOs::MacOs, HostArch::X64).with_capture(
             &mac_check,
             "libass.9.dylib:\n\t@rpath/libass.9.dylib (compatibility version 9.0.0)\n",
         );
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(
             out.contains("libass.dylib does not link the shared FriBidi"),
@@ -1892,11 +2090,11 @@ mod tests {
         assert!(sys.read_to_string(STAMP).is_err());
 
         let mac_run_path = line(&run_path_check(HostOs::MacOs, "/ws", "libass.dylib").unwrap());
-        let mut sys = complete(HostOs::MacOs).with_capture(
+        let mut sys = complete(HostOs::MacOs, HostArch::X64).with_capture(
             &mac_run_path,
             "Load command 9\n          cmd LC_RPATH\n         path /elsewhere (offset 12)\n",
         );
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(
             out.contains("libass.dylib has no LC_RPATH of @loader_path"),
@@ -1904,8 +2102,9 @@ mod tests {
         );
         assert!(sys.read_to_string(STAMP).is_err());
 
-        let mut sys = complete(HostOs::MacOs).with_failed_capture(&mac_run_path, "no such file");
-        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        let mut sys = complete(HostOs::MacOs, HostArch::X64)
+            .with_failed_capture(&mac_run_path, "no such file");
+        let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
         assert!(!ok);
         assert!(
             out.contains("`otool -l /ws/.ffmpeg/install/lib/libass.dylib` failed"),
@@ -1950,11 +2149,14 @@ mod tests {
                 ],
             ),
         ] {
-            let mut sys = with_downloads(tools_ready(HostOs::MacOs, &[]), HostOs::MacOs);
+            let mut sys = with_downloads(
+                tools_ready(HostOs::MacOs, HostArch::X64, &[]),
+                HostOs::MacOs,
+            );
             for file in files {
                 sys = sys.with_file(&format!("{INSTALL}/lib/{file}"), "dylib");
             }
-            let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+            let (ok, out) = build_on(HostOs::MacOs, HostArch::X64, &mut sys);
             assert!(!ok, "{missing}");
             assert_eq!(
                 out,

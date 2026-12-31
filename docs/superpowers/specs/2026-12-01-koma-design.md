@@ -80,8 +80,11 @@ artwork-rich library that organises itself, and a fluid, animated UI at high ref
     owner's MacBook Air M5 runs** (a 2026 model ships with macOS 26 or later **[Verify]**), **Linux x86_64**
     (Wayland and X11, Vulkan). Minimum OS versions, GPU APIs and what happens below them:
     [platforms](../../platforms.md).
-  - Best effort (built in CI, not tested on hardware): macOS 14–15 (support status **[Verify]**), Windows 10
-    22H2 (out of Microsoft support), Windows arm64, Linux arm64.
+  - Best effort (not tested on hardware): macOS 14–15 (support status **[Verify]**; release builds only,
+    pull-request CI macOS is off), Windows 10 22H2 (out of Microsoft support; not CI-built), Windows arm64,
+    Linux arm64. Since 2026-12-31, Windows arm64 and Linux arm64 are tested and packaged in CI on every pull
+    request and release, without mutation testing and without hardware tests
+    ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)).
   - Not targeted: Intel Macs; macOS ≤ 13.
 - **Process:** trunk-based on `main`; every commit production-ready. **[Owner]**
 - **Validation hardware:** [owner requirements §8](../../requirements/owner-requirements.md#8-owners-test-hardware). No AV
@@ -554,8 +557,8 @@ Project accounts for these services are registered by the owner when the integra
   configure flags (LGPL compliance).
 - **Packaging/updates:** installable builds from CI for all tier-1 OSes from phase 1, unsigned until release
   time but signing-ready (hardened runtime, ad-hoc signing verified in CI, secret-gated signing steps —
-  [ADR-0023](../../adr/0023-release-signing-readiness.md), [runbook](../../release/signing.md)); `cargo-packager` (NSIS installer, .app/.dmg, AppImage and .deb, per [ADR-0034](../../adr/0034-packaging-and-installers.md)), Flatpak
-  manifest. From phase 1 "Check for updates" shows a notice when GitHub Releases has a newer version
+  [ADR-0023](../../adr/0023-release-signing-readiness.md), [runbook](../../release/signing.md)); `cargo-packager` (NSIS installer, .app/.dmg, AppImage and `.deb`, per [ADR-0034](../../adr/0034-packaging-and-installers.md)) for Linux and Windows x86_64 and arm64 and on macOS (release builds only; pull-request CI macOS is off), Flatpak
+  manifest (Linux x86_64 only; Linux arm64 uses `.deb` and AppImage, per [ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)). From phase 1 "Check for updates" shows a notice when GitHub Releases has a newer version
   ([ADR-0026](../../adr/0026-security-model.md)); self-update via Velopack **[Verify]** in phase 3. Skia is fetched
   as prebuilt binaries by its build script; release builds pin them and offline (Flatpak) builds vendor or build
   from source **[Verify]**.
@@ -586,11 +589,17 @@ Full strategy: [docs/testing/strategy.md](../../testing/strategy.md).
   fuzz targets for every parser of untrusted input ([ADR-0026](../../adr/0026-security-model.md)).
 - Local gate before every commit: `cargo xtask ci`, run on whichever OS the work targets — the owner
   switches between Windows 11, Ubuntu and macOS machines for local development and real-hardware tests.
-- CI: GitHub-hosted runners (Linux, Windows, macOS) run the gates on every pull request and every push to
-  `main`; pipeline, schedules and release jobs in [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md).
-  Hosted runners have no usable GPU/HDR/audio hardware, so GPU, HDR and audio checks run locally per the hardware
-  matrix. Changes reach `main` only through short-lived pull requests with the gate required on all three OSes
-  ([ADR-0011](../../adr/0011-trunk-based-development.md), owner decision 2026-12-03).
+- CI: the original model (owner decision 2026-12-03) used GitHub-hosted runners (Linux, Windows, macOS) to run the
+  gates on every pull request and every push to `main`; pipeline, schedules and release jobs in
+  [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md). Hosted runners have no usable GPU/HDR/audio
+  hardware, so GPU, HDR and audio checks run locally per the hardware matrix. Changes reach `main` only through
+  short-lived pull requests with the gates required (originally on all three OSes;
+  [ADR-0011](../../adr/0011-trunk-based-development.md)). **Current state
+  (2026-12-31):** macOS is off in pull-request CI since 2026-12-23 (owner request; release builds still run on
+  macOS). Linux and Windows x86_64 and arm64 gate and package jobs exist ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md)):
+  the committed `.github/rulesets/main-protection.json` and the live `main protection` ruleset (id 28830149,
+  updated 2026-12-31) list the same 11 checks (four gate, two mutants on x86_64 only, four package, `flatpak`;
+  [docs/progress.md](../../progress.md)).
 
 ## 14. Roadmap and spikes
 Phases: [docs/roadmap.md](../../roadmap.md). Spikes live in a git-ignored `spikes/` folder outside the
@@ -717,7 +726,10 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
    ADR-0003, ADR-0005 and ADR-0025 are accepted when spikes S1 and S2 pass.
 9. **Merge model (2026-12-03):** short-lived pull requests with `cargo xtask ci` required on Linux, Windows and macOS,
    two rulesets on `main` and CODEOWNERS review for sensitive paths (disabled since 2026-12-06, ADR-0036); still trunk-based
-   ([ADR-0011](../../adr/0011-trunk-based-development.md)).
+   ([ADR-0011](../../adr/0011-trunk-based-development.md)). *Historical owner decision; current state (2026-12-31):*
+   macOS is off in pull-request CI since 2026-12-23 and arm64 Linux/Windows gates and packages were added on
+   2026-12-31; the committed and live rulesets (updated 2026-12-31, id 28830149) list the same 11 checks
+   ([ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md), [docs/progress.md](../../progress.md)).
 10. **Slint licence (2026-12-03):** official binaries keep Slint's Royalty-free 2.0 terms; Koma is described as
     open-source (MIT) code with the binary terms stated ([ADR-0010](../../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
 11. **Start of implementation (2026-12-03):** spikes S2 and S1 first, on Linux, as one throwaway program; phase 1 step 1
