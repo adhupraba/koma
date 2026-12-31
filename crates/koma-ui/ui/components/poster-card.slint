@@ -1,0 +1,104 @@
+// The poster card of the Films and Shows grids (UI spec §2.2).
+import { Easing, Elevation, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Artwork } from "artwork.slint";
+import { Bulbs, BulbSize } from "bulbs.slint";
+import { Control } from "control.slint";
+import { Label } from "label.slint";
+
+// The lit bulb at the top right of an unwatched poster, with the ring that sets it off from the picture.
+component CornerBulb inherits Rectangle {
+    width: Size.bulb-corner-ring;
+    height: self.width;
+    border-radius: Radius.pill(root.height);
+    background: Palette.corner-bulb-ring;
+    accessible-role: none;
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: Size.bulb-corner;
+        height: self.width;
+        border-radius: Radius.pill(self.height);
+        background: Palette.accent;
+        drop-shadow-offset-y: Elevation.glow-corner.offset-y;
+        drop-shadow-blur: Elevation.glow-corner.blur;
+        drop-shadow-color: Elevation.glow-corner.color;
+        accessible-role: none;
+    }
+}
+
+// A 168 × 252 poster with its title and line below it, and its progress bulbs in the grid's row gap. All of it is one
+// button; the focus ring goes around the picture only.
+export component PosterCard inherits Control {
+    in property <string> title;
+    in property <string> line;
+    in property <image> source;
+    in property <color> placeholder: Palette.velvet;
+    // Whether the title has not been watched yet, as for a new poster.
+    in property <bool> unwatched;
+    // How many of the twelve progress bulbs are lit; zero shows none.
+    in property <int> bulbs;
+    in property <string> description;
+
+    property <length> lift: root.hovered ? Space.card-lift : 0px;
+    animate lift { duration: Motion.hover; easing: Easing.standard; }
+
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-description: root.description;
+    width: Size.poster-grid-width;
+    height: Size.poster-grid-height + Size.poster-texts-height + Space.card-bulbs-gap + Size.bulb-small;
+    ring-radius: Radius.print;
+    ring-y: -root.lift;
+    ring-height: Size.poster-grid-height;
+
+    art := Rectangle {
+        y: -root.lift;
+        width: root.width;
+        height: Size.poster-grid-height;
+
+        Artwork {
+            width: 100%;
+            height: 100%;
+            source: root.source;
+            placeholder: root.placeholder;
+            accessible-role: none;
+        }
+        if root.unwatched: CornerBulb {
+            x: parent.width - self.width - Space.bulb-corner-inset;
+            y: Space.bulb-corner-inset;
+        }
+    }
+    VerticalLayout {
+        width: root.width;
+        y: Size.poster-grid-height;
+        height: Size.poster-texts-height;
+        padding-top: Space.card-gap;
+        alignment: start;
+        spacing: Space.card-line-gap;
+        Label {
+            style: Type.card-title;
+            text: root.title;
+            color: Palette.text-primary;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Label {
+            style: Type.card-subtitle;
+            text: root.line;
+            color: Palette.text-secondary;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+    Bulbs {
+        width: root.width;
+        y: Size.poster-grid-height + Size.poster-texts-height + Space.card-bulbs-gap;
+        height: Size.bulb-small;
+        count: Size.bulb-row-grid;
+        lit: root.bulbs;
+        size: BulbSize.small;
+        described: true;
+        visible: root.bulbs > 0;
+    }
+}

@@ -1,0 +1,147 @@
+// A row of the Films and Shows list (UI spec §2.2).
+import { Easing, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Strings } from "../strings.slint";
+import { Artwork } from "artwork.slint";
+import { Bulb, Bulbs, BulbSize } from "bulbs.slint";
+import { Control } from "control.slint";
+import { Label } from "label.slint";
+
+// What the row shows at its end: a title that is still loading has nothing there yet.
+export enum TitleListState {
+    loading,
+    unwatched,
+    inProgress,
+    watched,
+}
+
+// A poster, title and genres, year, length, score and state. All of it is one list item; the focus ring goes around
+// the whole row.
+export component TitleListRow inherits Control {
+    in property <string> title;
+    in property <string> genres;
+    in property <string> year;
+    in property <string> length;
+    in property <string> score;
+    in property <TitleListState> state;
+    in property <int> lit;
+    in property <string> description;
+    in property <image> source;
+    in property <color> placeholder: Palette.velvet;
+
+    accessible-role: list-item;
+    accessible-label: root.title;
+    accessible-description: root.description;
+    height: Size.title-row-height;
+    ring-radius: Radius.field;
+    background: root.hovered ? Palette.surface-hover-row : Palette.surface-hover-row.with-alpha(0%);
+    animate background { duration: Motion.hover; easing: Easing.standard; }
+
+    content := HorizontalLayout {
+        width: root.width;
+        height: root.height;
+        padding-top: Space.card-gap;
+        padding-bottom: Space.card-gap;
+        padding-left: Space.list-inset;
+        padding-right: Space.list-inset;
+        spacing: Space.list-gap;
+        alignment: start;
+
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            Artwork {
+                width: Size.list-poster-width;
+                height: Size.list-poster-height;
+                border-radius: Radius.list-poster;
+                source: root.source;
+                placeholder: root.placeholder;
+                accessible-role: none;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: Space.list-line-gap;
+            Label {
+                style: Type.button;
+                text: root.title;
+                color: Palette.text-primary;
+                overflow: elide;
+                accessible-role: none;
+            }
+            Label {
+                style: Type.card-subtitle;
+                text: root.genres;
+                color: Palette.text-secondary;
+                overflow: elide;
+                accessible-role: none;
+            }
+        }
+        Label {
+            width: Size.title-list-year;
+            horizontal-stretch: 0;
+            style: Type.list-meta;
+            text: root.year;
+            color: Palette.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Label {
+            width: Size.title-list-length;
+            horizontal-stretch: 0;
+            style: Type.list-meta;
+            text: root.length;
+            color: Palette.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Label {
+            width: Size.title-list-score;
+            horizontal-stretch: 0;
+            style: Type.list-score;
+            text: root.score;
+            color: Palette.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            width: Size.title-list-status;
+            horizontal-stretch: 0;
+            alignment: center;
+            if root.state == TitleListState.inProgress: Bulbs {
+                count: Size.bulb-row-grid;
+                lit: root.lit;
+                size: BulbSize.small;
+                described: true;
+            }
+            if root.state == TitleListState.unwatched: HorizontalLayout {
+                alignment: start;
+                spacing: Size.list-status-gap;
+                VerticalLayout {
+                    alignment: center;
+                    Bulb {
+                        size: BulbSize.small;
+                        lit: true;
+                        accessible-role: none;
+                    }
+                }
+                Label {
+                    style: Type.card-subtitle;
+                    text: Strings.state-unwatched;
+                    color: Palette.text-secondary;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+            if root.state == TitleListState.watched: Label {
+                style: Type.card-subtitle;
+                text: Strings.state-watched;
+                color: Palette.text-secondary;
+                accessible-role: none;
+            }
+        }
+    }
+}

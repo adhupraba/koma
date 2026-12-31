@@ -30,6 +30,20 @@ export component Bulb inherits Rectangle {
     }
 }
 
+// A row of bulbs without an accessible role of its own.
+component BulbRow inherits HorizontalLayout {
+    in property <int> count;
+    in property <int> lit;
+    in property <BulbSize> size;
+
+    spacing: root.size == BulbSize.small ? Space.bulb-gap-small : root.size == BulbSize.large ? Space.bulb-gap-large : Space.bulb-gap;
+    alignment: start;
+    for index in root.count: Bulb {
+        size: root.size;
+        lit: index < root.lit;
+    }
+}
+
 // Progress in bulbs: the first `lit` of `count` are on.
 export component Bulbs inherits HorizontalLayout {
     in property <int> count;
@@ -37,17 +51,25 @@ export component Bulbs inherits HorizontalLayout {
     in property <BulbSize> size;
     // What the bulbs say, such as "31 min in, 81 min left".
     in property <string> label;
+    // Whether a card or row around these bulbs says their value itself: then they add no second element.
+    in property <bool> described: false;
 
-    spacing: root.size == BulbSize.small ? Space.bulb-gap-small : root.size == BulbSize.large ? Space.bulb-gap-large : Space.bulb-gap;
-    alignment: start;
-    accessible-role: progress-indicator;
-    accessible-label: root.label;
-    accessible-value: root.lit;
-    accessible-value-minimum: 0;
-    accessible-value-maximum: root.count;
-    for index in root.count: Bulb {
+    accessible-role: none;
+    if !root.described: BulbRow {
+        count: root.count;
+        lit: root.lit;
         size: root.size;
-        lit: index < root.lit;
+        accessible-role: progress-indicator;
+        accessible-label: root.label;
+        accessible-value: root.lit;
+        accessible-value-minimum: 0;
+        accessible-value-maximum: root.count;
+    }
+    if root.described: BulbRow {
+        count: root.count;
+        lit: root.lit;
+        size: root.size;
+        accessible-role: none;
     }
 }
 
