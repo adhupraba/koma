@@ -31,20 +31,27 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
     on arm64 libass's assembly uses the compiler and its `configure.ac` skips the nasm check.
   - Windows: Visual Studio with the C++ tools and CMake (the x64 tools, or the arm64 tools for a native Windows arm64
     build), `pip install meson ninja`, and MSYS2 (default folder
-    `C:\msys64`; set `KOMA_MSYS2` to its folder if it is elsewhere) with
-    `pacman -S --noconfirm --needed make pkgconf nasm diffutils patch $pkgconf`, where `$pkgconf` is
-    `mingw-w64-ucrt-x86_64-pkgconf` on x64 or `mingw-w64-clang-aarch64-pkgconf` on arm64 (PowerShell:
-    `$pkgconf = 'mingw-w64-clang-aarch64-pkgconf'`). MSYS2's `pkgconf` serves FFmpeg's MSYS shell, while the native
-    program that `build.rs` selects via `PKG_CONFIG` for Meson is `C:\msys64\ucrt64\bin\pkgconf.exe` on x64 and
-    `C:\msys64\clangarm64\bin\pkgconf.exe` on arm64 (and Meson receives the native prefix pkg-config path). Rename
-    `C:\msys64\usr\bin\link.exe` to `link.exe.msys2`, because it hides the MSVC linker. Run the build from a
+    `C:\msys64`; set `KOMA_MSYS2` to its folder if it is elsewhere). Install the MSYS2 packages for the architecture,
+    in an MSYS2 shell:
+    - x64: `pacman -S --noconfirm --needed make pkgconf nasm diffutils patch mingw-w64-ucrt-x86_64-pkgconf`
+    - arm64: `pacman -S --noconfirm --needed make pkgconf nasm diffutils patch mingw-w64-clang-aarch64-pkgconf`
+
+    From PowerShell, call `C:\msys64\usr\bin\pacman.exe` with the same arguments, choosing the arm64 command on
+    Windows on Arm (CI chooses by `$env:RUNNER_ARCH -eq 'ARM64'`). MSYS2's `pkgconf` serves FFmpeg's MSYS shell,
+    while the native program that `build.rs` selects via `PKG_CONFIG` for Meson is `C:\msys64\ucrt64\bin\pkgconf.exe`
+    on x64 and `C:\msys64\clangarm64\bin\pkgconf.exe` on arm64 (and Meson receives the native prefix pkg-config path).
+    Rename `C:\msys64\usr\bin\link.exe` to `link.exe.msys2`, because it hides the MSVC linker. Run the build from a
     Developer PowerShell for Visual Studio (the x64 shell, or the arm64 Developer PowerShell / `-arch=arm64
     -host_arch=arm64` for a native arm64 build), and do not run the gate from Git Bash with an MSVC environment
     loaded (rustc would pick Git's `link`). Windows arm64 also needs LLVM's `clang` and `clang-cl` on `PATH` (the
-    `windows-11-arm` runner has LLVM 22.1.8, Apache-2.0 with LLVM exception): FFmpeg is configured with
-    `--arch=aarch64 --as=clang`, dav1d builds with `CC=clang-cl` (restored to `cl` before FFmpeg), and libass's
-    aarch64 `.S` files are assembled with `clang --target=arm64-pc-windows-msvc` by Koma's `koma-clang-arm64-asm`
-    patch; no GPL `gas-preprocessor.pl` is used ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)).
+    `windows-11-arm` runner has LLVM 22.1.8, Apache-2.0 with LLVM exception, checked 2026-12-31 in
+    [design §2](docs/superpowers/specs/2026-12-31-arm64-ci-packaging-design.md#2-constraints-and-facts-checked-2026-12-31)):
+    FFmpeg is configured with `--arch=aarch64 --as=clang`, dav1d builds with `CC=clang-cl` (restored to `cl` before
+    FFmpeg), and libass's aarch64 `.S` files are assembled with `clang --target=arm64-pc-windows-msvc` by Koma's
+    `koma-clang-arm64-asm` patch; no GPL `gas-preprocessor.pl` is used
+    ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). On Windows arm64, set
+    `RUSTFLAGS=-C linker=rust-lld` for `cargo xtask ci`: Microsoft `link.exe` on ARM64 pads `.lprfn` sections and
+    produces empty profraw symbol names, while `rust-lld` writes readable profiles (V-138).
     `ffmpeg-sys-next` runs bindgen, which needs LLVM's libclang: `winget install LLVM.LLVM`, and set `LIBCLANG_PATH`
     to its `bin` folder if bindgen does not find it.
   - libclang is for bindgen, which `ffmpeg-sys-next` runs when `koma-ffmpeg` builds. Sources: the [bindgen requirements](https://rust-lang.github.io/rust-bindgen/requirements.html)
@@ -96,18 +103,21 @@ once: `cargo install --locked cargo-packager@0.11.8`. Besides it, the command ca
   mutation testing, with no arm64 mutants jobs ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). On
   x86_64 the mutants are split in two shards ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)):
   `gate / linux-x64` and `gate / windows-x64` run every gate with the first shard, `mutants / linux-x64` and
-  `mutants / windows-x64` run `cargo xtask mutants` with the second. Four gate checks and two mutants checks are
-  required before a merge. macOS is off in pull-request CI since 2026-12-23 by owner request (see
+  `mutants / windows-x64` run `cargo xtask mutants` with the second. The committed ruleset lists four gate checks
+  and two mutants checks. macOS is off in pull-request CI since 2026-12-23 by owner request (see
   [docs/progress.md](docs/progress.md)); `release.yml` still builds on macOS for tags and dry runs.
 - `.github/workflows/package.yml` runs `cargo xtask package` on `linux-x64` (`ubuntu-22.04`), `linux-arm64`
   (`ubuntu-22.04-arm`), `windows-x64` (`windows-latest`) and `windows-arm64` (`windows-11-arm`) (setup in
   `.github/actions/prepare-packaging`) and uploads the installers as `koma-<label>` artefacts for 14 days. Its four
   checks (`package / linux-x64`, `package / linux-arm64`, `package / windows-x64`, `package / windows-arm64`) are
-  required. `.github/workflows/flatpak.yml` builds, validates and smoke-tests the x86_64 Flatpak bundle
-  (`koma-flatpak`) on every pull request and push to `main`; its `flatpak` check is required
-  ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md)). The package checks have been required since
-  2026-12-06, `flatpak` since 2026-12-13, and the arm64 checks and architecture-qualified names since 2026-12-31
-  ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)).
+  listed in the committed ruleset. `.github/workflows/flatpak.yml` builds, validates and smoke-tests the x86_64
+  Flatpak bundle (`koma-flatpak`) on every pull request and push to `main`; its `flatpak` check is listed in the
+  committed ruleset ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md)). The package checks
+  (`package` per OS under the previous names) have been required since 2026-12-06, `mutants` (per OS,
+  [ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) and `flatpak` since 2026-12-13. The
+  architecture-qualified names and arm64 checks were added to the committed `.github/rulesets/main-protection.json`
+  on 2026-12-31 ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)); the live ruleset update is pending
+  in #188 ([docs/progress.md](docs/progress.md)).
 - `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue), and weekly
   runs `cargo xtask mutants-full` in six shards and each fuzz target for 10 minutes (crashing inputs are uploaded as the
   `fuzz-artifacts` artefact).
@@ -123,12 +133,16 @@ Two rulesets protect `main` ([ADR-0047](docs/adr/0047-pr-branch-workflow.md), su
   resolved review threads, and eleven checks from GitHub Actions (app 15368), run on the latest base:
   `gate / linux-x64`, `gate / linux-arm64`, `gate / windows-x64`, `gate / windows-arm64`,
   `mutants / linux-x64`, `mutants / windows-x64`, `package / linux-x64`, `package / linux-arm64`,
-  `package / windows-x64`, `package / windows-arm64`, and `flatpak`. The package checks are live (applied 2026-12-06);
-  the `mutants` checks ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) and `flatpak`
-  ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md)) since 2026-12-13; the arm64 checks and
-  architecture-qualified names since 2026-12-31 ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)).
-  macOS checks are not in the ruleset while macOS CI is off; to restore them, add `gate / macos`, `mutants / macos`
-  and `package / macos` back and uncomment the macOS matrix entries ([docs/progress.md](docs/progress.md)).
+  `package / windows-x64`, `package / windows-arm64`, and `flatpak`. The committed ruleset lists these eleven checks;
+  the live ruleset update for the architecture-qualified names is pending in #188
+  ([docs/progress.md](docs/progress.md)). The live ruleset still has the previous seven checks (`gate`, `mutants`
+  and `package` on Linux and Windows, plus `flatpak`; required from 2026-12-06 for `gate` and `package` per OS,
+  and from 2026-12-13 for `mutants` ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) and
+  `flatpak` ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md))). The arm64 checks and
+  architecture-qualified names are in the committed ruleset since 2026-12-31
+  ([ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). macOS checks are not in the ruleset while macOS
+  CI is off; to restore them, add `gate / macos`, `mutants / macos` and `package / macos` back and uncomment the
+  macOS matrix entries ([docs/progress.md](docs/progress.md)).
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
   `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the
   bypass never covers the checks of `main-protection.json`. **It is disabled since 2026-12-06**
@@ -154,7 +168,8 @@ Two rulesets protect `main` ([ADR-0047](docs/adr/0047-pr-branch-workflow.md), su
 4. Commit messages follow AGENTS.md §6, and so does the squash commit message of the pull request.
 5. Every change, the maintainers' included, is developed on a PR branch and reaches `main` through a squash-merged
    pull request; the template lists the checks, and CI runs the gate on Linux and Windows x86_64 and arm64 (arm64
-   without mutation testing) and packages all four installers ([ADR-0047](docs/adr/0047-pr-branch-workflow.md),
+   without mutation testing) and packages the four pull-request installers (release CI also packages macOS)
+   ([ADR-0047](docs/adr/0047-pr-branch-workflow.md),
    [ADR-0077](docs/adr/0077-linux-and-windows-arm64-support.md)). macOS is off in pull-request CI by owner request
    ([docs/progress.md](docs/progress.md)).
 

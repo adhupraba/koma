@@ -37,6 +37,9 @@ The work is not only a matrix addition:
 - `cargo xtask ci` always runs the mutation gate, while an arm64 gate job must skip it.
 - The committed `.github/rulesets/main-protection.json` still lists macOS checks while the live ruleset requires
   seven checks (`gate`, `mutants` and `package` on Linux and Windows, plus `flatpak`).
+- Microsoft `link.exe` on Windows ARM64 pads `.lprfn` sections so profraw symbol names are empty and the coverage
+  gate fails (LLVM #243922, rust#150123, cargo-llvm-cov#436, checked 2026-12-31); the first `gate / windows-arm64`
+  run reproduced it.
 
 ## Decision
 
@@ -105,13 +108,20 @@ The work is not only a matrix addition:
    mutation testing and no owner-hardware testing (owner has no Windows-on-ARM machine and no arm64 Linux
    machine). No hardware-decode, HDR, audio or performance guarantee is made on arm64. Local cross checks
    (`cargo xtask windows`, `cargo xtask macos`) remain x86_64 Windows and arm64 macOS only.
-   SBOM, checksums and attestations cover all four installers through the existing `koma-*` glob; the SBOM is
-   still produced on x86_64 only (V-48).
-10. **Documentation and records.** Update `docs/platforms.md`, `docs/testing/hardware-matrix.md`,
+   SBOM, checksums and attestations cover all package artefacts and installers through the existing `koma-*` glob
+   (the four pull-request package jobs, macOS release builds and `koma-flatpak`); the SBOM is still produced on
+   x86_64 only (V-48).
+10. **Windows arm64 coverage linker.** The Windows arm64 gate step sets `RUSTFLAGS=-C linker=rust-lld`;
+    Microsoft `link.exe` on Windows ARM64 pads three bytes between `.lprfn$A` and `.lprfn$M`, leaving empty
+    profraw symbol names (`malformed instrumentation profile data: symbol name is empty`; LLVM issue #243922,
+    rust#150123, cargo-llvm-cov#436, checked 2026-12-31). `rust-lld` links readable profiles; x86_64 and Linux
+    arm64 keep the default linker, and package jobs do not set it (no coverage). To be confirmed by the first
+    `gate / windows-arm64` run after the fix (V-138).
+11. **Documentation and records.** Update `docs/platforms.md`, `docs/testing/hardware-matrix.md`,
     `docs/testing/strategy.md`, `docs/requirements/owner-requirements.md`, the design doc, `xtask/README.md`,
     `CONTRIBUTING.md`, `AGENTS.md` §1.5, `docs/progress.md`, `docs/roadmap.md`, `docs/release/signing.md`, the
     `xtask/ffmpeg.toml`/patch notes, the FFI ABI comments in `koma-subs` and `koma-ffmpeg`, and the verify
-    register. Add open rows V-132 to V-137 for the arm64 facts that only a real runner can confirm.
+    register. Add open rows V-132 to V-138 for the arm64 facts that only a real runner can confirm.
 
 ## Consequences
 
@@ -122,6 +132,8 @@ The work is not only a matrix addition:
   and runner disk use are measured on the first runs (V-132, V-136).
 - The Windows arm64 build depends on LLVM's `clang`/`clang-cl` in the Visual Studio Developer Shell in addition
   to MSVC. The x86_64 build path is unchanged.
+- The Windows arm64 gate uses `rust-lld` so coverage profiles have readable symbol names (V-138); x86_64 and
+  release packages keep the default linker.
 - Arm64-only code is not mutation-tested by decision; there is no arm64-specific production Rust code today
   (only `cfg(target_arch)` type aliases in FFI and build-script paths), which the arm64 gates compile and test.
 - Required-check names change, so all open pull requests and the live ruleset must move together during the

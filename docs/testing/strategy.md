@@ -48,8 +48,12 @@ machine on those systems; `cargo xtask ci --shard 0/2` followed by `cargo xtask 
 gate as well.
 The arm64 gate jobs (`gate / linux-arm64`, `gate / windows-arm64`) run `cargo xtask ci --no-mutants`: every gate
 except mutation testing, with no `[skipped]` line. There are no arm64 mutants jobs and no arm64 mutation budget.
-The package jobs cover four OS/architecture combinations (`package / linux-x64`, `package / linux-arm64`,
-`package / windows-x64`, `package / windows-arm64`); macOS is off in pull-request CI by owner request
+The Windows arm64 gate sets `RUSTFLAGS=-C linker=rust-lld` because Microsoft `link.exe` on ARM64 pads `.lprfn`
+sections and produces empty `.profraw` symbol names; `rust-lld` writes readable profiles ([LLVM #243922](https://github.com/llvm/llvm-project/issues/243922),
+V-138). x86_64 and Linux arm64 keep the default linker.
+The package jobs cover four OS/architecture combinations in pull-request CI (`package / linux-x64`,
+`package / linux-arm64`, `package / windows-x64`, `package / windows-arm64`); release CI also packages macOS
+(`package / macos`), five package jobs in all. macOS is off in pull-request CI by owner request
 ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md), [progress](../progress.md)). Arm64 Linux and Windows
 stay best effort: CI proves compilation, gates, packaging and `--check-runtime`, without owner hardware
 validation.
@@ -128,9 +132,10 @@ Settings that keep the mutation gate inside its budget on the slower runners:
 | Manual | owner hardware matrix ([hardware-matrix.md](hardware-matrix.md)) | no | per release |
 
 CI runs the unit, integration, end-to-end and GPU-reference layers on Linux and Windows x86_64 and arm64, and the
-package/installer checks on all four OS/architecture combinations; the arm64 gate jobs skip mutation testing and
-arm64 is not in the owner hardware matrix ([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)). macOS is off
-in pull-request CI by owner request ([progress](../progress.md)).
+package/installer checks on all four OS/architecture combinations in pull-request CI (release CI also packages
+macOS, five package jobs); the arm64 gate jobs skip mutation testing and arm64 is not in the owner hardware matrix
+([ADR-0077](../adr/0077-linux-and-windows-arm64-support.md)). macOS is off in pull-request CI by owner request
+([progress](../progress.md)).
 
 ### Checks for Windows and macOS on Linux
 `cargo xtask windows --base origin/main` and `cargo xtask macos` find most failures of these systems before a push

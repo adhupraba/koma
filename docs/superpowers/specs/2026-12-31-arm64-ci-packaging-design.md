@@ -62,8 +62,11 @@ not validated.
   `arch` field: arm64 is recognised by the `-arm64` label suffix — `!endsWith(matrix.label, '-arm64')` gates the
   cargo-mutants install and the mutation-log upload, while `endsWith(matrix.label, '-arm64')` sets `NO_MUTANTS`
   and selects `cargo xtask ci --no-mutants`.
-  Windows steps choose pkgconf package and VS DevShell architecture from `RUNNER_ARCH`. The FFmpeg cache keys
-  already include `runner.arch`; the Windows FFmpeg artifact becomes `ffmpeg-${matrix.label}-${stamp}`.
+  Windows steps choose pkgconf package and VS DevShell architecture from `RUNNER_ARCH`. The `cargo xtask` step on
+  `gate / windows-arm64` sets `RUSTFLAGS=-C linker=rust-lld`, because Microsoft `link.exe` on ARM64 pads `.lprfn`
+  sections and leaves `.profraw` symbol names empty (LLVM #243922, rust#150123, cargo-llvm-cov#436, checked
+  2026-12-31); x86_64 and Linux arm64 keep the default linker, and package jobs do not set it (V-138). The FFmpeg
+  cache keys already include `runner.arch`; the Windows FFmpeg artifact becomes `ffmpeg-${matrix.label}-${stamp}`.
 - `package.yml`: matrix has `linux-x64` (`ubuntu-22.04`), `windows-x64` (`windows-latest`), `linux-arm64`
   (`ubuntu-22.04-arm`), `windows-arm64` (`windows-11-arm`); artifact `koma-${matrix.label}`. macOS stays
   commented out.
@@ -121,11 +124,13 @@ not validated.
   five-job release matrix and publish path.
 - Verify register gains V-132 (Windows arm64 runner toolchain), V-133 (Windows arm64 FFmpeg/dav1d/libass/stub
   stack and FFI ABI), V-134 (Windows arm64 NSIS install and PE machines), V-135 (Windows arm64 signing), V-136
-  (Linux arm64 packages/tools) and V-137 (arm64 libass/FFmpeg callback and `VaList` ABI); V-43, V-44, V-46, V-47,
-  V-52 and V-121 mention their arm64 scope.
+  (Linux arm64 packages/tools), V-137 (arm64 libass/FFmpeg callback and `VaList` ABI) and V-138 (Windows arm64
+  gate uses `rust-lld` for readable coverage profiles); V-43, V-44, V-46, V-47, V-52 and V-121 mention their arm64
+  scope.
 
 ## 5. Open items
 
 Only a real arm64 CI run confirms the Windows arm64 DevShell arguments, `clang` assembly paths, native pkgconf
-with MSVC, NSIS silent install under emulation, signtool discovery, arm64 timings/disk and the Linux arm64
+with MSVC, the `rust-lld` coverage linker workaround (V-138), NSIS silent install under emulation, signtool
+discovery, arm64 timings/disk and the Linux arm64
 packages. Each is recorded in the verify register and the ADR fallback applies to assembly failures.
