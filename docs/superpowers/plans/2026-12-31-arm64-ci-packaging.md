@@ -149,7 +149,7 @@ libass 0.17.5, FreeType/HarfBuzz/FriBidi; LLVM 22.1.8 on the Windows arm64 runne
 `docs/progress.md`, `docs/verify-register.md`, `crates/koma-subs/src/ffi/library.rs`,
 `crates/koma-ffmpeg/src/ffi/log.rs`, `packaging/flatpak/README.md`.
 
-- [ ] Update platform tier wording (best effort: CI-tested and packaged, no mutants, no owner hardware), hardware
+- [x] Update platform tier wording (best effort: CI-tested and packaged, no mutants, no owner hardware), hardware
   matrix, testing strategy gates/layers, owner requirements, design doc note, signing runbook, xtask README
   (command, API, invariants, platform facts, revision 6), CONTRIBUTING/AGENTS check counts (11 checks, macOS off,
   arm64 no mutants), roadmap/progress, FFI ABI comments and Flatpak scope note.
