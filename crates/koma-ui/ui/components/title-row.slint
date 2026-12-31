@@ -32,6 +32,7 @@ export component TitleListRow inherits Control {
     accessible-label: root.title;
     accessible-description: root.description;
     height: Size.title-row-height;
+    border-radius: Radius.field;
     ring-radius: Radius.field;
     background: root.hovered ? Palette.surface-hover-row : Palette.surface-hover-row.with-alpha(0%);
     animate background { duration: Motion.hover; easing: Easing.standard; }
@@ -44,7 +45,6 @@ export component TitleListRow inherits Control {
         padding-left: Space.list-inset;
         padding-right: Space.list-inset;
         spacing: Space.list-gap;
-        alignment: start;
 
         VerticalLayout {
             horizontal-stretch: 0;

@@ -65,8 +65,9 @@ export component PosterCard inherits Control {
             accessible-role: none;
         }
         if root.unwatched: CornerBulb {
-            x: parent.width - self.width - Space.bulb-corner-inset;
-            y: Space.bulb-corner-inset;
+            property <length> inset: Space.bulb-corner-inset - (Size.bulb-corner-ring - Size.bulb-corner) / 2;
+            x: parent.width - self.width - self.inset;
+            y: self.inset;
         }
     }
     VerticalLayout {

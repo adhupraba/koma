@@ -253,7 +253,7 @@ Title cards and lists (added in step 11):
 | `list-poster-width`, `list-poster-height` | 48 × 72 | poster in a titles list row |
 | `title-list-year`, `title-list-length`, `title-list-score`, `title-list-status` | 120, 120, 72, 150 | columns of a titles list row |
 | `card-bulbs-gap` | 8 | between a big poster card's texts and its progress bulbs |
-| `bulb-corner-inset` | 9 | from the top right corner of a poster card to its corner bulb ring |
+| `bulb-corner-inset` | 9 | from the top right corner of a poster card to its corner bulb (the ring extends 2 past it) |
 | `list-top` | 24 | above the rows of a titles list |
 | `bulb-corner-ring` | 13 | ring around the corner bulb of an unwatched poster card |
 | `list-status-gap` | 6 | between the unwatched bulb and its label in a titles list row |

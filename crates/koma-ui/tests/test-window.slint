@@ -50,6 +50,15 @@ component TitlesComponentsPreview inherits HorizontalLayout {
         line: "Poster line";
         description: "Poster description";
         unwatched: true;
+        bulbs: 0;
+    }
+    PosterCard {
+        scope: 98;
+        node: "Poster card progress preview";
+        title: "Poster progress";
+        line: "Poster line";
+        description: "Poster progress description";
+        unwatched: false;
         bulbs: 4;
     }
     TitleListRow {
@@ -62,7 +71,6 @@ component TitlesComponentsPreview inherits HorizontalLayout {
         length: "1h 30m";
         score: "75%";
         state: TitleListState.unwatched;
-        lit: 3;
         description: "Row description";
     }
     SortButton {
