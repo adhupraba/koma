@@ -4,7 +4,7 @@
 use crate::ffmpeg;
 use crate::identity::{self, AppIdentity};
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
-use crate::tools::{self, APPIMAGE_RUNTIME, HostOs, PinnedTool};
+use crate::tools::{self, HostArch, HostOs, PinnedTool};
 use anyhow::{Context, bail, ensure};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -131,26 +131,28 @@ fn is_windows_dll(name: &str, wanted: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('-'))
 }
 
-/// Builds and checks the packages for `os` with the pinned tools; `version` is the workspace version.
+/// Builds and checks the packages for `os` and `arch` with the pinned tools; `version` is the workspace version.
 ///
 /// # Errors
 /// See [`run_with`].
 pub fn run(
     os: HostOs,
+    arch: HostArch,
     version: &str,
     sys: &mut dyn System,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    run_with(os, version, tools::pinned_tools(os), sys, out)
+    run_with(os, arch, version, tools::pinned_tools(os, arch), sys, out)
 }
 
-/// Builds and checks the packages for `os`, placing `tools` in `cargo-packager`'s cache first.
+/// Builds and checks the packages for `os` and `arch`, placing `tools` in `cargo-packager`'s cache first.
 ///
 /// # Errors
 /// Fails when FFmpeg is not ready, a step fails, a bundled library is missing, or a package does
-/// not match the identity and `version`.
+/// not match the identity, `version` and architecture.
 pub fn run_with(
     os: HostOs,
+    arch: HostArch,
     version: &str,
     tools: &[PinnedTool],
     sys: &mut dyn System,
@@ -187,9 +189,9 @@ pub fn run_with(
     run_checked(sys, "cargo", &BUILD)?;
     let expected = format!("{} {version}", identity.product_name);
     match os {
-        HostOs::Linux => linux(sys, &identity, version, &expected, &libs)?,
+        HostOs::Linux => linux(sys, arch, &identity, version, &expected, &libs)?,
         HostOs::MacOs => macos(sys, &identity, version, &expected, &libs)?,
-        HostOs::Windows => windows(sys, &identity, version, &libs)?,
+        HostOs::Windows => windows(sys, arch, &identity, version, &libs)?,
     }
     let _ = writeln!(out, "[ok] packages in {OUT_DIR} checked");
     Ok(())
@@ -218,13 +220,17 @@ fn packager(formats: &str) -> [&str; 8] {
 
 fn linux(
     sys: &mut dyn System,
+    arch: HostArch,
     identity: &AppIdentity,
     version: &str,
     expected: &str,
     libs: &[String],
 ) -> anyhow::Result<()> {
     let cache = tools::tool_cache_dir(HostOs::Linux, sys)?;
-    let runtime = format!("LDAI_RUNTIME_FILE={cache}/{APPIMAGE_RUNTIME}");
+    let runtime = format!(
+        "LDAI_RUNTIME_FILE={cache}/{}",
+        tools::appimage_runtime(arch)
+    );
     let mut args = vec![
         "-u",
         "LD_LIBRARY_PATH",
@@ -234,10 +240,15 @@ fn linux(
     ];
     args.extend(packager("deb,appimage"));
     run_checked(sys, "env", &args)?;
-    let deb = only_file(sys, ".deb")?;
+    let deb = only_file(sys, &format!("_{version}_{}.deb", arch.deb_arch()))?;
     let field =
         |sys: &mut dyn System, name: &str| stdout_of(sys, "dpkg-deb", &["--field", &deb, name]);
     expect_equal("the .deb Version", &field(sys, "Version")?, version)?;
+    expect_equal(
+        "the .deb Architecture",
+        &field(sys, "Architecture")?,
+        arch.deb_arch(),
+    )?;
     expect_equal(
         "the .deb Maintainer",
         &field(sys, "Maintainer")?,
@@ -268,7 +279,7 @@ fn linux(
         )?,
     )?;
     clean_deb_check(sys)?;
-    let appimage = only_file(sys, ".AppImage")?;
+    let appimage = only_file(sys, &format!("_{version}_{}.AppImage", arch.name()))?;
     let reported = stdout_of(
         sys,
         "env",
@@ -424,12 +435,13 @@ fn macos(
 
 fn windows(
     sys: &mut dyn System,
+    arch: HostArch,
     identity: &AppIdentity,
     version: &str,
     libs: &[String],
 ) -> anyhow::Result<()> {
     run_checked(sys, "cargo", &packager("nsis"))?;
-    let setup = only_file(sys, "-setup.exe")?;
+    let setup = only_file(sys, &format!("_{version}_{}-setup.exe", arch.nsis_arch()))?;
     let install = format!(
         "$p = Start-Process -FilePath '{setup}' -ArgumentList '/S' -Wait -PassThru; exit $p.ExitCode"
     );
@@ -443,6 +455,16 @@ fn windows(
         sys.exists(&exe),
         "{exe} is missing after the silent install"
     );
+    let machine = stdout_of(
+        sys,
+        "powershell",
+        &["-NoProfile", "-Command", &pe_machine_script(&exe)],
+    )?;
+    let expected_machine = match arch {
+        HostArch::X64 => "8664",
+        HostArch::Arm64 => "AA64",
+    };
+    expect_equal("koma.exe PE machine", &machine, expected_machine)?;
     for lib in libs {
         let dll = format!("{install_dir}\\{lib}");
         ensure!(
@@ -487,6 +509,16 @@ fn version_info_script(exe: &str) -> String {
     format!(
         "$v = (Get-Item -LiteralPath '{exe}').VersionInfo; 'CompanyName=' + $v.CompanyName; \
          'ProductName=' + $v.ProductName; 'ProductVersion=' + $v.ProductVersion"
+    )
+}
+
+/// PowerShell that prints the executable's PE machine type as four hex digits.
+fn pe_machine_script(exe: &str) -> String {
+    format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $b = [System.IO.File]::ReadAllBytes('{exe}'); \
+         $o = [System.BitConverter]::ToInt32($b, 0x3c); \
+         [System.BitConverter]::ToUInt16($b, $o + 4).ToString('X4')"
     )
 }
 
@@ -545,10 +577,14 @@ publisher = "Koma contributors"
     const P: &str = "target/packages";
     const S: &str = "target/package-libs";
     const DEB: &str = "target/packages/koma_0.1.0_amd64.deb";
+    const DEB_ARM64: &str = "target/packages/koma_0.1.0_arm64.deb";
     const DEB_BIN: &str = "target/packages/deb-check/usr/bin/koma";
     const APPIMAGE: &str = "target/packages/koma_0.1.0_x86_64.AppImage";
+    const APPIMAGE_ARM64: &str = "target/packages/koma_0.1.0_aarch64.AppImage";
     const RUNTIME: &str = "/home/u/.cache/.cargo-packager/AppImage/runtime-x86_64";
+    const RUNTIME_ARM64: &str = "/home/u/.cache/.cargo-packager/AppImage/runtime-aarch64";
     const SETUP: &str = "target/packages/koma_0.1.0_x64-setup.exe";
+    const SETUP_ARM64: &str = "target/packages/koma_0.1.0_arm64-setup.exe";
     const EXE: &str = r"C:\L\Koma\koma.exe";
     const ID: &str = "Developer ID Application: Example (TEAM123456)";
     const REPORT: &str =
@@ -591,35 +627,28 @@ publisher = "Koma contributors"
             .with_file("crates/koma-app/Cargo.toml", MANIFEST)
     }
 
-    fn linux() -> FakeSystem {
+    fn linux_deb(arch: HostArch, deb: &str) -> FakeSystem {
         let mut sys = base()
             .with_env("HOME", "/home/u")
-            .with_file(DEB, "deb")
-            .with_file(APPIMAGE, "appimage")
+            .with_file(deb, "deb")
             .with_file(".ffmpeg/install/lib/libavcodec.so", "link")
             .with_file(".ffmpeg/install/lib/libavcodec.so.63.24.100", "full")
-            .with_capture(&format!("dpkg-deb --field {DEB} Version"), "0.1.0\n")
+            .with_capture(&format!("dpkg-deb --field {deb} Version"), "0.1.0\n")
             .with_capture(
-                &format!("dpkg-deb --field {DEB} Maintainer"),
+                &format!("dpkg-deb --field {deb} Architecture"),
+                &format!("{}\n", arch.deb_arch()),
+            )
+            .with_capture(
+                &format!("dpkg-deb --field {deb} Maintainer"),
                 "Koma contributors\n",
             )
-            .with_capture(&format!("dpkg-deb --field {DEB} Depends"), DEPENDS)
+            .with_capture(&format!("dpkg-deb --field {deb} Depends"), DEPENDS)
             .with_capture(
                 &format!("env -u LD_LIBRARY_PATH {DEB_BIN} --version"),
                 "Koma 0.1.0\n",
             )
             .with_capture(
                 &format!("env -u LD_LIBRARY_PATH {DEB_BIN} --check-runtime"),
-                REPORT,
-            )
-            .with_capture(
-                &format!("env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {APPIMAGE} --version"),
-                "Koma 0.1.0\n",
-            )
-            .with_capture(
-                &format!(
-                    "env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {APPIMAGE} --check-runtime"
-                ),
                 REPORT,
             );
         for lib in LINUX_LIBS {
@@ -628,6 +657,29 @@ publisher = "Koma contributors"
                 .with_file(&format!("{DEB_CHECK_DIR}/usr/lib/koma/{lib}"), "so");
         }
         sys
+    }
+
+    fn linux_arch(arch: HostArch) -> FakeSystem {
+        let (deb, appimage) = match arch {
+            HostArch::X64 => (DEB, APPIMAGE),
+            HostArch::Arm64 => (DEB_ARM64, APPIMAGE_ARM64),
+        };
+        linux_deb(arch, deb)
+            .with_file(appimage, "appimage")
+            .with_capture(
+                &format!("env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {appimage} --version"),
+                "Koma 0.1.0\n",
+            )
+            .with_capture(
+                &format!(
+                    "env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {appimage} --check-runtime"
+                ),
+                REPORT,
+            )
+    }
+
+    fn linux() -> FakeSystem {
+        linux_arch(HostArch::X64)
     }
 
     fn macos() -> FakeSystem {
@@ -667,22 +719,31 @@ publisher = "Koma contributors"
         )
     }
 
+    fn machine_command(exe: &str) -> String {
+        format!("powershell -NoProfile -Command {}", pe_machine_script(exe))
+    }
+
     fn windows_info(company: &str) -> String {
         format!("CompanyName={company}\nProductName=Koma\nProductVersion=0.1.0\n")
     }
 
-    fn windows() -> FakeSystem {
+    fn windows_arch(arch: HostArch) -> FakeSystem {
+        let (setup, machine) = match arch {
+            HostArch::X64 => (SETUP, "8664\n"),
+            HostArch::Arm64 => (SETUP_ARM64, "AA64\n"),
+        };
         let mut sys = base()
             .with_windows_root()
             .with_env("LOCALAPPDATA", r"C:\L")
-            .with_file(SETUP, "setup")
+            .with_file(setup, "setup")
             .with_file(EXE, "exe")
             .with_file(".ffmpeg/install/bin/unrelated.txt", "ignore")
             .with_file(".ffmpeg/install/bin/other.dll", "ignore")
             .with_capture(
                 &version_info_command(EXE),
                 &windows_info("Koma contributors"),
-            );
+            )
+            .with_capture(&machine_command(EXE), machine);
         for dll in WINDOWS_LIBS {
             sys = sys
                 .with_file(&format!(".ffmpeg/install/bin/{dll}"), "dll")
@@ -691,12 +752,20 @@ publisher = "Koma contributors"
         sys
     }
 
-    fn package(os: HostOs, sys: &mut FakeSystem) -> anyhow::Result<()> {
-        run_with(os, "0.1.0", &[], sys, &mut Vec::new())
+    fn windows() -> FakeSystem {
+        windows_arch(HostArch::X64)
     }
 
-    fn error_of(os: HostOs, mut sys: FakeSystem) -> String {
-        format!("{:#}", package(os, &mut sys).unwrap_err())
+    fn windows_arm64() -> FakeSystem {
+        windows_arch(HostArch::Arm64)
+    }
+
+    fn package(os: HostOs, arch: HostArch, sys: &mut FakeSystem) -> anyhow::Result<()> {
+        run_with(os, arch, "0.1.0", &[], sys, &mut Vec::new())
+    }
+
+    fn error_of(os: HostOs, arch: HostArch, mut sys: FakeSystem) -> String {
+        format!("{:#}", package(os, arch, &mut sys).unwrap_err())
     }
 
     fn strings(items: &[&str]) -> Vec<String> {
@@ -780,7 +849,7 @@ publisher = "Koma contributors"
     #[test]
     fn run_fails_when_ffmpeg_is_not_ready() {
         let sys = FakeSystem::default().with_file("crates/koma-app/Cargo.toml", MANIFEST);
-        let error = error_of(HostOs::Linux, sys);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(error.contains("FFmpeg is"), "{error}");
     }
 
@@ -814,9 +883,9 @@ publisher = "Koma contributors"
     }
 
     /// Runs the happy path once, then again with each of its commands failing; every run must fail.
-    fn each_command_failure_stops(os: HostOs, happy: impl Fn() -> FakeSystem) {
+    fn each_command_failure_stops(os: HostOs, arch: HostArch, happy: impl Fn() -> FakeSystem) {
         let mut sys = happy();
-        package(os, &mut sys).unwrap();
+        package(os, arch, &mut sys).unwrap();
         let commands: Vec<String> = sys
             .commands
             .into_iter()
@@ -827,25 +896,29 @@ publisher = "Koma contributors"
             let mut failing = happy()
                 .with_run(command, false, 0)
                 .with_failed_capture(command, "boom");
-            assert!(package(os, &mut failing).is_err(), "{command}");
+            assert!(package(os, arch, &mut failing).is_err(), "{command}");
         }
     }
 
     #[test]
     fn each_command_failure_stops_linux() {
-        each_command_failure_stops(HostOs::Linux, linux);
+        each_command_failure_stops(HostOs::Linux, HostArch::X64, linux);
+        each_command_failure_stops(HostOs::Linux, HostArch::Arm64, || {
+            linux_arch(HostArch::Arm64)
+        });
     }
 
     #[test]
     fn each_command_failure_stops_macos() {
-        each_command_failure_stops(HostOs::MacOs, || {
+        each_command_failure_stops(HostOs::MacOs, HostArch::Arm64, || {
             macos().with_env("KOMA_MACOS_SIGNING_IDENTITY", ID)
         });
     }
 
     #[test]
     fn each_command_failure_stops_windows() {
-        each_command_failure_stops(HostOs::Windows, windows);
+        each_command_failure_stops(HostOs::Windows, HostArch::X64, windows);
+        each_command_failure_stops(HostOs::Windows, HostArch::Arm64, windows_arm64);
     }
 
     #[test]
@@ -878,7 +951,7 @@ publisher = "Koma contributors"
     fn windows_product_name_mismatch_fails() {
         let info = "CompanyName=Koma contributors\nProductName=Other\nProductVersion=0.1.0\n";
         let sys = windows().with_capture(&version_info_command(EXE), info);
-        assert!(error_of(HostOs::Windows, sys).contains("ProductName"));
+        assert!(error_of(HostOs::Windows, HostArch::X64, sys).contains("ProductName"));
     }
 
     #[test]
@@ -887,7 +960,7 @@ publisher = "Koma contributors"
         for dll in WINDOWS_LIBS {
             sys = sys.with_file(&format!(".ffmpeg/install/bin/{dll}"), "dll");
         }
-        assert!(error_of(HostOs::Windows, sys).contains("LOCALAPPDATA"));
+        assert!(error_of(HostOs::Windows, HostArch::X64, sys).contains("LOCALAPPDATA"));
     }
 
     #[test]
@@ -896,12 +969,24 @@ publisher = "Koma contributors"
             .with_windows_root()
             .with_env("LOCALAPPDATA", r"C:\L")
             .with_file(SETUP, "setup")
-            .with_file(EXE, "exe");
+            .with_file(EXE, "exe")
+            .with_capture(&machine_command(EXE), "8664\n");
         for dll in WINDOWS_LIBS {
             sys = sys.with_file(&format!(".ffmpeg/install/bin/{dll}"), "dll");
         }
-        let error = error_of(HostOs::Windows, sys);
+        let error = error_of(HostOs::Windows, HostArch::X64, sys);
         assert!(error.contains("avutil-61.dll"), "{error}");
+    }
+
+    #[test]
+    fn pe_machine_script_reads_pe_header() {
+        assert_eq!(
+            pe_machine_script(EXE),
+            "$ErrorActionPreference = 'Stop'; \
+             $b = [System.IO.File]::ReadAllBytes('C:\\L\\Koma\\koma.exe'); \
+             $o = [System.BitConverter]::ToInt32($b, 0x3c); \
+             [System.BitConverter]::ToUInt16($b, $o + 4).ToString('X4')"
+        );
     }
 
     #[test]
@@ -918,7 +1003,7 @@ publisher = "Koma contributors"
     #[test]
     fn package_clears_previous_outputs_and_stage_dir() {
         let mut sys = linux();
-        package(HostOs::Linux, &mut sys).unwrap();
+        package(HostOs::Linux, HostArch::X64, &mut sys).unwrap();
         assert_eq!(
             sys.commands[..4],
             [
@@ -930,10 +1015,11 @@ publisher = "Koma contributors"
         );
     }
 
-    #[test]
-    fn linux_flow_stages_libs_and_verifies_both_packages() {
-        let mut sys = linux();
-        package(HostOs::Linux, &mut sys).unwrap();
+    fn expected_linux_commands(arch: HostArch) -> Vec<String> {
+        let (deb, appimage, runtime) = match arch {
+            HostArch::X64 => (DEB, APPIMAGE, RUNTIME),
+            HostArch::Arm64 => (DEB_ARM64, APPIMAGE_ARM64, RUNTIME_ARM64),
+        };
         let mut expected = vec![
             format!("[remove] {P}"),
             format!("[mkdir] {P}"),
@@ -948,25 +1034,42 @@ publisher = "Koma contributors"
             "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib".to_owned(),
             "cargo build --release --locked -p koma-app".to_owned(),
             format!(
-                "env -u LD_LIBRARY_PATH LDAI_RUNTIME_FILE={RUNTIME} APPIMAGE_EXTRACT_AND_RUN=1 cargo packager --release -p koma-app --out-dir {P} --formats deb,appimage"
+                "env -u LD_LIBRARY_PATH LDAI_RUNTIME_FILE={runtime} APPIMAGE_EXTRACT_AND_RUN=1 cargo packager --release -p koma-app --out-dir {P} --formats deb,appimage"
             ),
-            format!("dpkg-deb --field {DEB} Version"),
-            format!("dpkg-deb --field {DEB} Maintainer"),
-            format!("dpkg-deb --field {DEB} Depends"),
-            format!("dpkg-deb -x {DEB} {DEB_CHECK_DIR}"),
+            format!("dpkg-deb --field {deb} Version"),
+            format!("dpkg-deb --field {deb} Architecture"),
+            format!("dpkg-deb --field {deb} Maintainer"),
+            format!("dpkg-deb --field {deb} Depends"),
+            format!("dpkg-deb -x {deb} {DEB_CHECK_DIR}"),
             format!("env -u LD_LIBRARY_PATH {DEB_BIN} --version"),
             format!("env -u LD_LIBRARY_PATH {DEB_BIN} --check-runtime"),
             format!("[remove] {DEB_CHECK_DIR}"),
-            format!("env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {APPIMAGE} --version"),
-            format!("env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {APPIMAGE} --check-runtime"),
+            format!("env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {appimage} --version"),
+            format!(
+                "env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {appimage} --check-runtime"
+            ),
         ]);
-        assert_eq!(sys.commands, expected);
+        expected
+    }
+
+    #[test]
+    fn linux_flow_stages_libs_and_verifies_both_packages() {
+        let mut sys = linux();
+        package(HostOs::Linux, HostArch::X64, &mut sys).unwrap();
+        assert_eq!(sys.commands, expected_linux_commands(HostArch::X64));
+    }
+
+    #[test]
+    fn linux_arm64_flow_uses_arm64_names_and_runtime() {
+        let mut sys = linux_arch(HostArch::Arm64);
+        package(HostOs::Linux, HostArch::Arm64, &mut sys).unwrap();
+        assert_eq!(sys.commands, expected_linux_commands(HostArch::Arm64));
     }
 
     #[test]
     fn deb_version_mismatch_fails() {
         let sys = linux().with_capture(&format!("dpkg-deb --field {DEB} Version"), "0.0.9\n");
-        let error = error_of(HostOs::Linux, sys);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(
             error.contains("Version") && error.contains("0.0.9"),
             "{error}"
@@ -974,16 +1077,34 @@ publisher = "Koma contributors"
     }
 
     #[test]
+    fn deb_architecture_mismatch_fails() {
+        for (arch, deb, wrong) in [
+            (HostArch::X64, DEB, "arm64\n"),
+            (HostArch::Arm64, DEB_ARM64, "amd64\n"),
+        ] {
+            let sys = linux_arch(arch)
+                .with_capture(&format!("dpkg-deb --field {deb} Architecture"), wrong);
+            let error = error_of(HostOs::Linux, arch, sys);
+            assert!(
+                error.contains("Architecture")
+                    && error.contains(wrong.trim())
+                    && error.contains(arch.deb_arch()),
+                "{arch:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
     fn deb_maintainer_mismatch_fails() {
         let sys = linux().with_capture(&format!("dpkg-deb --field {DEB} Maintainer"), "\n");
-        let error = error_of(HostOs::Linux, sys);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(error.contains("Maintainer"), "{error}");
     }
 
     #[test]
     fn deb_missing_depends_fails() {
         let sys = linux().with_capture(&format!("dpkg-deb --field {DEB} Depends"), "libdrm2\n");
-        let error = error_of(HostOs::Linux, sys);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(error.contains("libasound2t64 | libasound2"), "{error}");
     }
 
@@ -993,6 +1114,7 @@ publisher = "Koma contributors"
             .with_env("HOME", "/home/u")
             .with_file(DEB, "deb")
             .with_capture(&format!("dpkg-deb --field {DEB} Version"), "0.1.0\n")
+            .with_capture(&format!("dpkg-deb --field {DEB} Architecture"), "amd64\n")
             .with_capture(
                 &format!("dpkg-deb --field {DEB} Maintainer"),
                 "Koma contributors\n",
@@ -1001,7 +1123,7 @@ publisher = "Koma contributors"
         for lib in LINUX_LIBS {
             sys = sys.with_file(&format!(".ffmpeg/install/lib/{lib}"), "so");
         }
-        let error = error_of(HostOs::Linux, sys);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(error.contains("usr/lib/koma/libavutil.so.61"), "{error}");
     }
 
@@ -1011,7 +1133,7 @@ publisher = "Koma contributors"
             &format!("env -u LD_LIBRARY_PATH {DEB_BIN} --version"),
             "Koma 0.0.9\n",
         );
-        let error = error_of(HostOs::Linux, sys);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(error.contains("Koma 0.0.9"), "{error}");
     }
 
@@ -1021,7 +1143,7 @@ publisher = "Koma contributors"
             &format!("env -u LD_LIBRARY_PATH {DEB_BIN} --check-runtime"),
             "broken\n",
         );
-        let error = error_of(HostOs::Linux, sys);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(error.contains("runtime report"), "{error}");
     }
 
@@ -1034,45 +1156,53 @@ publisher = "Koma contributors"
                 ),
                 bad,
             );
-            let error = error_of(HostOs::Linux, sys);
+            let error = error_of(HostOs::Linux, HostArch::X64, sys);
             assert!(error.contains("runtime report"), "{bad}: {error}");
         }
     }
 
     #[test]
     fn two_debs_fail_verification() {
-        let sys = linux().with_file("target/packages/koma_0.0.9_amd64.deb", "old");
-        let error = error_of(HostOs::Linux, sys);
-        assert!(error.contains("one .deb") && error.contains('2'), "{error}");
+        let sys = linux().with_file("target/packages/old_0.1.0_amd64.deb", "old");
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
+        assert!(
+            error.contains("one _0.1.0_amd64.deb") && error.contains('2'),
+            "{error}"
+        );
     }
 
     #[test]
     fn missing_appimage_fails_verification() {
-        let mut sys = base()
-            .with_env("HOME", "/home/u")
-            .with_file(DEB, "deb")
-            .with_capture(&format!("dpkg-deb --field {DEB} Version"), "0.1.0\n")
-            .with_capture(
-                &format!("dpkg-deb --field {DEB} Maintainer"),
-                "Koma contributors\n",
-            )
-            .with_capture(&format!("dpkg-deb --field {DEB} Depends"), DEPENDS)
-            .with_capture(
-                &format!("env -u LD_LIBRARY_PATH {DEB_BIN} --version"),
-                "Koma 0.1.0\n",
-            )
-            .with_capture(
-                &format!("env -u LD_LIBRARY_PATH {DEB_BIN} --check-runtime"),
-                REPORT,
-            );
-        for lib in LINUX_LIBS {
-            sys = sys
-                .with_file(&format!(".ffmpeg/install/lib/{lib}"), "so")
-                .with_file(&format!("{DEB_CHECK_DIR}/usr/lib/koma/{lib}"), "so");
-        }
-        let error = error_of(HostOs::Linux, sys);
+        let sys = linux_deb(HostArch::X64, DEB);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(
-            error.contains("one .AppImage") && error.contains('0'),
+            error.contains("one _0.1.0_x86_64.AppImage") && error.contains('0'),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn wrong_arch_package_names_fail() {
+        let error = error_of(HostOs::Linux, HostArch::X64, linux_arch(HostArch::Arm64));
+        assert!(
+            error.contains("one _0.1.0_amd64.deb") && error.contains('0'),
+            "{error}"
+        );
+        let error = error_of(HostOs::Linux, HostArch::Arm64, linux_arch(HostArch::X64));
+        assert!(
+            error.contains("one _0.1.0_arm64.deb") && error.contains('0'),
+            "{error}"
+        );
+        let sys = linux_deb(HostArch::X64, DEB).with_file(APPIMAGE_ARM64, "appimage");
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
+        assert!(
+            error.contains("one _0.1.0_x86_64.AppImage") && error.contains('0'),
+            "{error}"
+        );
+        let sys = linux_deb(HostArch::Arm64, DEB_ARM64).with_file(APPIMAGE, "appimage");
+        let error = error_of(HostOs::Linux, HostArch::Arm64, sys);
+        assert!(
+            error.contains("one _0.1.0_aarch64.AppImage") && error.contains('0'),
             "{error}"
         );
     }
@@ -1083,7 +1213,7 @@ publisher = "Koma contributors"
             &format!("env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {APPIMAGE} --version"),
             "Koma 0.0.9\n",
         );
-        let error = error_of(HostOs::Linux, sys);
+        let error = error_of(HostOs::Linux, HostArch::X64, sys);
         assert!(
             error.contains("Koma 0.0.9") && error.contains("Koma 0.1.0"),
             "{error}"
@@ -1093,7 +1223,7 @@ publisher = "Koma contributors"
     #[test]
     fn failing_build_stops_before_packaging() {
         let mut sys = linux().with_run("cargo build --release --locked -p koma-app", false, 0);
-        assert!(package(HostOs::Linux, &mut sys).is_err());
+        assert!(package(HostOs::Linux, HostArch::X64, &mut sys).is_err());
         assert_eq!(
             sys.commands.last().map(String::as_str),
             Some("cargo build --release --locked -p koma-app")
@@ -1117,53 +1247,66 @@ publisher = "Koma contributors"
             &WINDOWS_LIBS,
         );
         let cases = [
-            (HostOs::Linux, FakeSystem::default()),
-            (HostOs::Linux, FakeSystem::default().with_ffmpeg_build()),
-            (HostOs::Linux, linux().with_unwritable(P)),
-            (HostOs::Linux, linux().with_unwritable(S)),
+            (HostOs::Linux, HostArch::X64, FakeSystem::default()),
             (
                 HostOs::Linux,
+                HostArch::X64,
+                FakeSystem::default().with_ffmpeg_build(),
+            ),
+            (HostOs::Linux, HostArch::X64, linux().with_unwritable(P)),
+            (HostOs::Linux, HostArch::X64, linux().with_unwritable(S)),
+            (
+                HostOs::Linux,
+                HostArch::X64,
                 linux().with_unreadable(".ffmpeg/install/lib"),
             ),
-            (HostOs::Linux, linux().with_unreadable(P)),
+            (HostOs::Linux, HostArch::X64, linux().with_unreadable(P)),
             (
                 HostOs::Linux,
+                HostArch::X64,
                 linux().with_unwritable(&format!("{S}/libavutil.so.61")),
             ),
-            (HostOs::Linux, linux().with_unwritable(DEB_CHECK_DIR)),
-            (HostOs::Linux, linux_no_home),
-            (HostOs::Linux, base()),
+            (
+                HostOs::Linux,
+                HostArch::X64,
+                linux().with_unwritable(DEB_CHECK_DIR),
+            ),
+            (HostOs::Linux, HostArch::X64, linux_no_home),
+            (HostOs::Linux, HostArch::X64, base()),
             (
                 HostOs::MacOs,
+                HostArch::Arm64,
                 macos().with_unwritable("target/packages/Koma.app/Contents/Frameworks"),
             ),
             (
                 HostOs::MacOs,
+                HostArch::Arm64,
                 macos().with_unwritable(
                     "target/packages/Koma.app/Contents/Frameworks/libavutil.61.dylib",
                 ),
             ),
-            (HostOs::MacOs, macos_no_codesign),
-            (HostOs::MacOs, base()),
-            (HostOs::Windows, base()),
-            (HostOs::Windows, windows_no_setup),
+            (HostOs::MacOs, HostArch::Arm64, macos_no_codesign),
+            (HostOs::MacOs, HostArch::Arm64, base()),
+            (HostOs::Windows, HostArch::X64, base()),
+            (HostOs::Windows, HostArch::X64, windows_no_setup),
             (
                 HostOs::Windows,
+                HostArch::X64,
                 base()
                     .with_windows_root()
                     .with_env("LOCALAPPDATA", r"C:\L")
                     .with_file(SETUP, "s"),
             ),
         ];
-        for (os, mut sys) in cases {
-            assert!(package(os, &mut sys).is_err(), "{os:?}");
+        for (os, arch, mut sys) in cases {
+            assert!(package(os, arch, &mut sys).is_err(), "{os:?} {arch:?}");
         }
     }
 
     #[test]
     fn macos_flow_copies_and_signs_dylibs_inside_out() {
         let mut sys = macos();
-        package(HostOs::MacOs, &mut sys).unwrap();
+        package(HostOs::MacOs, HostArch::Arm64, &mut sys).unwrap();
         let mut expected = vec![
             format!("[remove] {P}"),
             format!("[mkdir] {P}"),
@@ -1201,7 +1344,7 @@ publisher = "Koma contributors"
     #[test]
     fn empty_signing_identity_signs_ad_hoc() {
         let mut sys = macos().with_env("KOMA_MACOS_SIGNING_IDENTITY", "");
-        package(HostOs::MacOs, &mut sys).unwrap();
+        package(HostOs::MacOs, HostArch::Arm64, &mut sys).unwrap();
         assert!(
             sys.commands
                 .iter()
@@ -1213,7 +1356,7 @@ publisher = "Koma contributors"
     #[test]
     fn macos_flow_signs_dylibs_app_and_dmg_with_identity() {
         let mut sys = macos().with_env("KOMA_MACOS_SIGNING_IDENTITY", ID);
-        package(HostOs::MacOs, &mut sys).unwrap();
+        package(HostOs::MacOs, HostArch::Arm64, &mut sys).unwrap();
         assert!(sys.commands.iter().any(|c| c == &format!(
             "codesign --force --options runtime --timestamp --sign {ID} {P}/Koma.app/Contents/Frameworks/libavutil.61.dylib"
         )));
@@ -1232,7 +1375,7 @@ publisher = "Koma contributors"
             "codesign -dv target/packages/Koma.app",
             "CodeDirectory v=20500 size=1 flags=0x2(adhoc) hashes=1+7\n",
         );
-        let error = error_of(HostOs::MacOs, sys);
+        let error = error_of(HostOs::MacOs, HostArch::Arm64, sys);
         assert!(error.contains("hardened runtime"), "{error}");
     }
 
@@ -1242,7 +1385,7 @@ publisher = "Koma contributors"
             "env -u DYLD_LIBRARY_PATH target/packages/Koma.app/Contents/MacOS/koma --check-runtime",
             "broken\n",
         );
-        let error = error_of(HostOs::MacOs, sys);
+        let error = error_of(HostOs::MacOs, HostArch::Arm64, sys);
         assert!(error.contains("runtime report"), "{error}");
     }
 
@@ -1252,13 +1395,10 @@ publisher = "Koma contributors"
             "env -u DYLD_LIBRARY_PATH target/packages/Koma.app/Contents/MacOS/koma --version",
             "Koma 0.0.9\n",
         );
-        assert!(error_of(HostOs::MacOs, sys).contains("Koma 0.0.9"));
+        assert!(error_of(HostOs::MacOs, HostArch::Arm64, sys).contains("Koma 0.0.9"));
     }
 
-    #[test]
-    fn windows_flow_stages_dlls_installs_silently_and_checks_runtime() {
-        let mut sys = windows();
-        package(HostOs::Windows, &mut sys).unwrap();
+    fn expected_windows_commands(setup: &str) -> Vec<String> {
         let mut expected = vec![
             format!("[remove] {P}"),
             format!("[mkdir] {P}"),
@@ -1274,18 +1414,63 @@ publisher = "Koma contributors"
             "cargo build --release --locked -p koma-app".to_owned(),
             format!("cargo packager --release -p koma-app --out-dir {P} --formats nsis"),
             format!(
-                "powershell -NoProfile -Command $p = Start-Process -FilePath '{SETUP}' -ArgumentList '/S' -Wait -PassThru; exit $p.ExitCode"
+                "powershell -NoProfile -Command $p = Start-Process -FilePath '{setup}' -ArgumentList '/S' -Wait -PassThru; exit $p.ExitCode"
             ),
+            machine_command(EXE),
             version_info_command(EXE),
             runtime_check_command(EXE),
         ]);
-        assert_eq!(sys.commands, expected);
+        expected
+    }
+
+    #[test]
+    fn windows_flow_stages_dlls_installs_silently_and_checks_runtime() {
+        let mut sys = windows();
+        package(HostOs::Windows, HostArch::X64, &mut sys).unwrap();
+        assert_eq!(sys.commands, expected_windows_commands(SETUP));
+    }
+
+    #[test]
+    fn windows_arm64_flow_uses_arm64_setup_and_pe_machine() {
+        let mut sys = windows_arm64();
+        package(HostOs::Windows, HostArch::Arm64, &mut sys).unwrap();
+        assert_eq!(sys.commands, expected_windows_commands(SETUP_ARM64));
+    }
+
+    #[test]
+    fn wrong_arch_setup_name_fails() {
+        let error = error_of(HostOs::Windows, HostArch::Arm64, windows());
+        assert!(
+            error.contains("one _0.1.0_arm64-setup.exe") && error.contains('0'),
+            "{error}"
+        );
+        let error = error_of(HostOs::Windows, HostArch::X64, windows_arm64());
+        assert!(
+            error.contains("one _0.1.0_x64-setup.exe") && error.contains('0'),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn windows_wrong_pe_machine_fails() {
+        let sys = windows().with_capture(&machine_command(EXE), "AA64\n");
+        let error = error_of(HostOs::Windows, HostArch::X64, sys);
+        assert!(
+            error.contains("PE machine") && error.contains("AA64") && error.contains("8664"),
+            "{error}"
+        );
+        let sys = windows_arm64().with_capture(&machine_command(EXE), "8664\n");
+        let error = error_of(HostOs::Windows, HostArch::Arm64, sys);
+        assert!(
+            error.contains("PE machine") && error.contains("8664") && error.contains("AA64"),
+            "{error}"
+        );
     }
 
     #[test]
     fn windows_metadata_mismatch_fails() {
         let sys = windows().with_capture(&version_info_command(EXE), &windows_info("Someone else"));
-        let error = error_of(HostOs::Windows, sys);
+        let error = error_of(HostOs::Windows, HostArch::X64, sys);
         assert!(
             error.contains("CompanyName") && error.contains("Someone else"),
             "{error}"
@@ -1296,7 +1481,7 @@ publisher = "Koma contributors"
     fn windows_product_version_must_start_with_version() {
         let info = "CompanyName=Koma contributors\nProductName=Koma\nProductVersion=0.0.9\n";
         let sys = windows().with_capture(&version_info_command(EXE), info);
-        assert!(error_of(HostOs::Windows, sys).contains("ProductVersion"));
+        assert!(error_of(HostOs::Windows, HostArch::X64, sys).contains("ProductVersion"));
     }
 
     #[test]
@@ -1308,16 +1493,33 @@ publisher = "Koma contributors"
         for dll in WINDOWS_LIBS {
             sys = sys.with_file(&format!(".ffmpeg/install/bin/{dll}"), "dll");
         }
-        let error = error_of(HostOs::Windows, sys);
+        let error = error_of(HostOs::Windows, HostArch::X64, sys);
         assert!(error.contains(EXE), "{error}");
     }
 
     #[test]
     fn run_seeds_the_pinned_tools() {
         let mut sys = linux();
-        let error = run(HostOs::Linux, "0.1.0", &mut sys, &mut Vec::new())
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("https://github.com/"), "{error}");
+        let error = run(
+            HostOs::Linux,
+            HostArch::X64,
+            "0.1.0",
+            &mut sys,
+            &mut Vec::new(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("AppRun-x86_64"), "{error}");
+        let mut sys = linux_arch(HostArch::Arm64);
+        let error = run(
+            HostOs::Linux,
+            HostArch::Arm64,
+            "0.1.0",
+            &mut sys,
+            &mut Vec::new(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("AppRun-aarch64"), "{error}");
     }
 }

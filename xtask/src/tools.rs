@@ -45,6 +45,64 @@ impl HostOs {
     }
 }
 
+/// The CPU architecture `cargo xtask package` runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostArch {
+    /// x86-64.
+    X64,
+    /// 64-bit ARM.
+    Arm64,
+}
+
+impl HostArch {
+    /// The architecture for a `std::env::consts::ARCH` name.
+    ///
+    /// # Errors
+    /// Fails for an architecture Koma does not package for.
+    pub fn from_name(name: &str) -> anyhow::Result<Self> {
+        match name {
+            "x86_64" => Ok(Self::X64),
+            "aarch64" => Ok(Self::Arm64),
+            other => bail!("Koma is not packaged on {other}"),
+        }
+    }
+
+    /// The architecture this program runs on.
+    ///
+    /// # Errors
+    /// Fails for an architecture Koma does not package for.
+    pub fn current() -> anyhow::Result<Self> {
+        Self::from_name(std::env::consts::ARCH)
+    }
+
+    /// The architecture's `std::env::consts::ARCH` name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::X64 => "x86_64",
+            Self::Arm64 => "aarch64",
+        }
+    }
+
+    /// The architecture's Debian package name.
+    #[must_use]
+    pub fn deb_arch(self) -> &'static str {
+        match self {
+            Self::X64 => "amd64",
+            Self::Arm64 => "arm64",
+        }
+    }
+
+    /// The architecture's NSIS installer name.
+    #[must_use]
+    pub fn nsis_arch(self) -> &'static str {
+        match self {
+            Self::X64 => "x64",
+            Self::Arm64 => "arm64",
+        }
+    }
+}
+
 /// How a downloaded tool is placed in the cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unpack {
@@ -73,14 +131,20 @@ pub struct PinnedTool {
     pub unpack: Unpack,
 }
 
-// URLs as in cargo-packager 0.11.8, except the AppImage plugin, which comes from a dated release instead of
-// `continuous`. Hashes computed from downloads on 2026-12-06; the NSIS zip and nsis_tauri_utils.dll also match the
-// SHA-1 that cargo-packager pins for them.
-
 /// The `AppImage` type 2 runtime inside the tool cache, for `LDAI_RUNTIME_FILE`.
-pub const APPIMAGE_RUNTIME: &str = "AppImage/runtime-x86_64";
+#[must_use]
+pub fn appimage_runtime(arch: HostArch) -> &'static str {
+    match arch {
+        HostArch::X64 => "AppImage/runtime-x86_64",
+        HostArch::Arm64 => "AppImage/runtime-aarch64",
+    }
+}
 
-const LINUX_TOOLS: &[PinnedTool] = &[
+// URLs as in cargo-packager 0.11.8, except the AppImage plugin, which comes from a dated release instead of
+// `continuous`. x86_64 hashes computed from downloads on 2026-12-06; arm64 hashes checked on 2026-12-31. The NSIS
+// zip and nsis_tauri_utils.dll also match the SHA-1 that cargo-packager pins for them.
+
+const LINUX_X64_TOOLS: &[PinnedTool] = &[
     PinnedTool {
         dest: "AppImage/AppRun-x86_64",
         url: "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64",
@@ -102,9 +166,38 @@ const LINUX_TOOLS: &[PinnedTool] = &[
     // Not a cargo-packager download: appimagetool (inside the plugin) fetches this runtime from the moving
     // `continuous` tag unless `--runtime-file` names one; `cargo xtask package` passes it as `LDAI_RUNTIME_FILE`.
     PinnedTool {
-        dest: APPIMAGE_RUNTIME,
+        dest: "AppImage/runtime-x86_64",
         url: "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
         sha256: "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+        unpack: Unpack::File,
+    },
+];
+
+const LINUX_ARM64_TOOLS: &[PinnedTool] = &[
+    PinnedTool {
+        dest: "AppImage/AppRun-aarch64",
+        url: "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-aarch64",
+        sha256: "072f17c0895a85c490282fe5395c5007e5fc75da727e553b3b8fb680feb11578",
+        unpack: Unpack::File,
+    },
+    PinnedTool {
+        dest: "AppImage/linuxdeploy-aarch64.AppImage",
+        url: "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-aarch64.AppImage",
+        sha256: "b12b5cc57bd0921e1f98d73f58aa364503bc1a27f54b7a69fd2870bce7fa2f55",
+        unpack: Unpack::File,
+    },
+    PinnedTool {
+        dest: "AppImage/linuxdeploy-plugin-appimage.AppImage",
+        url: "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-aarch64.AppImage",
+        sha256: "83c292149274965a865dcd44c135cfca8ba28c6b7de3eb628d4b8b5f248af17c",
+        unpack: Unpack::File,
+    },
+    // Not a cargo-packager download: appimagetool (inside the plugin) fetches this runtime from the moving
+    // `continuous` tag unless `--runtime-file` names one; `cargo xtask package` passes it as `LDAI_RUNTIME_FILE`.
+    PinnedTool {
+        dest: "AppImage/runtime-aarch64",
+        url: "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64",
+        sha256: "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444",
         unpack: Unpack::File,
     },
 ];
@@ -136,11 +229,14 @@ const WINDOWS_TOOLS: &[PinnedTool] = &[
     },
 ];
 
-/// The tools `cargo-packager` needs on `os`, in install order; none on macOS.
+/// The tools `cargo-packager` needs on `os` for `arch`, in install order; none on macOS.
 #[must_use]
-pub fn pinned_tools(os: HostOs) -> &'static [PinnedTool] {
+pub fn pinned_tools(os: HostOs, arch: HostArch) -> &'static [PinnedTool] {
     match os {
-        HostOs::Linux => LINUX_TOOLS,
+        HostOs::Linux => match arch {
+            HostArch::X64 => LINUX_X64_TOOLS,
+            HostArch::Arm64 => LINUX_ARM64_TOOLS,
+        },
         HostOs::MacOs => &[],
         HostOs::Windows => WINDOWS_TOOLS,
     }
@@ -176,12 +272,17 @@ pub fn tool_cache_dir(os: HostOs, sys: &dyn System) -> anyhow::Result<String> {
     Ok(format!("{cache}/.cargo-packager"))
 }
 
-/// Places the pinned tools for `os` in the tool cache.
+/// Places the pinned tools for `os` and `arch` in the tool cache.
 ///
 /// # Errors
 /// See [`install`].
-pub fn seed(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<()> {
-    install(os, pinned_tools(os), sys, out)
+pub fn seed(
+    os: HostOs,
+    arch: HostArch,
+    sys: &mut dyn System,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    install(os, pinned_tools(os, arch), sys, out)
 }
 
 /// Replaces the tools' folders in the tool cache with fresh, checked downloads of `tools`.
@@ -348,6 +449,42 @@ mod tests {
     }
 
     #[test]
+    fn host_arch_from_name() {
+        assert_eq!(HostArch::from_name("x86_64").unwrap(), HostArch::X64);
+        assert_eq!(HostArch::from_name("aarch64").unwrap(), HostArch::Arm64);
+    }
+
+    #[test]
+    fn unknown_host_arch_fails() {
+        let error = HostArch::from_name("riscv64").unwrap_err().to_string();
+        assert!(error.contains("riscv64"), "{error}");
+    }
+
+    #[test]
+    fn current_host_arch_is_supported() {
+        assert!(HostArch::current().is_ok());
+    }
+
+    #[test]
+    fn host_arch_names() {
+        assert_eq!(HostArch::X64.name(), "x86_64");
+        assert_eq!(HostArch::X64.deb_arch(), "amd64");
+        assert_eq!(HostArch::X64.nsis_arch(), "x64");
+        assert_eq!(HostArch::Arm64.name(), "aarch64");
+        assert_eq!(HostArch::Arm64.deb_arch(), "arm64");
+        assert_eq!(HostArch::Arm64.nsis_arch(), "arm64");
+    }
+
+    #[test]
+    fn appimage_runtime_by_arch() {
+        assert_eq!(appimage_runtime(HostArch::X64), "AppImage/runtime-x86_64");
+        assert_eq!(
+            appimage_runtime(HostArch::Arm64),
+            "AppImage/runtime-aarch64"
+        );
+    }
+
+    #[test]
     fn cache_dir_linux_prefers_xdg() {
         let sys = FakeSystem::default()
             .with_env("HOME", "/home/u")
@@ -473,7 +610,7 @@ mod tests {
     #[test]
     fn macos_seeds_nothing() {
         let mut sys = FakeSystem::default();
-        seed(HostOs::MacOs, &mut sys, &mut Vec::new()).unwrap();
+        seed(HostOs::MacOs, HostArch::Arm64, &mut sys, &mut Vec::new()).unwrap();
         assert!(sys.commands.is_empty());
     }
 
@@ -495,11 +632,26 @@ mod tests {
     #[test]
     fn seed_checks_the_pinned_hashes() {
         let mut sys = linux();
-        let error = seed(HostOs::Linux, &mut sys, &mut Vec::new())
+        let error = seed(HostOs::Linux, HostArch::X64, &mut sys, &mut Vec::new())
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains(pinned_tools(HostOs::Linux)[0].url),
+            error.contains(pinned_tools(HostOs::Linux, HostArch::X64)[0].url),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn seed_checks_the_pinned_arm64_hashes() {
+        let c = LINUX_CACHE;
+        let mut sys = FakeSystem::default()
+            .with_env("HOME", "/home/u")
+            .with_file(&format!("{c}/downloads/AppRun-aarch64"), "abc");
+        let error = seed(HostOs::Linux, HostArch::Arm64, &mut sys, &mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(pinned_tools(HostOs::Linux, HostArch::Arm64)[0].url),
             "{error}"
         );
     }
@@ -571,22 +723,82 @@ mod tests {
 
     #[test]
     fn pinned_tables_are_well_formed() {
-        for (os, folder) in [(HostOs::Linux, "AppImage/"), (HostOs::Windows, "NSIS")] {
-            let tools = pinned_tools(os);
-            assert!(!tools.is_empty());
-            for tool in tools {
-                assert!(tool.dest.starts_with(folder), "{}", tool.dest);
-                assert!(tool.url.starts_with("https://github.com/"), "{}", tool.url);
-                assert!(!tool.url.contains("/continuous/"), "{}", tool.url);
-                assert_eq!(tool.sha256.len(), 64, "{}", tool.url);
-                assert!(
-                    tool.sha256
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                );
+        for arch in [HostArch::X64, HostArch::Arm64] {
+            for (os, folder) in [(HostOs::Linux, "AppImage/"), (HostOs::Windows, "NSIS")] {
+                let tools = pinned_tools(os, arch);
+                assert!(!tools.is_empty(), "{os:?} {arch:?}");
+                for tool in tools {
+                    assert!(tool.dest.starts_with(folder), "{}", tool.dest);
+                    assert!(tool.url.starts_with("https://github.com/"), "{}", tool.url);
+                    assert!(!tool.url.contains("/continuous/"), "{}", tool.url);
+                    assert_eq!(tool.sha256.len(), 64, "{}", tool.url);
+                    assert!(
+                        tool.sha256
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    );
+                }
             }
+            assert_eq!(pinned_tools(HostOs::Windows, arch)[0].dest, "NSIS");
+            assert!(pinned_tools(HostOs::MacOs, arch).is_empty());
         }
-        assert_eq!(pinned_tools(HostOs::Windows)[0].dest, "NSIS");
-        assert!(pinned_tools(HostOs::MacOs).is_empty());
+        assert_eq!(
+            pinned_tools(HostOs::Windows, HostArch::X64),
+            pinned_tools(HostOs::Windows, HostArch::Arm64)
+        );
+        assert_eq!(
+            pinned_tools(HostOs::Linux, HostArch::X64)[0].dest,
+            "AppImage/AppRun-x86_64"
+        );
+        assert_eq!(
+            pinned_tools(HostOs::Linux, HostArch::Arm64)[0].dest,
+            "AppImage/AppRun-aarch64"
+        );
+        assert_eq!(
+            pinned_tools(HostOs::Linux, HostArch::X64)
+                .last()
+                .map(|tool| tool.dest),
+            Some(appimage_runtime(HostArch::X64))
+        );
+        assert_eq!(
+            pinned_tools(HostOs::Linux, HostArch::Arm64)
+                .last()
+                .map(|tool| tool.dest),
+            Some(appimage_runtime(HostArch::Arm64))
+        );
+    }
+
+    #[test]
+    fn arm64_linux_pins_are_verified() {
+        let expected = [
+            (
+                "AppImage/AppRun-aarch64",
+                "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-aarch64",
+                "072f17c0895a85c490282fe5395c5007e5fc75da727e553b3b8fb680feb11578",
+            ),
+            (
+                "AppImage/linuxdeploy-aarch64.AppImage",
+                "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-aarch64.AppImage",
+                "b12b5cc57bd0921e1f98d73f58aa364503bc1a27f54b7a69fd2870bce7fa2f55",
+            ),
+            (
+                "AppImage/linuxdeploy-plugin-appimage.AppImage",
+                "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-aarch64.AppImage",
+                "83c292149274965a865dcd44c135cfca8ba28c6b7de3eb628d4b8b5f248af17c",
+            ),
+            (
+                "AppImage/runtime-aarch64",
+                "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64",
+                "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444",
+            ),
+        ];
+        let tools = pinned_tools(HostOs::Linux, HostArch::Arm64);
+        assert_eq!(tools.len(), expected.len());
+        for (tool, (dest, url, sha256)) in tools.iter().zip(expected) {
+            assert_eq!(tool.dest, dest);
+            assert_eq!(tool.url, url);
+            assert_eq!(tool.sha256, sha256);
+            assert_eq!(tool.unpack, Unpack::File);
+        }
     }
 }

@@ -81,7 +81,10 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
             tools::HostOs::current().and_then(|os| cross::run::macos(os, sys, out))
         }
         cli::Command::Package => tools::HostOs::current()
-            .and_then(|os| package::run(os, env!("CARGO_PKG_VERSION"), sys, out))
+            .and_then(|os| {
+                tools::HostArch::current()
+                    .and_then(|arch| package::run(os, arch, env!("CARGO_PKG_VERSION"), sys, out))
+            })
             .map(|()| true),
         cli::Command::ReleaseCheck { tag } => {
             release::check(&tag, env!("CARGO_PKG_VERSION"), sys, out)
