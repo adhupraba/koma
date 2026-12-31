@@ -2599,3 +2599,734 @@ fn a_folder_removed_during_the_scan_marks_nothing_else() {
     assert_eq!((report.gone, report.complete), (0, false));
     assert_eq!(present(&db).len(), 3);
 }
+
+fn item_of_path(db: &TestDb, rel: &str) -> ItemId {
+    let file = db
+        .databases
+        .files(db.source)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.path.path() == rel)
+        .unwrap();
+    let ids = db
+        .databases
+        .titles(&TitleQuery {
+            kind: None,
+            order: TitleOrder::Title,
+            ..TitleQuery::default()
+        })
+        .unwrap();
+    for id in ids {
+        if db
+            .databases
+            .item_files(id)
+            .unwrap()
+            .iter()
+            .any(|f| f.id == file.id)
+        {
+            return id;
+        }
+    }
+    panic!("no item for {rel}");
+}
+
+fn fingerprint_file(db: &TestDb, rel: &str, hash_byte: u8) -> ItemId {
+    let file = db
+        .databases
+        .files(db.source)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.path.path() == rel)
+        .unwrap();
+    db.databases
+        .write(t(10), |batch| {
+            batch.set_fingerprint(file.id, file.stat, &[hash_byte; 32])
+        })
+        .unwrap();
+    item_of_path(db, rel)
+}
+
+fn match_film(db: &TestDb, item: ItemId, tmdb_id: u64) -> ItemId {
+    db.databases
+        .write(t(10), |batch| {
+            batch.set_match(item, &ItemKey::movie(tmdb_id), false)
+        })
+        .unwrap()
+        .unwrap()
+}
+
+fn drain_jobs(db: &TestDb, kinds: &[koma_core::JobKind]) -> Vec<koma_core::Job> {
+    let mut jobs = Vec::new();
+    while let Some(job) = db.databases.next_job(t(10), kinds, None).unwrap() {
+        db.databases
+            .write(t(10), |batch| batch.complete_job(job.id))
+            .unwrap();
+        jobs.push(job);
+    }
+    jobs
+}
+
+#[test]
+fn is_beside_file_accepts_nfo_and_artwork_only() {
+    for ok in [
+        "movie.nfo",
+        "Glass.Harbour.NFO",
+        "poster.jpg",
+        "season01-poster.png",
+        "Glass-fanart.webp",
+        "Glass-thumb.jpeg",
+    ] {
+        assert!(is_beside_file(ok), "{ok}");
+    }
+    for bad in [
+        ".nfo",
+        ".poster.jpg",
+        "movie.txt",
+        "IMG_0001.jpg",
+        "poster.gif",
+        "noext",
+    ] {
+        assert!(!is_beside_file(bad), "{bad}");
+    }
+}
+
+#[test]
+fn an_nfo_with_the_name_of_a_video_queues_only_that() {
+    let db = TestDb::new();
+    let base = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Films")])
+        .with_dir(
+            Some("Films"),
+            vec![
+                file_entry("Zeta (2003).mkv", 10, 1),
+                file_entry("Middle (2002).mkv", 10, 1),
+                file_entry("Alpha (2001).mkv", 10, 1),
+            ],
+        );
+    scan_source(db.source, &base, &db.databases, t(10), &Interrupt::new()).unwrap();
+    let alpha = match_film(&db, fingerprint_file(&db, "Films/Alpha (2001).mkv", 1), 11);
+    let middle = match_film(&db, fingerprint_file(&db, "Films/Middle (2002).mkv", 2), 22);
+    let zeta = match_film(&db, fingerprint_file(&db, "Films/Zeta (2003).mkv", 3), 33);
+    drain_jobs(&db, &[koma_core::JobKind::Enrich, koma_core::JobKind::Match]);
+
+    let with_nfo = base.with_dir(
+        Some("Films"),
+        vec![
+            file_entry("Zeta (2003).mkv", 10, 1),
+            file_entry("Middle (2002).mkv", 10, 1),
+            file_entry("Middle (2002).nfo", 50, 2),
+            file_entry("Alpha (2001).mkv", 10, 1),
+        ],
+    );
+    scan_source(
+        db.source,
+        &with_nfo,
+        &db.databases,
+        t(20),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    let enrich = drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+    let targets: Vec<ItemId> = enrich
+        .into_iter()
+        .filter_map(|job| match job.target {
+            JobTarget::Enrich(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets, vec![middle]);
+    assert!(!targets.contains(&alpha));
+    assert!(!targets.contains(&zeta));
+}
+
+#[test]
+fn a_poster_in_a_shared_folder_queues_nothing() {
+    let db = TestDb::new();
+    let base = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Shared")])
+        .with_dir(
+            Some("Shared"),
+            vec![
+                file_entry("Harbour (1994).mkv", 10, 1),
+                file_entry("Lantern (2001).mkv", 10, 1),
+            ],
+        );
+    scan_source(db.source, &base, &db.databases, t(10), &Interrupt::new()).unwrap();
+    match_film(&db, fingerprint_file(&db, "Shared/Harbour (1994).mkv", 1), 10);
+    match_film(&db, fingerprint_file(&db, "Shared/Lantern (2001).mkv", 2), 20);
+    drain_jobs(&db, &[koma_core::JobKind::Enrich, koma_core::JobKind::Match]);
+
+    let with_poster = base.with_dir(
+        Some("Shared"),
+        vec![
+            file_entry("Harbour (1994).mkv", 10, 1),
+            file_entry("Lantern (2001).mkv", 10, 1),
+            file_entry("poster.jpg", 200, 2),
+        ],
+    );
+    scan_source(
+        db.source,
+        &with_poster,
+        &db.databases,
+        t(20),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+    assert_eq!(db.databases.beside_files(db.source).unwrap().len(), 1);
+}
+
+#[test]
+fn tvshow_nfo_queues_the_show_and_its_episodes() {
+    let db = TestDb::new();
+    let base = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Bloom"), folder_entry("Shows")])
+        .with_dir(
+            Some("Bloom"),
+            vec![folder_entry("Season 1"), folder_entry("Season 2")],
+        )
+        .with_dir(
+            Some("Bloom/Season 1"),
+            vec![file_entry("Bloom S01E01.mkv", 10, 1)],
+        )
+        .with_dir(Some("Bloom/Season 2"), vec![folder_entry("Disc 1")])
+        .with_dir(
+            Some("Bloom/Season 2/Disc 1"),
+            vec![file_entry("Bloom S02E01.mkv", 10, 1)],
+        )
+        .with_dir(Some("Shows"), vec![folder_entry("Bloom S01")])
+        .with_dir(
+            Some("Shows/Bloom S01"),
+            vec![file_entry("Bloom S01E02.mkv", 10, 1)],
+        );
+    scan_source(db.source, &base, &db.databases, t(10), &Interrupt::new()).unwrap();
+    let show = db
+        .databases
+        .titles(&TitleQuery {
+            kind: Some(TitleKind::Show),
+            order: TitleOrder::Title,
+            ..TitleQuery::default()
+        })
+        .unwrap()[0];
+    let show = db
+        .databases
+        .write(t(10), |batch| {
+            batch.set_match(show, &ItemKey::show(77), false)
+        })
+        .unwrap()
+        .unwrap();
+    let episodes = db.databases.episodes(show).unwrap();
+    assert_eq!(episodes.len(), 3);
+    drain_jobs(&db, &[koma_core::JobKind::Enrich, koma_core::JobKind::Match]);
+
+    // Adding `Shows/tvshow.nfo` does NOT queue `Shows/Bloom S01` episodes.
+    let with_shows_nfo = base.clone().with_dir(
+        Some("Shows"),
+        vec![folder_entry("Bloom S01"), file_entry("tvshow.nfo", 30, 2)],
+    );
+    scan_source(
+        db.source,
+        &with_shows_nfo,
+        &db.databases,
+        t(20),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+
+    // Adding `Bloom/tvshow.nfo` queues the show and its episodes under `Bloom/`.
+    let with_bloom_nfo = with_shows_nfo.with_dir(
+        Some("Bloom"),
+        vec![
+            folder_entry("Season 1"),
+            folder_entry("Season 2"),
+            file_entry("tvshow.nfo", 40, 2),
+        ],
+    );
+    scan_source(
+        db.source,
+        &with_bloom_nfo,
+        &db.databases,
+        t(30),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    let mut enriched: Vec<i64> = drain_jobs(&db, &[koma_core::JobKind::Enrich])
+        .into_iter()
+        .filter_map(|job| match job.target {
+            JobTarget::Enrich(id) => Some(id.0),
+            _ => None,
+        })
+        .collect();
+    enriched.sort_unstable();
+    let ep1 = db
+        .databases
+        .files(db.source)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.path.path() == "Bloom/Season 1/Bloom S01E01.mkv")
+        .unwrap();
+    let ep2 = db
+        .databases
+        .files(db.source)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.path.path() == "Bloom/Season 2/Disc 1/Bloom S02E01.mkv")
+        .unwrap();
+    let ep_items: Vec<i64> = episodes
+        .into_iter()
+        .filter(|&id| {
+            db.databases
+                .item_files(id)
+                .unwrap()
+                .iter()
+                .any(|f| f.id == ep1.id || f.id == ep2.id)
+        })
+        .map(|id| id.0)
+        .collect();
+    let mut expected = ep_items;
+    expected.push(show.0);
+    expected.sort_unstable();
+    assert_eq!(enriched, expected);
+}
+
+#[test]
+fn an_old_file_copied_in_is_noticed() {
+    let db = TestDb::new();
+    let base = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Film")])
+        .with_dir(Some("Film"), vec![file_entry("Film (2020).mkv", 10, 500)]);
+    scan_source(db.source, &base, &db.databases, t(1000), &Interrupt::new()).unwrap();
+    let item = match_film(&db, fingerprint_file(&db, "Film/Film (2020).mkv", 1), 50);
+    drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+
+    // Poster carries an ancient modification timestamp from long before the scan.
+    let copied = base.with_dir(
+        Some("Film"),
+        vec![
+            file_entry("Film (2020).mkv", 10, 500),
+            (
+                Entry {
+                    name: "poster.jpg".to_owned(),
+                    kind: EntryKind::File,
+                },
+                Some(FileStat {
+                    size: 99,
+                    modified: UNIX_EPOCH + Duration::from_secs(100),
+                }),
+            ),
+        ],
+    );
+    scan_source(
+        db.source,
+        &copied,
+        &db.databases,
+        t(1010),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    let jobs = drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].target, JobTarget::Enrich(item));
+}
+
+#[test]
+fn a_file_from_the_future_is_noticed_once() {
+    let db = TestDb::new();
+    let media = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Film")])
+        .with_dir(
+            Some("Film"),
+            vec![
+                file_entry("Film (2020).mkv", 10, 10),
+                file_entry("poster.jpg", 99, 100_000_000),
+            ],
+        );
+    scan_source(db.source, &media, &db.databases, t(20), &Interrupt::new()).unwrap();
+    let item = match_film(&db, fingerprint_file(&db, "Film/Film (2020).mkv", 1), 51);
+    drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+
+    // Re-scanning with the exact same future timestamp queues nothing.
+    scan_source(db.source, &media, &db.databases, t(30), &Interrupt::new()).unwrap();
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+
+    // Changing the size queues once more.
+    let changed = media.with_dir(
+        Some("Film"),
+        vec![
+            file_entry("Film (2020).mkv", 10, 10),
+            file_entry("poster.jpg", 120, 100_000_000),
+        ],
+    );
+    scan_source(db.source, &changed, &db.databases, t(40), &Interrupt::new()).unwrap();
+    let jobs = drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].target, JobTarget::Enrich(item));
+    // And a third scan with unchanged size+future time queues nothing again.
+    scan_source(db.source, &changed, &db.databases, t(50), &Interrupt::new()).unwrap();
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+}
+
+#[test]
+fn a_removed_poster_is_noticed() {
+    let db = TestDb::new();
+    let with_poster = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Film")])
+        .with_dir(
+            Some("Film"),
+            vec![
+                file_entry("Film (2020).mkv", 10, 10),
+                file_entry("poster.jpg", 99, 10),
+            ],
+        );
+    scan_source(
+        db.source,
+        &with_poster,
+        &db.databases,
+        t(10),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    let item = match_film(&db, fingerprint_file(&db, "Film/Film (2020).mkv", 1), 52);
+    drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+
+    let without_poster = with_poster.with_dir(
+        Some("Film"),
+        vec![file_entry("Film (2020).mkv", 10, 10)],
+    );
+    scan_source(
+        db.source,
+        &without_poster,
+        &db.databases,
+        t(20),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert!(db.databases.beside_files(db.source).unwrap().is_empty());
+    let jobs = drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].target, JobTarget::Enrich(item));
+}
+
+#[test]
+fn an_unreadable_folder_forgets_nothing() {
+    let db = TestDb::new();
+    let base = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Film")])
+        .with_dir(
+            Some("Film"),
+            vec![
+                file_entry("Film (2020).mkv", 10, 10),
+                file_entry("poster.jpg", 99, 10),
+            ],
+        );
+    scan_source(db.source, &base, &db.databases, t(10), &Interrupt::new()).unwrap();
+    match_film(&db, fingerprint_file(&db, "Film/Film (2020).mkv", 1), 53);
+    drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+
+    // Unreadable folder error forgets nothing and queues nothing.
+    let unreadable = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Film")])
+        .with_dir_error(Some("Film"), SourceError::PermissionDenied);
+    scan_source(
+        db.source,
+        &unreadable,
+        &db.databases,
+        t(20),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(db.databases.beside_files(db.source).unwrap().len(), 1);
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+
+    // A dead link (`EntryKind::Other`) in place of the folder forgets nothing.
+    let dead_link = MemorySource::new().with_dir(None, vec![entry("Film", EntryKind::Other)]);
+    scan_source(
+        db.source,
+        &dead_link,
+        &db.databases,
+        t(30),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(db.databases.beside_files(db.source).unwrap().len(), 1);
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+
+    // A file entry with missing stat (`None`) also forgets nothing.
+    let missing_stat = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Film")])
+        .with_dir(
+            Some("Film"),
+            vec![
+                file_entry("Film (2020).mkv", 10, 10),
+                entry("poster.jpg", EntryKind::File),
+            ],
+        );
+    scan_source(
+        db.source,
+        &missing_stat,
+        &db.databases,
+        t(40),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(db.databases.beside_files(db.source).unwrap().len(), 1);
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+}
+
+#[test]
+fn a_title_in_review_is_matched_again() {
+    let db = TestDb::new();
+    let base = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Film")])
+        .with_dir(Some("Film"), vec![file_entry("Film (2020).mkv", 10, 10)]);
+    scan_source(db.source, &base, &db.databases, t(10), &Interrupt::new()).unwrap();
+    let item = fingerprint_file(&db, "Film/Film (2020).mkv", 1);
+    db.databases
+        .write(t(10), |batch| batch.needs_review(item))
+        .unwrap();
+    drain_jobs(&db, &[koma_core::JobKind::Enrich, koma_core::JobKind::Match]);
+
+    let with_nfo = base.with_dir(
+        Some("Film"),
+        vec![
+            file_entry("Film (2020).mkv", 10, 10),
+            file_entry("movie.nfo", 50, 10),
+        ],
+    );
+    scan_source(
+        db.source,
+        &with_nfo,
+        &db.databases,
+        t(20),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    let matches = drain_jobs(&db, &[koma_core::JobKind::Match]);
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].target, JobTarget::Match(item));
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+}
+
+#[test]
+fn no_match_before_the_fingerprint() {
+    let db = TestDb::new();
+    let media = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Film")])
+        .with_dir(
+            Some("Film"),
+            vec![
+                file_entry("Film (2020).mkv", 10, 10),
+                file_entry("movie.nfo", 50, 10),
+            ],
+        );
+    scan_source(db.source, &media, &db.databases, t(10), &Interrupt::new()).unwrap();
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Match]).is_empty());
+    assert!(drain_jobs(&db, &[koma_core::JobKind::Enrich]).is_empty());
+}
+
+struct InterruptAfterBesideBatch<'a> {
+    inner: &'a Databases,
+    interrupt: Interrupt,
+    fired: std::sync::atomic::AtomicBool,
+}
+
+struct BesideTrackBatch<'a> {
+    inner: &'a dyn LibraryWrite,
+    saw_beside: std::sync::atomic::AtomicBool,
+}
+
+impl LibraryWrite for BesideTrackBatch<'_> {
+    fn save_file(&self, path: &VPath, stat: FileStat) -> Result<FileId, StoreError> {
+        self.inner.save_file(path, stat)
+    }
+    fn file_gone(&self, file: FileId) -> Result<(), StoreError> {
+        self.inner.file_gone(file)
+    }
+    fn listed(&self, source: SourceId, started: SystemTime) -> Result<(), StoreError> {
+        self.inner.listed(source, started)
+    }
+    fn add_show(&self, key: &ItemKey, title: &str, year: Option<u16>) -> Result<ItemId, StoreError> {
+        self.inner.add_show(key, title, year)
+    }
+    fn add_item(&self, kind: ItemKind, title: &str, year: Option<u16>) -> Result<ItemId, StoreError> {
+        self.inner.add_item(kind, title, year)
+    }
+    fn add_part(&self, item: ItemId, file: FileId, part: u8) -> Result<(), StoreError> {
+        self.inner.add_part(item, file, part)
+    }
+    fn film_for_part(&self, file: FileId, part: u8) -> Result<Option<ItemId>, StoreError> {
+        self.inner.film_for_part(file, part)
+    }
+    fn enqueue_job(&self, target: JobTarget, priority: i32) -> Result<(), StoreError> {
+        self.inner.enqueue_job(target, priority)
+    }
+    fn save_beside(&self, file: &BesideFile) -> Result<(), StoreError> {
+        self.saw_beside.store(true, Ordering::Relaxed);
+        self.inner.save_beside(file)
+    }
+    fn forget_beside(&self, path: &VPath) -> Result<(), StoreError> {
+        self.inner.forget_beside(path)
+    }
+    fn beside_changed(&self, files: &[FileId]) -> Result<(), StoreError> {
+        self.inner.beside_changed(files)
+    }
+}
+
+impl LibraryStore for InterruptAfterBesideBatch<'_> {
+    fn source_folders(&self, source: SourceId) -> Result<Vec<SourceFolder>, StoreError> {
+        LibraryStore::source_folders(self.inner, source)
+    }
+    fn files(&self, source: SourceId) -> Result<Vec<LibraryFile>, StoreError> {
+        LibraryStore::files(self.inner, source)
+    }
+    fn beside_files(&self, source: SourceId) -> Result<Vec<BesideFile>, StoreError> {
+        LibraryStore::beside_files(self.inner, source)
+    }
+    fn write(
+        &self,
+        now: SystemTime,
+        change: &mut dyn FnMut(&dyn LibraryWrite) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let saw = std::sync::atomic::AtomicBool::new(false);
+        let result = LibraryStore::write(self.inner, now, &mut |batch| {
+            let wrapped = BesideTrackBatch {
+                inner: batch,
+                saw_beside: std::sync::atomic::AtomicBool::new(false),
+            };
+            let res = change(&wrapped);
+            if wrapped.saw_beside.load(Ordering::Relaxed) {
+                saw.store(true, Ordering::Relaxed);
+            }
+            res
+        });
+        if result.is_ok() && saw.load(Ordering::Relaxed) && !self.fired.swap(true, Ordering::Relaxed)
+        {
+            self.interrupt.trigger();
+        }
+        result
+    }
+}
+
+#[test]
+fn an_interrupt_between_batches_is_made_up_for() {
+    let db = TestDb::new();
+    let mut root = Vec::new();
+    let mut media = MemorySource::new();
+    for idx in 0..65_u64 {
+        let folder = format!("F{idx:02}");
+        root.push(folder_entry(&folder));
+        media = media.with_dir(
+            Some(&folder),
+            vec![file_entry(&format!("Film{idx:02} (2020).mkv"), 10, 1)],
+        );
+    }
+    media = media.with_dir(None, root);
+    scan_source(db.source, &media, &db.databases, t(10), &Interrupt::new()).unwrap();
+    for idx in 0..65_u64 {
+        let rel = format!("F{idx:02}/Film{idx:02} (2020).mkv");
+        let item = fingerprint_file(&db, &rel, (idx + 1) as u8);
+        match_film(&db, item, 1000 + idx);
+    }
+    drain_jobs(&db, &[koma_core::JobKind::Enrich, koma_core::JobKind::Match]);
+
+    let mut with_posters = media;
+    for idx in 0..65_u64 {
+        let folder = format!("F{idx:02}");
+        with_posters = with_posters.with_dir(
+            Some(&folder),
+            vec![
+                file_entry(&format!("Film{idx:02} (2020).mkv"), 10, 1),
+                file_entry("poster.jpg", 50, 2),
+            ],
+        );
+    }
+    let interrupt = Interrupt::new();
+    let wrapped = InterruptAfterBesideBatch {
+        inner: &db.databases,
+        interrupt: interrupt.clone(),
+        fired: std::sync::atomic::AtomicBool::new(false),
+    };
+    let first = scan_source(db.source, &with_posters, &wrapped, t(20), &interrupt).unwrap();
+    assert!(!first.complete);
+    assert_eq!(db.databases.beside_files(db.source).unwrap().len(), 64);
+    let first_jobs = drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+    assert_eq!(first_jobs.len(), 64);
+
+    let second = scan_source(
+        db.source,
+        &with_posters,
+        &db.databases,
+        t(30),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert!(second.complete);
+    assert_eq!(db.databases.beside_files(db.source).unwrap().len(), 65);
+    let second_jobs = drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+    assert_eq!(second_jobs.len(), 1);
+}
+
+#[test]
+fn a_scan_of_one_folder_forgets_only_there() {
+    let db = TestDb::new();
+    let base = MemorySource::new()
+        .with_dir(None, vec![folder_entry("One"), folder_entry("Two")])
+        .with_dir(
+            Some("One"),
+            vec![
+                file_entry("One (2020).mkv", 10, 1),
+                file_entry("poster.jpg", 50, 1),
+            ],
+        )
+        .with_dir(
+            Some("Two"),
+            vec![
+                file_entry("Two (2021).mkv", 10, 1),
+                file_entry("poster.jpg", 50, 1),
+            ],
+        );
+    scan_source(db.source, &base, &db.databases, t(10), &Interrupt::new()).unwrap();
+    let one = match_film(&db, fingerprint_file(&db, "One/One (2020).mkv", 1), 101);
+    let two = match_film(&db, fingerprint_file(&db, "Two/Two (2021).mkv", 2), 102);
+    drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+
+    // Remove poster only in `One`, and scan only `One`.
+    let one_without_poster = base
+        .clone()
+        .with_dir(Some("One"), vec![file_entry("One (2020).mkv", 10, 1)]);
+    scan_folder(
+        &db.path("One"),
+        &one_without_poster,
+        &db.databases,
+        t(20),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    let kept: Vec<String> = db
+        .databases
+        .beside_files(db.source)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path.path().to_owned())
+        .collect();
+    assert_eq!(kept, vec!["Two/poster.jpg"]);
+    let jobs = drain_jobs(&db, &[koma_core::JobKind::Enrich]);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].target, JobTarget::Enrich(one));
+    let _ = two;
+
+    // Deleting `Two` completely and scanning `Two` forgets `Two/poster.jpg` via check_folder_chain.
+    let without_two = MemorySource::new()
+        .with_dir(None, vec![folder_entry("One")])
+        .with_dir(Some("One"), vec![file_entry("One (2020).mkv", 10, 1)]);
+    scan_folder(
+        &db.path("Two"),
+        &without_two,
+        &db.databases,
+        t(30),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert!(db.databases.beside_files(db.source).unwrap().is_empty());
+}

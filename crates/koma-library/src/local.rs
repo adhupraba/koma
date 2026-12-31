@@ -66,6 +66,26 @@ pub fn classify_local_artwork(
     None
 }
 
+/// If `filename` is a video-specific local artwork file (`<video>-poster.*`, `<video>-fanart.*`, `<video>-thumb.*`),
+/// returns its `<video>` stem. Folder-level artwork (such as `season01-poster.jpg`) returns `None`.
+pub(crate) fn video_artwork_stem(filename: &str) -> Option<&str> {
+    if filename.contains(['/', '\\']) || classify_local_artwork(filename, None).is_some() {
+        return None;
+    }
+    let (stem, ext) = filename.rsplit_once('.')?;
+    if !is_supported_ext(ext) {
+        return None;
+    }
+    for suffix in ["-poster", "-fanart", "-thumb"] {
+        if stem.len() > suffix.len() && stem[stem.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        {
+            let prefix = &stem[..stem.len() - suffix.len()];
+            return (!prefix.trim().is_empty()).then_some(prefix);
+        }
+    }
+    None
+}
+
 fn is_supported_ext(ext: &str) -> bool {
     matches!(
         ext.to_ascii_lowercase().as_str(),
@@ -151,5 +171,36 @@ mod tests {
         }
         assert_eq!(classify_local_artwork("Film-poster.jpg", Some("   ")), None);
         assert_eq!(classify_local_artwork("Film-poster.jpg", None), None);
+    }
+
+    #[test]
+    fn extracts_video_artwork_stem_and_rejects_folder_or_blank_stems() {
+        assert_eq!(
+            video_artwork_stem("Glass.Harbour-POSTER.jpg"),
+            Some("Glass.Harbour")
+        );
+        assert_eq!(
+            video_artwork_stem("Glass Harbour-fanart.PNG"),
+            Some("Glass Harbour")
+        );
+        assert_eq!(
+            video_artwork_stem("ep01-Thumb.webp"),
+            Some("ep01")
+        );
+        for rejected in [
+            "poster.jpg",
+            "season01-poster.jpg",
+            "season-specials-poster.png",
+            "-poster.jpg",
+            "   -fanart.jpg",
+            "Glass-other.jpg",
+            "Glass-poster.gif",
+            "sub/Glass-poster.jpg",
+            "sub\\Glass-poster.jpg",
+            "noext",
+            "IMG_0001.jpg",
+        ] {
+            assert_eq!(video_artwork_stem(rejected), None, "{rejected:?}");
+        }
     }
 }
