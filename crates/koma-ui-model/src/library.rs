@@ -262,33 +262,11 @@ impl LibraryPage {
             .sources
             .iter()
             .find(|source| source.id == summary.source)?;
-        let name = shortened(&source.name);
-        let toast = if !summary.available {
-            let key = if self
-                .states
-                .get(&summary.source)
-                .is_some_and(|now| now.state == SourceState::Connected)
-            {
-                "toast-scan-unreadable"
-            } else {
-                "toast-scan-away"
-            };
-            strings.format(key, &[("name", name.into())])
-        } else if !summary.complete {
-            strings.text("toast-scan-incomplete")
-        } else {
-            let new_files = summary.added.saturating_add(summary.returned);
-            match (new_files, summary.missing) {
-                (0, 0) => strings.text("toast-scan-nothing-new"),
-                (added, 0) => strings.format("toast-scan-new", &[("count", added.into())]),
-                (0, missing) => strings.format("toast-scan-missing", &[("count", missing.into())]),
-                (added, missing) => strings.format(
-                    "toast-scan-new-missing",
-                    &[("added", added.into()), ("missing", missing.into())],
-                ),
-            }
-        };
-        Some(toast)
+        let connected = self
+            .states
+            .get(&summary.source)
+            .is_some_and(|now| now.state == SourceState::Connected);
+        Some(format_scan_done(summary, &source.name, connected, strings))
     }
 
     /// Clears pending scans when databases are damaged because no `ScanDone` follows.
@@ -380,6 +358,38 @@ impl LibraryPage {
         let moved = focused.and_then(|node| follow_folders(&self.shown, &next_shown, node));
         self.shown = next_shown;
         (view, moved)
+    }
+}
+
+/// Formats the toast for a finished scan of `source_name`.
+#[must_use]
+pub fn format_scan_done(
+    summary: &ScanSummary,
+    source_name: &str,
+    connected: bool,
+    strings: &Strings,
+) -> String {
+    let name = shortened(source_name);
+    if !summary.available {
+        let key = if connected {
+            "toast-scan-unreadable"
+        } else {
+            "toast-scan-away"
+        };
+        strings.format(key, &[("name", name.into())])
+    } else if !summary.complete {
+        strings.text("toast-scan-incomplete")
+    } else {
+        let new_files = summary.added.saturating_add(summary.returned);
+        match (new_files, summary.missing) {
+            (0, 0) => strings.text("toast-scan-nothing-new"),
+            (added, 0) => strings.format("toast-scan-new", &[("count", added.into())]),
+            (0, missing) => strings.format("toast-scan-missing", &[("count", missing.into())]),
+            (added, missing) => strings.format(
+                "toast-scan-new-missing",
+                &[("added", added.into()), ("missing", missing.into())],
+            ),
+        }
     }
 }
 

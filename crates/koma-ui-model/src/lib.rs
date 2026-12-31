@@ -11,7 +11,7 @@ pub mod files;
 pub mod focus;
 pub mod input;
 pub mod library;
-mod names;
+pub mod names;
 pub mod nav;
 pub mod notice;
 pub mod overlay;

@@ -9,18 +9,21 @@ use std::mem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use koma_core::{ItemId, Source, SourceFolder, SourceId};
 use koma_db::Databases;
 use koma_library::source_states::SourceStates;
 use koma_library::watch::{ListWish, WatchAction, WatchInbox};
+use koma_platform::PickError;
 
+use crate::crash::catch_non_fatal;
 use crate::damage::mark_damaged;
 use crate::job_thread::{self, JobInbox, JobParts};
+use crate::new_source;
 use crate::online::Online;
-use crate::outbox::{Message, Outbox};
+use crate::outbox::{Message, Outbox, PickedFolder};
 use crate::scan_thread::{self, ScanInbox};
 use crate::source_root::{SourceMaker, SourceRoot};
 use crate::store_thread::{self, StoreInbox};
@@ -36,6 +39,8 @@ pub struct Times {
     pub scan: Duration,
     /// The same for a source that cannot be watched.
     pub hourly: Duration,
+    /// Quiet time before a watch thread scans a changed folder.
+    pub settle: Duration,
 }
 
 impl Default for Times {
@@ -44,6 +49,7 @@ impl Default for Times {
             look: Duration::from_secs(30),
             scan: Duration::from_hours(6),
             hourly: Duration::from_hours(1),
+            settle: koma_library::watch_plan::SETTLE,
         }
     }
 }
@@ -77,6 +83,19 @@ pub struct Workers {
     marked: AtomicBool,
     /// The user was told of damage.
     told: AtomicBool,
+    /// Whether an item is currently playing (watch threads defer timed scans and watcher renewals).
+    playing: AtomicBool,
+    /// Whether a detached folder picker dialog is currently open.
+    picking: Arc<AtomicBool>,
+}
+
+/// Clears the `picking` flag when the picker thread finishes, panics, or fails to spawn.
+struct ClearOnDrop(Arc<AtomicBool>);
+
+impl Drop for ClearOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 /// Whether a thread was started. It is not started again after it has ended.
@@ -127,6 +146,8 @@ struct State {
     /// The threads of the sources. They write nothing.
     watchers: Option<ThreadGroup>,
     watched: Vec<Watched>,
+    /// Current sources for validating a picked folder off the UI thread.
+    sources: Vec<Source>,
 }
 
 struct Watched {
@@ -161,7 +182,19 @@ impl Workers {
             folder,
             marked: AtomicBool::new(false),
             told: AtomicBool::new(false),
+            playing: AtomicBool::new(false),
+            picking: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Records whether playback is active so watch threads defer timed scans and watcher renewals.
+    pub(crate) fn set_playing(&self, playing: bool) {
+        self.playing.store(playing, Ordering::Relaxed);
+    }
+
+    /// Whether playback is currently active.
+    pub(crate) fn is_playing(&self) -> bool {
+        self.playing.load(Ordering::Relaxed)
     }
 
     /// Notes that a database is damaged, so that the next start checks and repairs, tells the user once and ends
@@ -250,7 +283,7 @@ impl Workers {
 
     /// The user asks for a scan of `source`, or of each source when it is `None`. `ScanDone` answers when it has ended;
     /// a source that cannot be used waits until it can. After damage the user is told of the damage again instead.
-    pub(crate) fn scan(&self, source: Option<SourceId>) {
+    pub fn scan(&self, source: Option<SourceId>) {
         let wanted: Vec<SourceId> = {
             let state = lock(&self.state);
             if state.stopping {
@@ -274,9 +307,79 @@ impl Workers {
     }
 
     /// Asks the watch thread of `source` to look at its root now.
-    pub(crate) fn look_again(&self, source: SourceId) {
+    pub fn look_again(&self, source: SourceId) {
         if let Some(inbox) = self.inbox(source) {
             inbox.look_now();
+        }
+    }
+
+    /// Opens the system folder dialog on a detached `"koma-folder-picker"` thread and posts the validated result to
+    /// the outbox. Does nothing after [`Workers::stop`] or while another dialog is already open.
+    pub fn pick_folder(
+        self: &Arc<Self>,
+        title: String,
+        pick: impl FnOnce(&str) -> Result<Option<PathBuf>, PickError> + Send + 'static,
+    ) {
+        self.pick_folder_with(title, Box::new(move |t| pick(&t)), spawn_picker);
+    }
+
+    pub(crate) fn pick_folder_with(
+        self: &Arc<Self>,
+        title: String,
+        pick: Box<dyn FnOnce(String) -> Result<Option<PathBuf>, PickError> + Send>,
+        spawn: SpawnFn,
+    ) {
+        let sources = {
+            let state = lock(&self.state);
+            if state.stopping {
+                return;
+            }
+            state.sources.clone()
+        };
+        if self.picking.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let guard = ClearOnDrop(Arc::clone(&self.picking));
+        let outbox = Arc::clone(&self.outbox);
+        let task = Box::new(move || {
+            let _guard = guard;
+            let result = catch_non_fatal(|| pick(title));
+            match result {
+                Ok(Ok(Some(path))) => match new_source::check_root(&path, &sources) {
+                    Ok(stored) => {
+                        let default_name = new_source::default_source_name(&stored);
+                        outbox.put(|updates| {
+                            updates.picked = Some(PickedFolder::Chosen {
+                                path: stored,
+                                default_name,
+                            });
+                        });
+                    }
+                    Err(reason) => {
+                        outbox.put(|updates| {
+                            updates.picked = Some(PickedFolder::Cancelled);
+                            updates.messages.push(Message::FolderRefused(reason));
+                        });
+                    }
+                },
+                Ok(Ok(None)) => {
+                    outbox.put(|updates| updates.picked = Some(PickedFolder::Cancelled));
+                }
+                Ok(Err(_)) | Err(_) => {
+                    outbox.put(|updates| {
+                        updates.picked = Some(PickedFolder::Cancelled);
+                        updates.messages.push(Message::CannotPickFolder);
+                    });
+                }
+            }
+        });
+        if let Err(error) = spawn("koma-folder-picker".to_owned(), task) {
+            let kind = error.kind();
+            tracing::warn!(?kind, "cannot start the folder picker thread");
+            self.outbox.put(|updates| {
+                updates.picked = Some(PickedFolder::Cancelled);
+                updates.messages.push(Message::CannotPickFolder);
+            });
         }
     }
 
@@ -399,6 +502,7 @@ impl Workers {
             let (mut watched, removed): (Vec<_>, Vec<_>) = std::mem::take(&mut state.watched)
                 .into_iter()
                 .partition(|old| sources.iter().any(|one| one.source.id == old.id));
+            state.sources = sources.iter().map(|one| one.source.clone()).collect();
             let mut stay = Vec::new();
             for (one, root) in sources.into_iter().zip(roots) {
                 let id = one.source.id;
@@ -406,7 +510,11 @@ impl Workers {
                     Some(old) => stay.push((Arc::clone(&old.inbox), one.folders)),
                     None => watched.push(Watched {
                         id,
-                        inbox: Arc::new(WatchInbox::new(id, one.folders)),
+                        inbox: Arc::new(WatchInbox::with_settle(
+                            id,
+                            one.folders,
+                            self.times.settle,
+                        )),
                         root,
                         start: Start::Due,
                     }),
@@ -429,7 +537,7 @@ impl Workers {
     }
 
     /// Asks the watch thread of `source` for a listing. Nothing for a source that is not watched.
-    pub(crate) fn list(&self, source: SourceId, wish: ListWish) {
+    pub fn list(&self, source: SourceId, wish: ListWish) {
         if let Some(inbox) = self.inbox(source) {
             inbox.list(wish);
         }
@@ -467,6 +575,13 @@ impl Workers {
         let states = lock(&self.states).all(now);
         self.outbox.put_sources(states);
     }
+}
+
+type SpawnFn = fn(String, Box<dyn FnOnce() + Send>) -> io::Result<()>;
+
+/// Spawns the detached folder picker thread.
+fn spawn_picker(name: String, run: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    thread::Builder::new().name(name).spawn(run).map(|_| ())
 }
 
 /// Locks a mutex, also one that a panic has poisoned.

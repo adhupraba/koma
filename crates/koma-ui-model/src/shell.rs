@@ -60,6 +60,8 @@ pub enum Event {
     Undo(i32),
     /// A sheet with this name started closing (Esc, Backspace, scrim press, or close button).
     SheetClosed(String),
+    /// The active page changed (a page was popped or a tab was opened).
+    PageChanged,
 }
 
 /// What Slint needs to know about the focus. The numbers only count up: a change starts something.
@@ -286,9 +288,8 @@ impl Shell {
                     self.update_scopes();
                     self.follow_menu();
                     top_sheet.and_then(|scope| self.sheet_name(scope).map(Event::SheetClosed))
-                } else if self.pages.as_mut().is_some_and(|pages| pages.pop(now)) {
-                    self.follow_pages();
-                    None
+                } else if self.pop_page(now) {
+                    Some(Event::PageChanged)
                 } else {
                     Some(Event::Back)
                 }
@@ -595,6 +596,15 @@ impl Shell {
             pages.push(route, now);
         }
         self.follow_pages();
+    }
+
+    /// Pops the current page without touching open overlays. Returns `false` at the first page of a tab.
+    pub fn pop_page(&mut self, now: Duration) -> bool {
+        let popped = self.pages.as_mut().is_some_and(|pages| pages.pop(now));
+        if popped {
+            self.follow_pages();
+        }
+        popped
     }
 
     /// Whether a page is scrolled so far that it lies under the top bar.
@@ -1719,13 +1729,29 @@ mod tests {
             (true, Some(Event::SheetClosed("s".to_owned())))
         );
         assert!(shell.is_active(Scope(11)), "it closed the sheet");
-        assert_eq!(press(&mut shell, Key::Escape), (true, None));
+        assert_eq!(
+            press(&mut shell, Key::Escape),
+            (true, Some(Event::PageChanged))
+        );
         assert!(shell.is_active(Scope(10)));
         assert_eq!(press(&mut shell, Key::Escape), (true, Some(Event::Back)));
         assert_eq!(shell.next_wake(), Some(ms(240)), "before the sheet's end");
         shell.advance(ms(240));
         assert_eq!(shell.pages().unwrap().views().len(), 1);
         assert_eq!(shell.next_wake(), Some(ms(260)));
+    }
+
+    #[test]
+    fn pop_page_closes_top_page_without_touching_overlays() {
+        let mut shell = home();
+        assert!(!shell.pop_page(ms(0)));
+        shell.open_page(film("a"), ms(0));
+        shell.inserted(Scope(11), ms(0));
+        let sheet = shell.open_sheet("confirm", ms(0));
+        assert!(shell.pop_page(ms(0)));
+        assert!(shell.sheet_is_open(sheet));
+        assert_eq!(shell.pages().unwrap().current(), Scope(10));
+        assert!(!shell.pop_page(ms(0)));
     }
 
     #[test]

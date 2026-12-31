@@ -489,6 +489,7 @@ impl Store {
                 None
             }),
             Change::Play { item, answer } => self.databases.set_playing(item).map(|key| {
+                self.workers.set_playing(item.is_some());
                 // Nobody may be waiting any more.
                 answer.send(key).ok();
                 None

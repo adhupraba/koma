@@ -88,7 +88,11 @@ impl Watch {
 
     /// When the next turn is due, if nothing arrives before.
     fn until(&self) -> Instant {
-        self.next_look.min(self.next_scan)
+        if self.workers.is_playing() {
+            self.next_look
+        } else {
+            self.next_look.min(self.next_scan)
+        }
     }
 
     /// A turn that panics is given up, and the thread goes on.
@@ -138,7 +142,7 @@ impl Watch {
                     || (self.watcher.is_none() && !self.hourly))
         });
         let now = self.now();
-        let due = now >= self.next_scan;
+        let due = now >= self.next_scan && !self.workers.is_playing();
         if due {
             // Before the calls, so that one that panics is not repeated at once.
             self.next_scan = now

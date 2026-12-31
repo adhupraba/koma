@@ -71,6 +71,29 @@ impl fmt::Debug for Message {
     }
 }
 
+/// Outcome of the detached system folder picker thread. `Debug` omits the path and name (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
+pub enum PickedFolder {
+    /// The user chose a readable, non-overlapping folder.
+    Chosen {
+        /// Canonical stored root path.
+        path: String,
+        /// Default display name derived from the folder name.
+        default_name: String,
+    },
+    /// The dialog was cancelled, failed, or the chosen folder was refused.
+    Cancelled,
+}
+
+impl fmt::Debug for PickedFolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Chosen { .. } => f.write_str("Chosen(..)"),
+            Self::Cancelled => f.write_str("Cancelled"),
+        }
+    }
+}
+
 /// What waits for the interface. Nothing in it grows without a limit, however long the interface does not take.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Updates {
@@ -90,6 +113,8 @@ pub struct Updates {
     pub settings: Option<SettingsData>,
     /// Whether the library changed: one flag, however often it did.
     pub library_changed: bool,
+    /// Result of the folder picker dialog.
+    pub picked: Option<PickedFolder>,
     /// Titles whose pictures can be tried again: a set, so at most one entry for each title of the library.
     pub retry: BTreeSet<ItemId>,
     /// Toasts, the newest last. After each [`Outbox::put`] at most one of each kind for each source waits, and at most

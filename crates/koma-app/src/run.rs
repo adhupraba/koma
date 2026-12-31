@@ -24,6 +24,9 @@ use crate::session::Session;
 use crate::shutdown::{SHUTDOWN_LIMIT, Shutdown, Stage, start_watchdog};
 use crate::startup::{Answer, DataFolder, Question, open_databases_in};
 
+/// Size limit for the provider answer cache (24-hour entries, Task 23 **[Call]**).
+const ANSWERS_BYTES: u64 = 128 * 1024 * 1024;
+
 /// Context passed to the session runner once folders, lock, log, and session marker are ready.
 pub struct SessionContext<'a> {
     /// Path to the locked data folder.
@@ -37,6 +40,8 @@ pub struct SessionContext<'a> {
     pub session: Arc<Session>,
     /// Called on the watchdog thread if shutdown exceeds 3 s.
     pub expired: fn(),
+    /// The cache of provider answers, when its folder can be used.
+    pub answers: Option<DiskCache>,
     /// The store of pictures, when its folder can be used.
     pub pictures: Option<DiskCache>,
 }
@@ -150,13 +155,15 @@ fn run_in_session(
         "starting"
     );
     let session = Arc::new(session);
+    let (pictures, answers) = open_caches(cache);
     let context = SessionContext {
         data_path: data.path(),
         version,
         launch,
         session: Arc::clone(&session),
         expired: host.expired,
-        pictures: open_pictures(cache),
+        answers,
+        pictures,
     };
     let ended = (host.run_session)(context);
     // Every orderly end takes the marker away, also a start that failed before there was a window. A crash does not
@@ -167,15 +174,20 @@ fn run_in_session(
     ended
 }
 
-/// The store of pictures in the folder `artwork` of the cache folder. None when that cannot be used: Koma starts without
-/// pictures then, which are not worth a failed start. The cache folder is made for the user only, when it is not there
-/// yet: the store holds posters, also copies of the user's own picture files.
-fn open_pictures(cache: &Path) -> Option<DiskCache> {
-    create_private(cache)
-        .map_err(CacheError::from)
-        .and_then(|()| DiskCache::open(&cache.join("artwork"), STORE_BYTES))
+/// Opens the picture store (`artwork`) and provider answer cache (`answers`) under the private cache folder.
+/// Either cache failing to open is logged and yields `None` so Koma still starts.
+fn open_caches(cache: &Path) -> (Option<DiskCache>, Option<DiskCache>) {
+    if let Err(error) = create_private(cache).map_err(CacheError::from) {
+        tracing::warn!(?error, "cannot use the cache folder");
+        return (None, None);
+    }
+    let pictures = DiskCache::open(&cache.join("artwork"), STORE_BYTES)
         .inspect_err(|error| tracing::warn!(?error, "cannot use the picture store"))
-        .ok()
+        .ok();
+    let answers = DiskCache::open(&cache.join("answers"), ANSWERS_BYTES)
+        .inspect_err(|error| tracing::warn!(?error, "cannot use the answer cache"))
+        .ok();
+    (pictures, answers)
 }
 
 /// Runs the database start-up and orderly shutdown without opening a window (used by tests and

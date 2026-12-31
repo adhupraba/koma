@@ -1,6 +1,7 @@
 //! Validation of a chosen folder before it is saved as a library source (step 11, Task 22).
 #![forbid(unsafe_code)]
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -64,6 +65,15 @@ fn check_root_with(
         }
     }
     Ok(stored.to_owned())
+}
+
+/// Derives the default display name for a source from the last path component of `stored`.
+#[must_use]
+pub fn default_source_name(stored: &str) -> String {
+    Path::new(stored)
+        .file_name()
+        .and_then(OsStr::to_str)
+        .map_or_else(|| stored.to_owned(), str::to_owned)
 }
 
 #[cfg(test)]

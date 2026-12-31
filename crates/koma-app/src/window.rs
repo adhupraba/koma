@@ -99,7 +99,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let question_bridge = wire_restore(&window, &question_bridge_cell);
     // Nothing takes the updates yet; the interface is connected in a later pull request.
     let online = Arc::new(Online::new());
-    let parts = JobParts::new(&online, context.pictures);
+    let parts = JobParts::new(&online, context.answers, context.pictures);
     let workers = Arc::new(Workers::new(
         Arc::new(Outbox::new(|| {})),
         online,

@@ -44,8 +44,8 @@ impl Changes {
         }
     }
 
-    fn due(self) -> Instant {
-        (self.last + SETTLE).min(self.first + LONGEST_DELAY)
+    fn due(self, settle: Duration) -> Instant {
+        (self.last + settle).min(self.first + LONGEST_DELAY)
     }
 }
 
@@ -62,6 +62,7 @@ pub struct WatchPlan {
     source: SourceId,
     root: PathBuf,
     left_out: BTreeMap<String, VPath>,
+    settle: Duration,
     waiting: Waiting,
 }
 
@@ -69,10 +70,22 @@ impl WatchPlan {
     /// A plan with nothing waiting, for `source` at `root`. Changes in folders that `left_out` leaves out are ignored.
     #[must_use]
     pub fn new(source: SourceId, root: PathBuf, left_out: Vec<SourceFolder>) -> WatchPlan {
+        Self::with_settle(source, root, left_out, SETTLE)
+    }
+
+    /// A plan using a custom quiet time before scanning changed folders (still capped by [`LONGEST_DELAY`]).
+    #[must_use]
+    pub fn with_settle(
+        source: SourceId,
+        root: PathBuf,
+        left_out: Vec<SourceFolder>,
+        settle: Duration,
+    ) -> WatchPlan {
         WatchPlan {
             source,
             root,
             left_out: excluded(source, left_out),
+            settle,
             waiting: Waiting::Folders(BTreeMap::new()),
         }
     }
@@ -186,9 +199,10 @@ impl WatchPlan {
 
     /// What is worth a scan at `now`, which is taken out of the plan.
     pub fn take_due(&mut self, now: Instant) -> Option<WatchAction> {
+        let settle = self.settle;
         match &mut self.waiting {
             Waiting::Whole(whole) => {
-                if whole.due() > now {
+                if whole.due(settle) > now {
                     return None;
                 }
                 self.waiting = Waiting::Folders(BTreeMap::new());
@@ -197,7 +211,7 @@ impl WatchPlan {
             Waiting::Folders(folders) => {
                 let mut due = Vec::new();
                 folders.retain(|_, (path, changes)| {
-                    let waits = changes.due() > now;
+                    let waits = changes.due(settle) > now;
                     if !waits {
                         due.push(path.clone());
                     }
@@ -211,9 +225,10 @@ impl WatchPlan {
     /// When the next scan is due, if anything waits.
     #[must_use]
     pub fn next_due(&self) -> Option<Instant> {
+        let settle = self.settle;
         match &self.waiting {
-            Waiting::Whole(whole) => Some(whole.due()),
-            Waiting::Folders(folders) => folders.values().map(|(_, one)| one.due()).min(),
+            Waiting::Whole(whole) => Some(whole.due(settle)),
+            Waiting::Folders(folders) => folders.values().map(|(_, one)| one.due(settle)).min(),
         }
     }
 }
@@ -652,5 +667,26 @@ mod tests {
         created(&mut plan, "Alpha/a.mkv", at(0));
         created(&mut plan, "Other/a.mkv", at(0));
         assert_eq!(plan.take_due(at(10)), folders(&["Other"]));
+    }
+
+    #[test]
+    fn custom_settle_controls_quiet_time_and_respects_longest_delay() {
+        let at = clock();
+        let short = Duration::from_secs(2);
+        let mut plan = WatchPlan::with_settle(SRC, PathBuf::from("/media"), Vec::new(), short);
+        created(&mut plan, "Films/a.mkv", at(0));
+        assert_eq!(plan.next_due(), Some(at(2)));
+        assert_eq!(plan.take_due(just_before(at(2))), None);
+        assert_eq!(plan.take_due(at(2)), folders(&["Films"]));
+
+        // Even with a settle longer than LONGEST_DELAY, LONGEST_DELAY caps it.
+        let mut capped = WatchPlan::with_settle(
+            SRC,
+            PathBuf::from("/media"),
+            Vec::new(),
+            Duration::from_mins(10),
+        );
+        created(&mut capped, "Films/a.mkv", at(0));
+        assert_eq!(capped.next_due(), Some(at(300)));
     }
 }

@@ -279,7 +279,10 @@ impl Bridge {
                 ui::TabName::Shows => Tab::Shows,
                 ui::TabName::Files => Tab::Files,
             };
-            bridge.update(|shell, now| shell.open_tab(tab, now));
+            bridge.change(|shell, now| {
+                shell.open_tab(tab, now);
+                Some(Event::PageChanged)
+            });
         });
         let bridge = self.clone();
         pages.on_back(move || bridge.change(|shell, now| shell.command(Command::Back, now).1));
@@ -892,6 +895,22 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_settings_metadata(text("settings-metadata"));
     global.set_settings_offline(text("settings-offline"));
     global.set_settings_offline_body(text("settings-offline-body"));
+    show_toast_strings(&global, &text);
+}
+
+fn show_toast_strings(global: &ui::Strings<'_>, text: &dyn Fn(&str) -> SharedString) {
+    global.set_toast_cannot_refresh(text("toast-cannot-refresh"));
+    global.set_toast_library_not_saved(text("toast-library-not-saved"));
+    global.set_toast_cannot_save(text("toast-cannot-save"));
+    global.set_toast_damaged(text("toast-damaged"));
+    global.set_toast_not_watched_unnamed(text("toast-not-watched-unnamed"));
+    global.set_toast_cannot_pick_folder(text("toast-cannot-pick-folder"));
+    global.set_toast_folder_not_unicode(text("toast-folder-not-unicode"));
+    global.set_toast_folder_whole_system(text("toast-folder-whole-system"));
+    global.set_toast_folder_inside_other(text("toast-folder-inside-other"));
+    global.set_toast_folder_contains_other(text("toast-folder-contains-other"));
+    global.set_toast_folder_not_readable(text("toast-folder-not-readable"));
+    global.set_pick_folder_title(text("pick-folder-title"));
 }
 
 /// Fills the confirm sheet with the question of `prompt`.

@@ -156,7 +156,7 @@ fn follow(bridge: &Bridge, event: Event) {
     };
     let toast = |text: &str| bridge.update(|shell, now| shell.show_toast(text, None, now));
     match event {
-        Event::Back | Event::SheetClosed(_) => {}
+        Event::Back | Event::SheetClosed(_) | Event::PageChanged => {}
         Event::Search => page(Route::Search),
         Event::Settings | Event::Shortcuts => page(Route::Settings),
         Event::Library => page(Route::Library),

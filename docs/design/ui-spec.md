@@ -326,6 +326,12 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
   built-in one has a fixed 500 ms delay at the pointer).
 - **Toasts** are glass pills at the bottom centre with a brass check, the outcome in the past tense ("Marked as
   watched") and **Undo** where the action can be undone; they leave after 4 s.
+  Additional source, refresh, and error toasts (**[Call]**):
+  - Removal: "Removed {name}"
+  - Refresh: "No titles to refresh", "Refreshing metadata for {count} title…" / "Refreshing metadata for {count} titles…" (counts films, shows, and episodes, never "films"), or "Can’t refresh metadata right now."
+  - Watch limit: "Koma can’t watch {name} for changes and checks it every hour." (or "Koma can’t watch this folder for changes and checks it every hour.")
+  - Persistence and damage: "Koma couldn’t save that change.", "Koma couldn’t save changes to the library.", "Koma’s library database looks damaged and will be checked at the next start."
+  - Folder picker refusals: "Koma couldn’t open the folder dialog.", "That folder’s path isn’t valid Unicode.", "Koma can’t add the whole system as a source.", "That folder is already inside {name}." (or "another source"), "That folder already contains {name}." (or "another source"), "Koma can’t read that folder."
 
 ## 5. Components
 - **Buttons:** primary (brass fill, ink text, pill), ghost (`surface-control` + hairline), danger (`negative`), small

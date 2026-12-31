@@ -62,15 +62,15 @@ pub struct JobParts {
 }
 
 impl JobParts {
-    /// The parts of the program: FFmpeg, the network client sharing `online`'s switch, built-in keys, and no response
-    /// cache yet (opened in Task 23).
+    /// The parts of the program: FFmpeg, the network client sharing `online`'s switch, built-in keys, and the optional
+    /// response and picture caches.
     #[must_use]
-    pub fn new(online: &Online, pictures: Option<DiskCache>) -> Self {
+    pub fn new(online: &Online, answers: Option<DiskCache>, pictures: Option<DiskCache>) -> Self {
         Self {
             probe: Box::new(FfmpegProbe),
             http: Box::new(NetClient::new(online.flag())),
             keys: ApiKeys::with_built_in(BUILT_IN_TMDB_KEY, BUILT_IN_FANART_PROJECT_KEY),
-            answers: None,
+            answers,
             pictures,
         }
     }

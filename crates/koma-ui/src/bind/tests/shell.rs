@@ -124,7 +124,7 @@ fn a_page_slides_in_over_the_one_before_and_out_again() {
     stage.pass(240);
     stage.settle();
     assert_eq!(stage.page_edges(), [0.0]);
-    assert_eq!(stage.events(), []);
+    assert_eq!(stage.events(), [Event::PageChanged]);
     stage.press(SlintKey::Escape);
     assert_eq!(stage.events(), [Event::Back], "there is no page to close");
 }
@@ -262,6 +262,7 @@ fn with_reduced_motion_pages_are_there_at_once() {
     assert_eq!(stage.page_edges(), [0.0]);
     stage.click("Films");
     assert_eq!(stage.views().len(), 1);
+    assert_eq!(stage.events(), [Event::PageChanged, Event::PageChanged]);
     // The page and the shelf jump.
     stage.press(SlintKey::DownArrow);
     for _ in 0..4 {

@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use koma_core::{SourceFolder, SourceId, VPath};
 use notify::event::ModifyKind;
@@ -16,7 +16,7 @@ use notify::{
     RecursiveMode, Watcher,
 };
 
-use crate::watch_plan::{WatchPlan, is_change};
+use crate::watch_plan::{SETTLE, WatchPlan, is_change};
 
 /// Why starting a [`FolderWatcher`] failed. Variants carry no OS paths (ADR-0028).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -153,9 +153,19 @@ impl WatchInbox {
     /// An empty inbox for `source`, whose folders in `left_out` are not scanned. The root comes with the watcher.
     #[must_use]
     pub fn new(source: SourceId, left_out: Vec<SourceFolder>) -> WatchInbox {
+        Self::with_settle(source, left_out, SETTLE)
+    }
+
+    /// An empty inbox for `source` using a custom quiet time before scanning changed folders.
+    #[must_use]
+    pub fn with_settle(
+        source: SourceId,
+        left_out: Vec<SourceFolder>,
+        settle: Duration,
+    ) -> WatchInbox {
         WatchInbox {
             slots: Mutex::new(Slots {
-                plan: WatchPlan::new(source, PathBuf::new(), left_out),
+                plan: WatchPlan::with_settle(source, PathBuf::new(), left_out, settle),
                 stop: false,
                 look: false,
                 rewatch: false,
@@ -1059,5 +1069,22 @@ mod tests {
 
         let action = poll_planned(&inbox, LIMIT).unwrap();
         assert_eq!(action, WatchAction::ScanFolders(vec![vpath("CloseOnly")]));
+    }
+
+    #[test]
+    fn custom_settle_wakes_wait_promptly() {
+        let inbox = Arc::new(WatchInbox::with_settle(
+            SRC,
+            Vec::new(),
+            Duration::from_millis(30),
+        ));
+        let number = inbox.attach(PathBuf::from("/media"));
+        let start = Instant::now();
+        inbox.deliver(number, created("/media/Films/a.mkv"), start);
+        let work = wait_elsewhere(&inbox, start + LONG)
+            .recv_timeout(LIMIT)
+            .unwrap();
+        assert_eq!(work.scan, folders(&["Films"]));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }
