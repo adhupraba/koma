@@ -1,5 +1,6 @@
-//! Text, progress and menu helpers for the Films and Shows pages (UI spec §2.2). What is shown of a title comes
-//! from its [`Card`] and the Fluent texts; nothing here names a Slint type or reads a clock.
+//! The [`TitlesPage`] state machine and the text, progress and menu helpers for the Films and Shows pages
+//! (UI spec §2.2). What is shown of a title comes from its [`Card`] and the Fluent texts; nothing here names a Slint
+//! type or reads a clock.
 #![forbid(unsafe_code)]
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -570,7 +571,8 @@ struct ListSent {
     show: ShowFilter,
 }
 
-/// The state of one Films or Shows page: its query, request serials, list, cards and focus.
+/// The state of one Films or Shows page: its query, request serials, list, genres, cards, visible span and focus
+/// entries.
 pub struct TitlesPage {
     kind: TitleKind,
     visit: u64,
@@ -587,6 +589,7 @@ pub struct TitlesPage {
     genres_due: bool,
     genres_in_flight: Option<u64>,
     cards: HashMap<ItemId, TitleData>,
+    cards_stale: HashSet<ItemId>,
     cards_order: VecDeque<ItemId>,
     cards_serial: u64,
     cards_in_flight: Option<u64>,
@@ -633,6 +636,7 @@ impl TitlesPage {
             genres_due: false,
             genres_in_flight: None,
             cards: HashMap::new(),
+            cards_stale: HashSet::new(),
             cards_order: VecDeque::new(),
             cards_serial: 0,
             cards_in_flight: None,
@@ -659,20 +663,27 @@ impl TitlesPage {
     }
 
     /// Starts a new visit: all request serials move on and the list and genres are asked for again. The old grid, note
-    /// and cards stay until the answers arrive.
+    /// and cards stay for display until the answers arrive, and the cached cards are read again.
     pub fn visit(&mut self, visit: u64) {
         self.visit = visit;
         self.need_list();
         self.need_genres();
-        self.cards_serial += 1;
-        self.cards_in_flight = None;
-        self.cards_requested.clear();
+        self.stale_cards();
     }
 
-    /// Asks for the list and genres again in the same visit, keeping the old grid until the answers arrive.
+    /// Asks for the list, genres and cached cards again in the same visit, keeping the old grid for display until the
+    /// answers arrive.
     pub fn refresh(&mut self) {
         self.need_list();
         self.need_genres();
+        self.stale_cards();
+    }
+
+    fn stale_cards(&mut self) {
+        self.cards_stale.extend(self.cards.keys().copied());
+        self.cards_serial += 1;
+        self.cards_in_flight = None;
+        self.cards_requested.clear();
     }
 
     fn need_list(&mut self) {
@@ -751,13 +762,13 @@ impl TitlesPage {
         listed.ids[start..end]
             .iter()
             .copied()
-            .filter(|id| !self.cards.contains_key(id))
+            .filter(|id| self.cards_stale.contains(id) || !self.cards.contains_key(id))
             .collect()
     }
 
-    /// A list answer. One for another visit or serial is dropped.
+    /// A list answer. One for another visit, serial or kind is dropped.
     pub fn list(&mut self, data: TitlesListData) -> bool {
-        if data.visit != self.visit {
+        if data.kind != self.kind || data.visit != self.visit {
             return false;
         }
         let sent = match self.list_in_flight.take() {
@@ -780,12 +791,16 @@ impl TitlesPage {
         let keep: HashSet<ItemId> = ids.iter().copied().collect();
         self.cards.retain(|id, _| keep.contains(id));
         self.cards_order.retain(|id| keep.contains(id));
+        self.cards_stale.retain(|id| keep.contains(id));
     }
 
-    /// A genres answer. One for another visit or serial is dropped. If the chosen genre is no longer there, it is
-    /// cleared and a new list is needed.
+    /// A genres answer. One for another visit, serial or kind is dropped. If the chosen genre is no longer there, it
+    /// is cleared and a new list is needed.
     pub fn genres(&mut self, data: TitlesGenresData) -> bool {
-        if data.visit != self.visit || self.genres_in_flight != Some(data.request) {
+        if data.kind != self.kind
+            || data.visit != self.visit
+            || self.genres_in_flight != Some(data.request)
+        {
             return false;
         }
         self.genres_in_flight = None;
@@ -803,10 +818,10 @@ impl TitlesPage {
         true
     }
 
-    /// A cards answer. One for another serial is dropped. The cards are merged into the bounded LRU cache, never
-    /// dropping a title in the current span.
+    /// A cards answer. One for another serial or kind is dropped. The cards are merged into the bounded LRU cache,
+    /// never dropping a title in the current span, and replace any stale copies.
     pub fn cards(&mut self, data: TitlesCardsData) -> bool {
-        if self.cards_in_flight != Some(data.request) {
+        if data.kind != self.kind || self.cards_in_flight != Some(data.request) {
             return false;
         }
         self.cards_in_flight = None;
@@ -821,6 +836,7 @@ impl TitlesPage {
     fn insert_card(&mut self, data: TitleData, protect: &[ItemId]) {
         let id = data.card.id;
         self.cards.insert(id, data);
+        self.cards_stale.remove(&id);
         self.touch_card(id);
         while self.cards.len() > CARD_CACHE {
             let Some(position) = self.cards_order.iter().position(|id| !protect.contains(id))
@@ -830,6 +846,7 @@ impl TitlesPage {
             let evicted = self.cards_order[position];
             let _ = self.cards_order.remove(position);
             self.cards.remove(&evicted);
+            self.cards_stale.remove(&evicted);
         }
     }
 
@@ -848,10 +865,6 @@ impl TitlesPage {
             None => Vec::new(),
         };
         let changed = (start, end) != self.span || items != self.visible_ids;
-        if changed {
-            self.cards_in_flight = None;
-            self.cards_requested.clear();
-        }
         self.span = (start, end);
         self.visible_ids.clone_from(&items);
         for id in &items {

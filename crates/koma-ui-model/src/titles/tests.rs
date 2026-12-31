@@ -852,6 +852,10 @@ fn fresh_page_is_loading_and_asks_list_and_genres_once() {
         format!("{view:?}"),
         "TitlesView { grid: true, total: 0, cells: 0, has_note: true, .. }"
     );
+    assert_eq!(
+        format!("{page:?}"),
+        "TitlesPage { kind: Film, visit: 7, mode: Grid, order: Added, show: All, has_genre: false, ids: None, genres: 0, cards: 0, span: (0, 0), .. }"
+    );
 }
 
 #[test]
@@ -961,49 +965,69 @@ fn visit_refresh_and_new_needs_drop_stale_answers() {
 fn visit_keeps_old_grid_and_prunes_cards_until_new_list() {
     let strings = Strings::english();
     let mut page = TitlesPage::new(TitleKind::Film, 1);
-    assert!(take_list(&mut page, &[10, 20]));
-    let card10 = title_data(rich_film(10, "First", Some("key-a")), Some([1, 2, 3]));
-    let card20 = title_data(rich_film(20, "Second", Some("key-b")), Some([4, 5, 6]));
+    assert!(take_list(&mut page, &[30, 10]));
+    let card30 = title_data(rich_film(30, "Zed", Some("key-a")), Some([1, 2, 3]));
+    let card10 = title_data(rich_film(10, "Alpha", Some("key-b")), Some([4, 5, 6]));
     let change = page.visible(0, 2);
     let request = change.cards.expect("card request");
+    assert_eq!(request.ids, vec![ItemId(30), ItemId(10)]);
     assert!(page.cards(cards_data(
         request.request,
         TitleKind::Film,
-        vec![card10, card20]
+        vec![card10, card30]
     )));
     let (view, _) = page.show(&strings, None);
     assert_eq!(view.total, 2);
     assert_eq!(view.count, "2 films");
-    assert_eq!(view.cells[0].title, "First");
-    assert_eq!(view.cells[1].title, "Second");
+    assert_eq!(view.cells[0].title, "Zed");
+    assert_eq!(view.cells[1].title, "Alpha");
 
     page.visit(9);
     assert_eq!(page.visit_number(), 9);
     let (view, _) = page.show(&strings, None);
     assert_eq!(view.total, 2);
     assert_eq!(view.count, "2 films");
-    assert_eq!(view.cells[0].title, "First");
-    assert_eq!(view.cells[1].title, "Second");
+    assert_eq!(view.cells[0].title, "Zed");
+    assert_eq!(view.cells[1].title, "Alpha");
+    assert!(view.cells[0].loaded);
+    assert!(view.cells[1].loaded);
     assert!(view.note.is_none());
-    assert!(!page.list(list_data(1, 1, TitleKind::Film, &[10, 20])));
+    assert!(!page.list(list_data(1, 1, TitleKind::Film, &[30, 10])));
     assert!(!page.genres(genres_data(1, 1, TitleKind::Film, &["Drama"])));
 
     let list = page.needs_list().expect("list after visit");
     let genres = page.needs_genres().expect("genres after visit");
-    assert!(page.list(list_data(9, list.request, TitleKind::Film, &[10, 30])));
+    assert!(page.list(list_data(9, list.request, TitleKind::Film, &[30, 40])));
     assert!(page.genres(genres_data(9, genres.request, TitleKind::Film, &["Drama"])));
     let (view, _) = page.show(&strings, None);
     assert_eq!(view.total, 2);
-    assert_eq!(view.cells[0].title, "First");
+    assert_eq!(view.cells[0].title, "Zed");
+    assert!(view.cells[0].loaded);
     assert!(!view.cells[1].loaded);
     assert!(format!("{page:?}").contains("cards: 1"));
     let change = page.visible(0, 2);
     assert!(change.changed);
-    assert_eq!(change.items, vec![ItemId(10), ItemId(30)]);
-    let request = change.cards.expect("missing card request");
-    assert_eq!(request.ids, vec![ItemId(30)]);
-    let card30 = title_data(rich_film(30, "Third", None), None);
-    assert!(page.cards(cards_data(request.request, TitleKind::Film, vec![card30])));
+    assert_eq!(change.items, vec![ItemId(30), ItemId(40)]);
+    let request = change.cards.expect("stale and missing card request");
+    assert_eq!(request.ids, vec![ItemId(30), ItemId(40)]);
+    let card30 = title_data(rich_film(30, "Zed renewed", Some("key-c")), None);
+    let card40 = title_data(rich_film(40, "Beta", None), None);
+    assert!(page.cards(cards_data(
+        request.request,
+        TitleKind::Film,
+        vec![card40, card30]
+    )));
+    let (view, _) = page.show(&strings, None);
+    assert_eq!(view.cells[0].title, "Zed renewed");
+    assert_eq!(view.cells[1].title, "Beta");
+    assert_eq!(
+        view.cells[0].picture,
+        Some(PictureRequest {
+            key: "key-c".to_owned(),
+            item: ItemId(30),
+            size: PictureSize::Grid,
+        })
+    );
     assert!(format!("{page:?}").contains("cards: 2"));
 }
 
@@ -1011,36 +1035,36 @@ fn visit_keeps_old_grid_and_prunes_cards_until_new_list() {
 fn sort_filter_and_genre_changes_keep_the_old_grid() {
     let strings = Strings::english();
     let mut page = TitlesPage::new(TitleKind::Film, 1);
-    assert!(take_list(&mut page, &[10, 20]));
+    assert!(take_list(&mut page, &[30, 10]));
     assert!(take_genres(&mut page, &["Western", "Drama"]));
     let cards = vec![
-        title_data(rich_film(10, "First", None), None),
-        title_data(rich_film(20, "Second", None), None),
+        title_data(rich_film(30, "Zed", None), None),
+        title_data(rich_film(10, "Alpha", None), None),
     ];
     let request = page.visible(0, 2).cards.expect("cards");
     assert!(page.cards(cards_data(request.request, TitleKind::Film, cards)));
     let (view, _) = page.show(&strings, None);
     assert_eq!(view.count, "2 films");
     assert_eq!(view.sort_label, "Recently added");
-    assert_eq!(view.cells[0].title, "First");
+    assert_eq!(view.cells[0].title, "Zed");
 
     assert!(page.apply(TitlesChoice::Order(TitleOrder::Title)));
     let (view, _) = page.show(&strings, None);
     assert_eq!(view.count, "2 films");
     assert_eq!(view.sort_label, "Title");
-    assert_eq!(view.cells[0].title, "First");
+    assert_eq!(view.cells[0].title, "Zed");
     let request = page.needs_list().expect("ordered list request");
     assert_eq!(request.query.order, TitleOrder::Title);
-    assert!(page.list(list_data(1, request.request, TitleKind::Film, &[20, 10])));
+    assert!(page.list(list_data(1, request.request, TitleKind::Film, &[10, 30])));
     let (view, _) = page.show(&strings, None);
-    assert_eq!(view.cells[0].title, "Second");
-    assert_eq!(view.cells[1].title, "First");
+    assert_eq!(view.cells[0].title, "Alpha");
+    assert_eq!(view.cells[1].title, "Zed");
 
     assert!(page.apply(TitlesChoice::Show(ShowFilter::Unwatched)));
     let (view, _) = page.show(&strings, None);
     assert_eq!(view.count, "2 films");
     assert_eq!(view.sort_label, "Title, Unwatched");
-    assert_eq!(view.cells[0].title, "Second");
+    assert_eq!(view.cells[0].title, "Alpha");
     let request = page.needs_list().expect("filtered list request");
     assert_eq!(request.query.progress, Some(Progress::Unwatched));
     assert!(page.list(list_data(1, request.request, TitleKind::Film, &[])));
@@ -1181,6 +1205,15 @@ fn clear_filters_keeps_order_and_focus_moves_to_sort() {
     let (view, moved) = page.show(&strings, Some("clear-filters"));
     assert_eq!(view.sort_label, "Title");
     assert_eq!(view.count, "0 films, western, in progress");
+    assert_eq!(
+        view.note,
+        Some(Note {
+            title: "No matches".to_owned(),
+            body: "No films match these filters.".to_owned(),
+            clear_filters: true,
+            add_files: false,
+        })
+    );
     assert_eq!(moved, None);
     let request = page.needs_list().expect("cleared list request");
     assert_eq!(request.query.order, TitleOrder::Title);
@@ -1295,29 +1328,29 @@ fn visible_clamps_requests_missing_only_and_supersedes() {
     );
     assert!(page.visible_items().is_empty());
     assert!(page.needs_cards().is_none());
-    assert!(take_list(&mut page, &[10, 20, 30]));
+    assert!(take_list(&mut page, &[30, 10, 20]));
     let first = page.visible(0, 99);
     assert!(first.changed);
-    assert_eq!(first.items, vec![ItemId(10), ItemId(20), ItemId(30)]);
+    assert_eq!(first.items, vec![ItemId(30), ItemId(10), ItemId(20)]);
     let request = first.cards.expect("first card request");
     assert_eq!(
         request,
         CardsRequest {
             request: 1,
             kind: TitleKind::Film,
-            ids: vec![ItemId(10), ItemId(20), ItemId(30)],
+            ids: vec![ItemId(30), ItemId(10), ItemId(20)],
         }
     );
     let repeated = page.visible(0, 99);
     assert!(!repeated.changed);
     assert_eq!(repeated.cards, None);
     assert!(page.needs_cards().is_none());
-    let card20 = title_data(rich_film(20, "Middle", None), None);
-    assert!(page.cards(cards_data(request.request, TitleKind::Film, vec![card20])));
+    let card10 = title_data(rich_film(10, "Alpha", None), None);
+    assert!(page.cards(cards_data(request.request, TitleKind::Film, vec![card10])));
     let covered = page.visible(1, 2);
     assert!(covered.changed);
     assert_eq!(covered.cards, None);
-    assert_eq!(covered.items, vec![ItemId(20)]);
+    assert_eq!(covered.items, vec![ItemId(10)]);
     let partial = page.visible(0, 3);
     assert!(partial.changed);
     assert_eq!(
@@ -1325,7 +1358,7 @@ fn visible_clamps_requests_missing_only_and_supersedes() {
         Some(CardsRequest {
             request: 2,
             kind: TitleKind::Film,
-            ids: vec![ItemId(10), ItemId(30)],
+            ids: vec![ItemId(30), ItemId(20)],
         })
     );
     let moved = page.visible(2, 3);
@@ -1335,13 +1368,13 @@ fn visible_clamps_requests_missing_only_and_supersedes() {
         Some(CardsRequest {
             request: 3,
             kind: TitleKind::Film,
-            ids: vec![ItemId(30)],
+            ids: vec![ItemId(20)],
         })
     );
     assert!(!page.cards(cards_data(
         2,
         TitleKind::Film,
-        vec![title_data(rich_film(10, "First", None), None)]
+        vec![title_data(rich_film(30, "Zed", None), None)]
     )));
     assert!(page.cards(cards_data(3, TitleKind::Film, Vec::new())));
     let clamped = page.visible(1, 0);
@@ -1424,13 +1457,334 @@ fn cards_wrong_serial_keeps_the_waiting_request() {
 }
 
 #[test]
+fn wrong_kind_answers_are_rejected_without_consuming_the_request() {
+    let mut page = TitlesPage::new(TitleKind::Film, 3);
+    let list = page.needs_list().expect("list request");
+    assert!(!page.list(list_data(3, list.request, TitleKind::Show, &[30])));
+    assert!(page.list(list_data(3, list.request, TitleKind::Film, &[30])));
+    let genres = page.needs_genres().expect("genres request");
+    assert!(!page.genres(genres_data(
+        3,
+        genres.request,
+        TitleKind::Show,
+        &["Western"]
+    )));
+    assert!(page.genres(genres_data(
+        3,
+        genres.request,
+        TitleKind::Film,
+        &["Western"]
+    )));
+    let request = page.visible(0, 1).cards.expect("cards request");
+    let card = title_data(rich_film(30, "Zed", None), None);
+    assert!(!page.cards(cards_data(
+        request.request,
+        TitleKind::Show,
+        vec![card.clone()]
+    )));
+    assert!(page.cards(cards_data(request.request, TitleKind::Film, vec![card])));
+    let (view, _) = page.show(&Strings::english(), None);
+    assert_eq!(view.cells[0].title, "Zed");
+}
+
+#[test]
+fn refresh_marks_cached_cards_stale_and_rereads_changes() {
+    let strings = Strings::english();
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[30, 10]));
+    let request = page.visible(0, 2).cards.expect("first cards request");
+    let old30 = title_data(rich_film(30, "Zed", Some("poster-a")), Some([1, 2, 3]));
+    let old10 = title_data(rich_film(10, "Alpha", Some("poster-b")), None);
+    assert!(page.cards(cards_data(
+        request.request,
+        TitleKind::Film,
+        vec![old10, old30]
+    )));
+    page.refresh();
+    let genres = page.needs_genres().expect("refreshed genres");
+    assert!(page.genres(genres_data(1, genres.request, TitleKind::Film, &["Drama"])));
+    let list = page.needs_list().expect("refreshed list");
+    assert!(page.list(list_data(1, list.request, TitleKind::Film, &[30, 10])));
+    let (view, _) = page.show(&strings, None);
+    assert_eq!(view.cells[0].title, "Zed");
+    assert!(view.cells[0].loaded);
+    assert_eq!(view.cells[1].title, "Alpha");
+    assert!(view.cells[1].loaded);
+
+    let reread = page.visible(0, 2);
+    assert!(!reread.changed);
+    let reread = reread.cards.expect("stale cards requested again");
+    assert_eq!(reread.ids, vec![ItemId(30), ItemId(10)]);
+    assert!(reread.request > request.request);
+    let (view, _) = page.show(&strings, None);
+    assert_eq!(view.cells[0].title, "Zed");
+    assert!(view.cells[0].loaded);
+
+    let mut updated30 = rich_film(30, "Zed renewed", Some("poster-new"));
+    updated30.progress = Progress::Watched;
+    let new30 = title_data(updated30, Some([7, 8, 9]));
+    let new10 = title_data(rich_film(10, "Alpha changed", Some("poster-b2")), None);
+    assert!(page.cards(cards_data(
+        reread.request,
+        TitleKind::Film,
+        vec![new30, new10]
+    )));
+    let (view, _) = page.show(&strings, None);
+    assert_eq!(view.cells[0].title, "Zed renewed");
+    assert_eq!(view.cells[0].state, TitleState::Watched);
+    assert_eq!(
+        view.cells[0]
+            .picture
+            .as_ref()
+            .map(|picture| picture.key.as_str()),
+        Some("poster-new")
+    );
+    assert_eq!(view.cells[1].title, "Alpha changed");
+    assert!(view.cells[1].loaded);
+    assert_eq!(page.wanted()[0].key, "poster-new");
+    assert!(page.needs_cards().is_none());
+}
+
+#[test]
+fn refresh_drops_in_flight_card_request() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[30, 10]));
+    let old = page.visible(0, 2).cards.expect("first cards request");
+    page.refresh();
+    let answer = || vec![title_data(rich_film(30, "Zed", None), None)];
+    assert!(!page.cards(cards_data(old.request, TitleKind::Film, answer())));
+    let list = page.needs_list().expect("refreshed list");
+    let genres = page.needs_genres().expect("refreshed genres");
+    assert!(page.list(list_data(1, list.request, TitleKind::Film, &[30, 10])));
+    assert!(page.genres(genres_data(1, genres.request, TitleKind::Film, &["Drama"])));
+    assert!(!page.cards(cards_data(old.request, TitleKind::Film, answer())));
+    let fresh = page.visible(0, 2).cards.expect("fresh cards request");
+    assert_eq!(fresh.ids, vec![ItemId(30), ItemId(10)]);
+    assert_eq!(fresh.request, old.request + 2);
+    assert!(page.cards(cards_data(fresh.request, TitleKind::Film, answer())));
+    let (view, _) = page.show(&Strings::english(), None);
+    assert_eq!(view.cells[0].title, "Zed");
+    assert!(view.cells[0].loaded);
+}
+
+#[test]
+fn genres_clearing_missing_genre_supersedes_in_flight_list() {
+    let strings = Strings::english();
+    let mut page = TitlesPage::new(TitleKind::Show, 4);
+    assert!(take_genres(&mut page, &["Western", "Drama"]));
+    assert!(page.apply(TitlesChoice::Genre(Some("Western".to_owned()))));
+    page.visit(5);
+    let old_list = page.needs_list().expect("list request");
+    assert_eq!(old_list.query.genre.as_deref(), Some("Western"));
+    let genres = page.needs_genres().expect("genres request");
+    assert!(page.genres(genres_data(
+        5,
+        genres.request,
+        TitleKind::Show,
+        &["Drama", "Comedy"]
+    )));
+    assert!(!page.list(list_data(5, old_list.request, TitleKind::Show, &[7])));
+    let next = page.needs_list().expect("list after genre cleared");
+    assert_eq!(next.query.genre, None);
+    assert!(next.request > old_list.request);
+    let (view, _) = page.show(&strings, None);
+    assert_eq!(view.sort_label, "Recently added");
+    assert!(page.list(list_data(5, next.request, TitleKind::Show, &[7])));
+    let (view, _) = page.show(&strings, None);
+    assert_eq!(view.count, "1 show");
+}
+
+#[test]
+fn clear_filters_keeps_no_matches_note_until_new_list() {
+    let strings = Strings::english();
+    let mut page = TitlesPage::new(TitleKind::Film, 2);
+    assert!(take_genres(&mut page, &["Western"]));
+    assert!(page.apply(TitlesChoice::Show(ShowFilter::InProgress)));
+    assert!(page.apply(TitlesChoice::Genre(Some("Western".to_owned()))));
+    assert!(take_list(&mut page, &[]));
+    let (view, _) = page.show(&strings, None);
+    assert_eq!(
+        view.note.as_ref().map(|note| note.title.as_str()),
+        Some("No matches")
+    );
+    page.clear_filters();
+    let (view, moved) = page.show(&strings, Some("clear-filters"));
+    assert_eq!(view.sort_label, "Recently added");
+    assert_eq!(view.count, "0 films, western, in progress");
+    assert_eq!(
+        view.note,
+        Some(Note {
+            title: "No matches".to_owned(),
+            body: "No films match these filters.".to_owned(),
+            clear_filters: true,
+            add_files: false,
+        })
+    );
+    assert_eq!(moved, None);
+    let request = page.needs_list().expect("cleared list request");
+    assert!(page.list(list_data(2, request.request, TitleKind::Film, &[])));
+    let (view, moved) = page.show(&strings, Some("clear-filters"));
+    assert_eq!(view.count, "0 films");
+    assert_eq!(
+        view.note,
+        Some(Note {
+            title: "No films yet".to_owned(),
+            body: "Add a folder. Koma finds the films and shows in it and brings their artwork and details here."
+                .to_owned(),
+            clear_filters: false,
+            add_files: true,
+        })
+    );
+    assert_eq!(moved, Some(("clear-filters".to_owned(), "sort".to_owned())));
+}
+
+#[test]
+fn visible_preserves_in_flight_cards_when_missing_set_is_unchanged() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[30, 10, 40, 20]));
+    let first = page.visible(0, 1).cards.expect("first cards request");
+    assert_eq!(first.ids, vec![ItemId(30)]);
+    assert!(page.cards(cards_data(
+        first.request,
+        TitleKind::Film,
+        vec![
+            title_data(rich_film(30, "Zed", None), None),
+            title_data(rich_film(40, "Beta", None), None),
+        ]
+    )));
+    let waiting = page.visible(1, 3).cards.expect("waiting cards request");
+    assert_eq!(waiting.ids, vec![ItemId(10)]);
+    let narrower = page.visible(1, 2);
+    assert!(narrower.changed);
+    assert_eq!(narrower.items, vec![ItemId(10)]);
+    assert_eq!(narrower.cards, None);
+    let wider = page.visible(1, 3);
+    assert!(wider.changed);
+    assert_eq!(wider.cards, None);
+    assert!(page.needs_cards().is_none());
+    assert!(page.cards(cards_data(
+        waiting.request,
+        TitleKind::Film,
+        vec![title_data(rich_film(10, "Alpha", None), None)]
+    )));
+    let (view, _) = page.show(&Strings::english(), None);
+    assert_eq!(view.cells[0].title, "Alpha");
+    assert_eq!(view.cells[1].title, "Beta");
+}
+
+#[test]
+fn visible_clears_in_flight_cards_when_new_range_has_no_missing_cards() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[30, 10, 40]));
+    let first = page.visible(0, 1).cards.expect("first cards request");
+    assert!(page.cards(cards_data(
+        first.request,
+        TitleKind::Film,
+        vec![title_data(rich_film(30, "Zed", None), None)]
+    )));
+    let waiting = page.visible(1, 2).cards.expect("waiting cards request");
+    assert_eq!(waiting.ids, vec![ItemId(10)]);
+    let covered = page.visible(0, 1);
+    assert!(covered.changed);
+    assert_eq!(covered.items, vec![ItemId(30)]);
+    assert_eq!(covered.cards, None);
+    assert!(!page.cards(cards_data(
+        waiting.request,
+        TitleKind::Film,
+        vec![title_data(rich_film(10, "Alpha", None), None)]
+    )));
+    let renewed = page.visible(1, 2).cards.expect("renewed cards request");
+    assert_eq!(renewed.ids, vec![ItemId(10)]);
+    assert!(renewed.request > waiting.request);
+    assert!(page.cards(cards_data(
+        renewed.request,
+        TitleKind::Film,
+        vec![title_data(rich_film(10, "Alpha", None), None)]
+    )));
+    let (view, _) = page.show(&Strings::english(), None);
+    assert_eq!(view.cells[0].title, "Alpha");
+}
+
+#[test]
+fn cards_response_replaces_cached_card_and_touches_recency() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    let ids: Vec<i64> = (1..=513).collect();
+    assert!(take_list(&mut page, &ids));
+    let first = page.visible(0, 1).cards.expect("first cards request");
+    let cards: Vec<TitleData> = (1..=512)
+        .map(|id| title_data(rich_film(id, &format!("Title {id}"), None), None))
+        .collect();
+    assert!(page.cards(cards_data(first.request, TitleKind::Film, cards)));
+    assert!(format!("{page:?}").contains("cards: 512"));
+    let next = page.visible(512, 513).cards.expect("last cards request");
+    assert_eq!(next.ids, vec![ItemId(513)]);
+    let replacement = title_data(rich_film(1, "Replaced", Some("new-key")), Some([7, 8, 9]));
+    let last = title_data(rich_film(513, "Last", None), None);
+    assert!(page.cards(cards_data(
+        next.request,
+        TitleKind::Film,
+        vec![replacement, last]
+    )));
+    assert!(format!("{page:?}").contains("cards: 512"));
+    let evicted = page.visible(1, 2);
+    assert!(evicted.changed);
+    assert_eq!(
+        evicted.cards.expect("untouched card 2 evicted").ids,
+        vec![ItemId(2)]
+    );
+    let replaced = page.visible(0, 1);
+    assert!(replaced.changed);
+    assert_eq!(replaced.items, vec![ItemId(1)]);
+    assert_eq!(replaced.cards, None);
+    let (view, _) = page.show(&Strings::english(), None);
+    assert_eq!(view.cells[0].title, "Replaced");
+    assert_eq!(view.cells[0].placeholder, Some([7, 8, 9]));
+    assert_eq!(page.wanted()[0].key, "new-key");
+}
+
+#[test]
+fn cards_response_evicts_multiple_entries_beyond_cap() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    let ids: Vec<i64> = (1..=515).collect();
+    assert!(take_list(&mut page, &ids));
+    let first = page.visible(0, 1).cards.expect("first cards request");
+    let cards: Vec<TitleData> = (1..=512)
+        .map(|id| title_data(rich_film(id, &format!("Title {id}"), None), None))
+        .collect();
+    assert!(page.cards(cards_data(first.request, TitleKind::Film, cards)));
+    let next = page.visible(512, 513).cards.expect("next cards request");
+    assert_eq!(next.ids, vec![ItemId(513)]);
+    let batch = vec![
+        title_data(rich_film(513, "Alpha", None), None),
+        title_data(rich_film(514, "Beta", None), None),
+        title_data(rich_film(515, "Gamma", None), None),
+    ];
+    assert!(page.cards(cards_data(next.request, TitleKind::Film, batch)));
+    assert!(format!("{page:?}").contains("cards: 512"));
+    for (first, last, id) in [(0, 1, 1), (1, 2, 2), (2, 3, 3)] {
+        assert_eq!(
+            page.visible(first, last)
+                .cards
+                .expect("oldest card evicted")
+                .ids,
+            vec![ItemId(id)]
+        );
+    }
+    let kept = page.visible(3, 4);
+    assert!(kept.changed);
+    assert_eq!(kept.cards, None);
+    let (view, _) = page.show(&Strings::english(), None);
+    assert_eq!(view.cells[0].title, "Title 4");
+}
+
+#[test]
 fn wanted_keeps_order_and_shared_picture_keys() {
     let mut page = TitlesPage::new(TitleKind::Film, 1);
-    assert!(take_list(&mut page, &[10, 20, 30]));
+    assert!(take_list(&mut page, &[30, 10, 20]));
     let request = page.visible(0, 3).cards.expect("card request");
-    let shared_a = title_data(rich_film(10, "First", Some("shared-key")), Some([1, 2, 3]));
-    let shared_b = title_data(rich_film(30, "Third", Some("shared-key")), None);
-    let no_poster = title_data(rich_film(20, "Second", None), None);
+    let shared_a = title_data(rich_film(30, "Zed", Some("shared-key")), Some([1, 2, 3]));
+    let shared_b = title_data(rich_film(10, "Alpha", Some("shared-key")), None);
+    let no_poster = title_data(rich_film(20, "Mid", None), None);
     let off_span = title_data(rich_film(40, "Outside", Some("other-key")), None);
     assert!(page.cards(cards_data(
         request.request,
@@ -1442,12 +1796,12 @@ fn wanted_keeps_order_and_shared_picture_keys() {
         vec![
             PictureRequest {
                 key: "shared-key".to_owned(),
-                item: ItemId(10),
+                item: ItemId(30),
                 size: PictureSize::Grid,
             },
             PictureRequest {
                 key: "shared-key".to_owned(),
-                item: ItemId(30),
+                item: ItemId(10),
                 size: PictureSize::Grid,
             },
         ]
@@ -1458,28 +1812,28 @@ fn wanted_keeps_order_and_shared_picture_keys() {
         vec![
             PictureRequest {
                 key: "shared-key".to_owned(),
-                item: ItemId(10),
+                item: ItemId(30),
                 size: PictureSize::Row,
             },
             PictureRequest {
                 key: "shared-key".to_owned(),
-                item: ItemId(30),
+                item: ItemId(10),
                 size: PictureSize::Row,
             },
         ]
     );
-    let empty_span = page.visible(1, 2);
+    let empty_span = page.visible(2, 3);
     assert_eq!(empty_span.cards, None);
     assert!(page.wanted().is_empty());
 
     let mut partial = TitlesPage::new(TitleKind::Film, 2);
-    assert!(take_list(&mut partial, &[10, 20]));
+    assert!(take_list(&mut partial, &[30, 10]));
     let request = partial.visible(0, 2).cards.expect("cards");
-    let loaded = title_data(rich_film(10, "Loaded", Some("loaded-key")), None);
+    let loaded = title_data(rich_film(30, "Loaded", Some("loaded-key")), None);
     assert!(partial.cards(cards_data(request.request, TitleKind::Film, vec![loaded])));
     let requests = partial.wanted();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].item, ItemId(10));
+    assert_eq!(requests[0].item, ItemId(30));
     assert_eq!(requests[0].key, "loaded-key");
 }
 
@@ -1487,12 +1841,12 @@ fn wanted_keeps_order_and_shared_picture_keys() {
 fn cells_show_loaded_fields_and_unloaded_defaults() {
     let strings = Strings::english();
     let mut page = TitlesPage::new(TitleKind::Film, 1);
-    assert!(take_list(&mut page, &[10, 20, 30]));
-    let mut watched = rich_film(20, "Secret title", Some("poster-key"));
+    assert!(take_list(&mut page, &[30, 10, 20]));
+    let mut watched = rich_film(10, "Secret title", Some("poster-key"));
     watched.progress = Progress::Watched;
     let data = title_data(watched, Some([9, 8, 7]));
     let request = page.visible(1, 3).cards.expect("card request");
-    assert_eq!(request.ids, vec![ItemId(20), ItemId(30)]);
+    assert_eq!(request.ids, vec![ItemId(10), ItemId(20)]);
     assert!(page.cards(cards_data(request.request, TitleKind::Film, vec![data])));
     let (view, _) = page.show(&strings, None);
     assert_eq!(view.total, 3);
@@ -1511,7 +1865,7 @@ fn cells_show_loaded_fields_and_unloaded_defaults() {
         loaded.picture,
         Some(PictureRequest {
             key: "poster-key".to_owned(),
-            item: ItemId(20),
+            item: ItemId(10),
             size: PictureSize::Grid,
         })
     );
@@ -1551,7 +1905,7 @@ fn cells_show_loaded_fields_and_unloaded_defaults() {
         loaded.picture,
         Some(PictureRequest {
             key: "poster-key".to_owned(),
-            item: ItemId(20),
+            item: ItemId(10),
             size: PictureSize::Row,
         })
     );
