@@ -1,0 +1,245 @@
+// The Films and Shows pages (UI spec §2.2).
+import { Button, ButtonKind, RoundButton, RoundKind } from "../components/button.slint";
+import { Label } from "../components/label.slint";
+import { LinkButton } from "../components/link.slint";
+import { PosterCard } from "../components/poster-card.slint";
+import { SortButton } from "../components/sort-button.slint";
+import { TitleListRow, TitleListState } from "../components/title-row.slint";
+import { Span } from "../shell/bridge.slint";
+import { Grid, Rows } from "../shell/list.slint";
+import { Strings } from "../strings.slint";
+import { Icons, Palette, Size, Space, Type } from "../theme/theme.slint";
+import { TitleCardCell, TitleKindUi, TitleStateUi, TitlesBridge, TitlesState } from "bridge.slint";
+
+// The grid and the list lie in conditionals, so they report their span from inside, at the start and whenever it moves.
+component TitlesGrid inherits Grid {
+    callback span-moved(first: int, end: int);
+    property <Span> seen: root.span;
+    init => {
+        root.span-moved(root.seen.first, root.seen.end);
+    }
+    changed seen => {
+        root.span-moved(root.seen.first, root.seen.end);
+    }
+}
+
+component TitlesRows inherits Rows {
+    callback span-moved(first: int, end: int);
+    property <Span> seen: root.span;
+    init => {
+        root.span-moved(root.seen.first, root.seen.end);
+    }
+    changed seen => {
+        root.span-moved(root.seen.first, root.seen.end);
+    }
+}
+
+export component TitlesScreen inherits VerticalLayout {
+    in property <int> scope;
+    // The height of the page.
+    in property <length> viewport;
+    // Whether this is the Films page rather than Shows.
+    in property <bool> films;
+    in property <TitlesState> state;
+
+    property <TitleKindUi> kind: root.films ? TitleKindUi.films : TitleKindUi.shows;
+
+    alignment: start;
+    padding-bottom: Space.page-bottom;
+
+    HorizontalLayout {
+        padding-top: Space.page-top;
+        padding-left: Space.page-inset;
+        padding-right: Space.page-inset;
+        spacing: Space.head-gap;
+        Label {
+            style: Type.page-title;
+            text: root.films ? Strings.tab-films.to-uppercase() : Strings.tab-shows.to-uppercase();
+            color: Palette.text-primary;
+        }
+        if root.state.count != "": VerticalLayout {
+            alignment: end;
+            padding-bottom: Space.card-gap;
+            Label {
+                style: Type.meta;
+                text: root.state.count;
+                color: Palette.text-secondary;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: Space.tools-bottom;
+            HorizontalLayout {
+                alignment: center;
+                spacing: Space.card-gap;
+                sort := SortButton {
+                    scope: root.scope;
+                    node: "sort";
+                    text: root.state.sort-label;
+                    description: Strings.sort-description;
+                    clicked => {
+                        TitlesBridge.open-sort(root.scope, root.kind, {
+                            x: sort.absolute-position.x,
+                            y: sort.absolute-position.y,
+                            width: sort.width,
+                            height: sort.height,
+                        });
+                    }
+                }
+                RoundButton {
+                    kind: RoundKind.detail;
+                    scope: root.scope;
+                    node: "grid-view";
+                    label: Strings.view-grid;
+                    icon: Icons.squares-four;
+                    lit: root.state.grid;
+                    checkable: true;
+                    clicked => {
+                        TitlesBridge.chosen(root.scope, root.kind, self.node);
+                    }
+                }
+                RoundButton {
+                    kind: RoundKind.detail;
+                    scope: root.scope;
+                    node: "list-view";
+                    label: Strings.view-list;
+                    icon: Icons.list;
+                    lit: !root.state.grid;
+                    checkable: true;
+                    clicked => {
+                        TitlesBridge.chosen(root.scope, root.kind, self.node);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.state.note: VerticalLayout {
+        padding-top: Space.note-top;
+        padding-left: Space.page-inset;
+        padding-right: Space.page-inset;
+        if root.state.note-title != "": VerticalLayout {
+            padding-bottom: Space.status-gap;
+            Label {
+                min-height: Space.note-title-height;
+                style: Type.section;
+                text: root.state.note-title;
+                color: Palette.text-primary;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Label {
+                width: Size.note-width;
+                style: Type.body;
+                text: root.state.note-body;
+                color: Palette.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        if root.state.note-clear-filters: HorizontalLayout {
+            padding-top: Space.note-actions-top;
+            alignment: start;
+            LinkButton {
+                scope: root.scope;
+                node: "clear-filters";
+                text: Strings.titles-clear-filters;
+                clicked => {
+                    TitlesBridge.chosen(root.scope, root.kind, self.node);
+                }
+            }
+        }
+        if root.state.note-add-files: HorizontalLayout {
+            padding-top: Space.note-actions-top;
+            alignment: start;
+            Button {
+                kind: ButtonKind.primary;
+                scope: root.scope;
+                node: "add-files";
+                text: Strings.files-add;
+                icon: Icons.plus;
+                clicked => {
+                    TitlesBridge.chosen(root.scope, root.kind, self.node);
+                }
+            }
+        }
+    }
+
+    if root.state.grid && root.state.total > 0: VerticalLayout {
+        padding-top: Space.grid-top;
+        grid := TitlesGrid {
+            scope: root.scope;
+            node: "titles";
+            count: root.state.total;
+            viewport: root.viewport;
+            cell-width: Size.poster-grid-width;
+            cell-height: Size.poster-grid-height + Size.poster-texts-height;
+            span-moved(first, end) => {
+                TitlesBridge.visible(root.scope, root.kind, first, end);
+            }
+            for index[i] in grid.cells: PosterCard {
+                property <TitleCardCell> cell: root.state.cells[i];
+                x: grid.cell-x(index);
+                y: grid.cell-y(index);
+                width: Size.poster-grid-width;
+                height: Size.poster-grid-height + Size.poster-texts-height + Space.card-bulbs-gap + Size.bulb-small;
+                scope: root.scope;
+                node: grid.id(index);
+                title: cell.title;
+                line: cell.line;
+                source: cell.source;
+                placeholder: cell.placeholder;
+                unwatched: cell.state == TitleStateUi.unwatched;
+                bulbs: cell.lit;
+                description: cell.description;
+                clicked => {
+                    TitlesBridge.chosen(root.scope, root.kind, self.node);
+                }
+            }
+        }
+    }
+
+    if !root.state.grid && root.state.total > 0: VerticalLayout {
+        padding-top: Space.list-top;
+        rows := TitlesRows {
+            scope: root.scope;
+            node: "titles";
+            count: root.state.total;
+            viewport: root.viewport;
+            cell-height: Size.title-row-height;
+            span-moved(first, end) => {
+                TitlesBridge.visible(root.scope, root.kind, first, end);
+            }
+            for index[i] in rows.cells: TitleListRow {
+                property <TitleCardCell> cell: root.state.cells[i];
+                x: rows.cell-x(index);
+                y: rows.cell-y(index);
+                width: rows.cell-width;
+                height: Size.title-row-height;
+                scope: root.scope;
+                node: rows.id(index);
+                title: cell.title;
+                genres: cell.genres;
+                year: cell.year;
+                length: cell.length;
+                score: cell.score;
+                state: cell.state == TitleStateUi.loading ? TitleListState.loading
+                    : cell.state == TitleStateUi.unwatched ? TitleListState.unwatched
+                    : cell.state == TitleStateUi.inProgress ? TitleListState.inProgress
+                    : TitleListState.watched;
+                lit: cell.lit;
+                description: cell.description;
+                source: cell.source;
+                placeholder: cell.placeholder;
+                clicked => {
+                    TitlesBridge.chosen(root.scope, root.kind, self.node);
+                }
+            }
+        }
+    }
+}

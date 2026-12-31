@@ -271,8 +271,8 @@ component TestPage inherits Page {
     callback used(name: string);
     property <int> scope: root.page.scope;
 
-    // Empty for every kind of page that it does not build.
-    Screen {
+    // Empty for every kind of page that it does not build. Films and Shows keep the fixture grids below.
+    if root.page.kind != PageKind.films && root.page.kind != PageKind.shows: Screen {
         page: root.page;
         viewport: root.height;
     }

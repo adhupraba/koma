@@ -1,4 +1,5 @@
 // What Rust says about the Files page and the folder pages (files.rs), and what they report.
+import { Place } from "../overlays/bridge.slint";
 
 export struct SourceCell {
     name: string,
@@ -89,4 +90,53 @@ export global LibraryBridge {
 export global SettingsBridge {
     in property <bool> offline;
     callback offline-toggled(offline: bool);
+}
+
+// The Films and Shows pages (UI spec §2.2), and what they report.
+export enum TitleKindUi {
+    films,
+    shows,
+}
+
+// What a title card or row shows at its end: nothing while its card is not loaded yet.
+export enum TitleStateUi {
+    loading,
+    unwatched,
+    inProgress,
+    watched,
+}
+
+export struct TitleCardCell {
+    title: string,
+    line: string,
+    genres: string,
+    year: string,
+    length: string,
+    score: string,
+    state: TitleStateUi,
+    lit: int,
+    source: image,
+    placeholder: color,
+    description: string,
+}
+
+export struct TitlesState {
+    count: string,
+    sort-label: string,
+    grid: bool,
+    total: int,
+    note: bool,
+    note-title: string,
+    note-body: string,
+    note-clear-filters: bool,
+    note-add-files: bool,
+    cells: [TitleCardCell],
+}
+
+export global TitlesBridge {
+    in property <TitlesState> films;
+    in property <TitlesState> shows;
+    callback open-sort(scope: int, kind: TitleKindUi, anchor: Place);
+    callback chosen(scope: int, kind: TitleKindUi, node: string);
+    callback visible(scope: int, kind: TitleKindUi, first: int, end: int);
 }
