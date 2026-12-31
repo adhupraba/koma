@@ -87,3 +87,4 @@ Claude with the owner's delegation.
 | [0074](0074-late-watch-threads-do-not-keep-the-databases-open.md) | Late watch threads do not keep the databases open; supersedes 0066 in part, extends 0072 | Accepted (2026-12-30, Claude under the owner's delegation) |
 | [0075](0075-interface-logic-without-slint.md) | Interface logic without Slint in a crate of its own, `koma-ui-model`; supersedes 0019 in part | Accepted (2026-12-30, Claude under the owner's delegation) |
 | [0076](0076-fair-mutex-for-library-db-writer.md) | Fair mutex for the `library.db` writer; refines 0027 and 0066 | Accepted (2026-12-30, Claude under the owner's delegation) |
+| [0077](0077-linux-and-windows-arm64-support.md) | Linux and Windows arm64 builds, tests and packages | Accepted (2026-12-31, owner decision 2026-12-31; details under the owner's delegation) |
