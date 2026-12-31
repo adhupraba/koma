@@ -28,6 +28,8 @@ use std::time::Duration;
 mod files;
 #[path = "bind/pages.rs"]
 mod pages_bind;
+#[path = "bind/titles.rs"]
+mod titles;
 pub use pages_bind::{show_add_files, show_library, show_settings};
 
 /// A window with its shell. Dropping it leaves the window working: the window's callbacks keep it alive.
@@ -49,6 +51,8 @@ struct Inner {
     tooltips: Rc<VecModel<ui::TooltipState>>,
     /// The state of each folder page, by its scope.
     folders: RefCell<HashMap<i32, files::Folder>>,
+    /// The states of the Films and Shows pages.
+    titles: RefCell<titles::Titles>,
 }
 
 impl Bridge {
@@ -72,6 +76,7 @@ impl Bridge {
             toasts: Rc::default(),
             tooltips: Rc::default(),
             folders: RefCell::default(),
+            titles: RefCell::default(),
         }));
         connect_window(window);
         let pages = ui::PageBridge::get(window);

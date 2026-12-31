@@ -14,10 +14,6 @@ import { FocusRing } from "../ui/components/focus-ring.slint";
 import { Label } from "../ui/components/label.slint";
 import { Select } from "../ui/components/select.slint";
 import { Glass } from "../ui/components/glass.slint";
-import { PosterCard } from "../ui/components/poster-card.slint";
-import { TitleListRow, TitleListState } from "../ui/components/title-row.slint";
-import { LinkButton } from "../ui/components/link.slint";
-import { SortButton } from "../ui/components/sort-button.slint";
 import { AddFilesBridge } from "../ui/overlays/add-files.slint";
 import { ConfirmBridge } from "../ui/overlays/confirm.slint";
 import { Dialogs } from "../ui/overlays/dialogs.slint";
@@ -36,55 +32,9 @@ export { Motion, Palette, Radius, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
 export { AddFilesBridge, ButtonKind, ConfirmBridge, NoticeBridge, RestoreBridge, SheetAction }
-export { CrumbCell, FilesBridge, FilesState, FolderCell, FolderState, LibraryBridge, LibraryFolderCell, LibraryGroupCell, LibraryState, SettingsBridge, SourceCell, TitleCell, VideoCell } from "../ui/pages/bridge.slint";
+export { CrumbCell, FilesBridge, FilesState, FolderCell, FolderState, LibraryBridge, LibraryFolderCell, LibraryGroupCell, LibraryState, SettingsBridge, SourceCell, TitleCardCell, TitleCell, TitleKindUi, TitleStateUi, TitlesBridge, TitlesState, VideoCell } from "../ui/pages/bridge.slint";
 export { TitleListState } from "../ui/components/title-row.slint";
 export * from "../ui/overlays/bridge.slint";
-
-// Shows the titles components until the fixture window of Task 8 replaces this preview.
-component TitlesComponentsPreview inherits HorizontalLayout {
-    spacing: Space.shelf-gap;
-    PosterCard {
-        scope: 98;
-        node: "Poster card preview";
-        title: "Poster";
-        line: "Poster line";
-        description: "Poster description";
-        unwatched: true;
-        bulbs: 0;
-    }
-    PosterCard {
-        scope: 98;
-        node: "Poster card progress preview";
-        title: "Poster progress";
-        line: "Poster line";
-        description: "Poster progress description";
-        unwatched: false;
-        bulbs: 4;
-    }
-    TitleListRow {
-        width: 3 * Size.poster-grid-width;
-        scope: 98;
-        node: "Title row preview";
-        title: "Row";
-        genres: "Drama";
-        year: "2000";
-        length: "1h 30m";
-        score: "75%";
-        state: TitleListState.unwatched;
-        description: "Row description";
-    }
-    SortButton {
-        scope: 98;
-        node: "Sort preview";
-        text: "Recently added";
-        description: "Sort and filter";
-    }
-    LinkButton {
-        scope: 98;
-        node: "Link preview";
-        text: "Clear filters";
-    }
-}
 
 component FocusPage inherits Rectangle {
     in property <length> moved;
@@ -265,18 +215,22 @@ component PlainButton inherits HorizontalLayout {
 }
 
 // Home has two shelves between buttons, Films a grid below a button, Shows only a grid; every other page is higher than
-// the window and has two buttons.
+// the window and has two buttons. With `titles-screen`, the real screen builds Films and Shows instead of the fixture
+// grids that the shell tests scroll.
 component TestPage inherits Page {
     in property <int> count;
+    in property <bool> titles-screen;
     callback used(name: string);
     property <int> scope: root.page.scope;
+    property <bool> fixture: !root.titles-screen
+        && (root.page.kind == PageKind.home || root.page.kind == PageKind.film
+            || root.page.kind == PageKind.films || root.page.kind == PageKind.shows);
 
-    // Empty for every kind of page that it does not build. Films and Shows keep the fixture grids below.
-    if root.page.kind != PageKind.films && root.page.kind != PageKind.shows: Screen {
+    if !root.fixture: Screen {
         page: root.page;
         viewport: root.height;
     }
-    if root.page.kind == PageKind.home: VerticalLayout {
+    if !root.titles-screen && root.page.kind == PageKind.home: VerticalLayout {
         padding-top: Size.topbar-height;
         spacing: Space.row-gap;
         PlainButton {
@@ -324,7 +278,7 @@ component TestPage inherits Page {
             }
         }
     }
-    if root.page.kind == PageKind.films || root.page.kind == PageKind.shows: VerticalLayout {
+    if !root.titles-screen && (root.page.kind == PageKind.films || root.page.kind == PageKind.shows): VerticalLayout {
         padding-top: Size.topbar-height;
         spacing: Space.row-gap;
         if root.page.kind == PageKind.films: PlainButton {
@@ -354,7 +308,7 @@ component TestPage inherits Page {
             node: "End";
         }
     }
-    if root.page.kind == PageKind.film: VerticalLayout {
+    if !root.titles-screen && root.page.kind == PageKind.film: VerticalLayout {
         padding-top: Size.topbar-height;
         spacing: root.height;
         PlainButton {
@@ -375,8 +329,8 @@ export component AppWindow inherits ShellWindow {
     in property <bool> controls;
     // Shows a poster card and one that does not rise, over the page with scope 2.
     in property <bool> cards;
-    // Shows the titles components; only the temporary preview of Task 6.
-    in property <bool> titles-preview;
+    // Shows the real TitlesScreen on Films and Shows pages instead of the fixture grids.
+    in property <bool> titles-screen;
     // Disables the slider.
     in property <bool> disabled;
     // Fills the sheets with more than the window has room for.
@@ -471,7 +425,6 @@ export component AppWindow inherits ShellWindow {
         backdrop-width: root.width;
         backdrop-height: root.height;
     }
-    if root.titles-preview: TitlesComponentsPreview { }
     if !root.controls && PageBridge.pages.length == 0: FocusPage {
         moved: root.moved;
         scrolled: root.scrolled;
@@ -500,6 +453,7 @@ export component AppWindow inherits ShellWindow {
     for page in PageBridge.pages: TestPage {
         page: page;
         count: root.count;
+        titles-screen: root.titles-screen;
         used(name) => { root.used(name); }
     }
     if PageBridge.pages.length > 0: TopBar { }

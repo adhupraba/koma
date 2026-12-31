@@ -73,11 +73,11 @@ impl Bridge {
         folders.entry(scope).or_default().model.clone()
     }
 
-    fn focused_in(&self, scope: Scope) -> Option<String> {
+    pub(super) fn focused_in(&self, scope: Scope) -> Option<String> {
         self.0.shell.borrow().focused_in(scope).map(str::to_owned)
     }
 
-    fn move_focus_to(&self, scope: Scope, moved: Option<(String, String)>) {
+    pub(super) fn move_focus_to(&self, scope: Scope, moved: Option<(String, String)>) {
         if let Some((from, to)) = moved {
             self.update(|shell, _| shell.renamed(scope, &from, &to));
         }
@@ -86,7 +86,7 @@ impl Bridge {
 
 /// Makes a model hold `rows`: the one that is shown if it can, so that its elements stay. Only the rows that differ are
 /// drawn again.
-fn keep<T: Clone + PartialEq + 'static>(shown: &ModelRc<T>, rows: Vec<T>) -> ModelRc<T> {
+pub(super) fn keep<T: Clone + PartialEq + 'static>(shown: &ModelRc<T>, rows: Vec<T>) -> ModelRc<T> {
     let Some(model) = shown.as_any().downcast_ref::<VecModel<T>>() else {
         return ModelRc::new(VecModel::from(rows));
     };

@@ -17,11 +17,13 @@ mod bind;
 mod demo;
 #[path = "gallery/measure.rs"]
 mod measure;
+#[path = "gallery/titles.rs"]
+mod titles_demo;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
 use koma_ui::{
-    add_files, chrome, confirm, files, focus, input, library, nav, notice, overlay, pages, restore,
-    scroll, settings, shell, strings,
+    add_files, chrome, confirm, data, files, focus, input, library, nav, notice, overlay, pages,
+    restore, scroll, settings, shell, strings, titles,
 };
 
 use bind::{Bridge, show_confirm, show_strings, show_window_buttons};
@@ -100,10 +102,18 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     let start = Instant::now();
     let shared = Rc::new(OnceCell::<Bridge>::new());
     let events = shared.clone();
+    let titles = Rc::new(OnceCell::<titles_demo::Demo>::new());
+    let titles_events = titles.clone();
     // No notice is due until its button asks for one.
     let sheets = Rc::new(RefCell::new((Confirm::default(), Notice::new(true))));
     let closed = sheets.clone();
     let on_event = move |event| {
+        if let Event::Chosen { menu, token } = &event
+            && let Some(demo) = titles_events.get()
+            && demo.choose(*menu, *token)
+        {
+            return;
+        }
         if let Event::SheetClosed(name) = &event {
             let (confirm, notice) = &mut *closed.borrow_mut();
             match name.as_str() {
@@ -125,6 +135,7 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     connect(&window, &bridge);
     connect_questions(&window, &bridge, &sheets);
     demo::connect(&window, &bridge);
+    let _ = titles.set(titles_demo::connect(&window, &bridge));
     ui::PageBridge::get(&window).set_splash(splash);
     bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
     Ok((window, bridge))
@@ -293,7 +304,9 @@ fn items() -> Vec<Item> {
 fn give_pictures(window: &slint::Weak<ui::AppWindow>, api: &GraphicsAPI<'_>) {
     if let (Some(window), GraphicsAPI::WGPU30 { device, queue, .. }) = (window.upgrade(), api) {
         let pictures = pictures(device, queue);
-        ui::Gallery::get(&window).set_pictures(ModelRc::new(VecModel::from(pictures)));
+        let gallery = ui::Gallery::get(&window);
+        gallery.set_pictures(ModelRc::new(VecModel::from(pictures)));
+        gallery.invoke_pictures_ready();
     }
 }
 

@@ -19,6 +19,8 @@ mod sheets;
 mod shelf;
 #[path = "tests/shell.rs"]
 mod shell;
+#[path = "tests/titles.rs"]
+mod titles;
 #[path = "tests/window.rs"]
 mod window;
 

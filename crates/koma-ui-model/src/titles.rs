@@ -7,7 +7,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 
-use koma_core::{Card, CardKind, ItemId, Progress, TitleKind, TitleOrder, TitleQuery};
+pub use koma_core::TitleKind;
+use koma_core::{Card, CardKind, ItemId, Progress, TitleOrder, TitleQuery};
 
 use crate::data::{
     PictureRequest, PictureSize, TitleData, TitlesCardsData, TitlesGenresData, TitlesListData,

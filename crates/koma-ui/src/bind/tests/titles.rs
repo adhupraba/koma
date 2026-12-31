@@ -1,0 +1,1394 @@
+//! The Films and Shows pages, their cards, rows, sort menu and pictures.
+
+use super::*;
+use crate::data::{
+    PictureRequest, PictureSize, TitleData, TitlesCardsData, TitlesGenresData, TitlesListData,
+};
+use crate::titles::{CardsRequest, ShowFilter, TitleKind, TitlesMode, TitlesPage};
+use koma_core::{Card, CardKind, ItemId, ItemState, MediaTime, Progress};
+
+const MINUTE: i64 = 60_000_000_000;
+
+fn film(id: i64, title: &str) -> Card {
+    Card {
+        id: ItemId(id),
+        kind: CardKind::Film,
+        key: None,
+        title: title.to_owned(),
+        show_title: None,
+        year: None,
+        state: ItemState::default(),
+        progress: Progress::Unwatched,
+        poster: None,
+        backdrop: None,
+        blurhash: None,
+        wash: None,
+        length: None,
+        rating_tenths: None,
+        genres: Vec::new(),
+    }
+}
+
+fn show(id: i64, title: &str, seasons: u32, episodes: u32) -> Card {
+    Card {
+        kind: CardKind::Show {
+            seasons,
+            episodes,
+            watched: 0,
+        },
+        ..film(id, title)
+    }
+}
+
+fn rich_film(id: i64, title: &str, poster: Option<&str>) -> Card {
+    let mut card = film(id, title);
+    card.year = Some(1994);
+    card.length = Some(MediaTime::from_nanos(45 * MINUTE));
+    card.rating_tenths = Some(83);
+    card.genres = vec!["Western".to_owned(), "Drama".to_owned()];
+    card.poster = poster.map(str::to_owned);
+    card.wash = Some([12, 34, 56]);
+    card
+}
+
+fn data(card: Card, placeholder: Option<[u8; 3]>) -> TitleData {
+    TitleData { card, placeholder }
+}
+
+fn ids(range: std::ops::RangeInclusive<i64>) -> Vec<ItemId> {
+    range.map(ItemId).collect()
+}
+
+fn picture(width: u32, height: u32) -> slint::Image {
+    slint::Image::from_rgba8(SharedPixelBuffer::new(width, height))
+}
+
+type VisibleLog = Rc<RefCell<Vec<(i32, ui::TitleKindUi, i32, i32)>>>;
+type ChosenLog = Rc<RefCell<Vec<(i32, ui::TitleKindUi, String)>>>;
+type OpenedLog = Rc<RefCell<Vec<(i32, ui::TitleKindUi, [f32; 4])>>>;
+
+/// A Films or Shows page of the fixture window with its callbacks recorded.
+struct TitlesStage {
+    stage: Stage,
+    kind: TitleKind,
+    scope: Scope,
+    page: Rc<RefCell<TitlesPage>>,
+    visible: VisibleLog,
+    chosen: ChosenLog,
+    opened: OpenedLog,
+    cards: Rc<RefCell<Option<CardsRequest>>>,
+}
+
+impl TitlesStage {
+    fn new(kind: TitleKind) -> Self {
+        let stage = Stage::new();
+        stage.window.set_titles_screen(true);
+        stage.settle();
+        let tab = match kind {
+            TitleKind::Film => Tab::Films,
+            TitleKind::Show => Tab::Shows,
+        };
+        stage.bridge.update(|shell, now| shell.open_tab(tab, now));
+        stage.settle();
+        let scope = stage
+            .bridge
+            .update(|shell, _| shell.pages().unwrap().current());
+        let visible = Rc::new(RefCell::new(Vec::new()));
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let cards = Rc::new(RefCell::new(None));
+        let page = Rc::new(RefCell::new(TitlesPage::new(kind, 1)));
+        let bridge = ui::TitlesBridge::get(&stage.window);
+        let log = visible.clone();
+        let pages = page.clone();
+        let pending = cards.clone();
+        bridge.on_visible(move |scope, kind, first, end| {
+            log.borrow_mut().push((scope, kind, first, end));
+            let change = pages.borrow_mut().visible(whole(first), whole(end));
+            if let Some(request) = change.cards {
+                *pending.borrow_mut() = Some(request);
+            }
+        });
+        let log = chosen.clone();
+        bridge.on_chosen(move |scope, kind, node| {
+            log.borrow_mut().push((scope, kind, node.into()));
+        });
+        let log = opened.clone();
+        bridge.on_open_sort(move |scope, kind, place| {
+            log.borrow_mut()
+                .push((scope, kind, [place.x, place.y, place.width, place.height]));
+        });
+        Self {
+            stage,
+            kind,
+            scope,
+            page,
+            visible,
+            chosen,
+            opened,
+            cards,
+        }
+    }
+
+    fn show(&self) {
+        self.show_with(|_| None);
+    }
+
+    fn show_with(&self, image: impl Fn(&PictureRequest) -> Option<slint::Image>) {
+        {
+            let mut page = self.page.borrow_mut();
+            self.stage.bridge.show_titles(
+                self.scope,
+                self.kind,
+                &mut page,
+                &Strings::english(),
+                image,
+            );
+        }
+        self.stage.settle();
+    }
+
+    fn list(&self, ids: &[ItemId]) {
+        let request = self.page.borrow_mut().needs_list().expect("a list request");
+        let answer = TitlesListData {
+            visit: request.visit,
+            request: request.request,
+            kind: request.kind,
+            ids: ids.to_vec(),
+        };
+        assert!(self.page.borrow_mut().list(answer));
+    }
+
+    fn genres(&self, names: &[&str]) {
+        let request = self
+            .page
+            .borrow_mut()
+            .needs_genres()
+            .expect("a genres request");
+        let answer = TitlesGenresData {
+            visit: request.visit,
+            request: request.request,
+            kind: request.kind,
+            names: names.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        assert!(self.page.borrow_mut().genres(answer));
+    }
+
+    fn pending_cards(&self) -> Option<CardsRequest> {
+        self.cards.borrow_mut().take()
+    }
+
+    fn put_cards(&self, request: &CardsRequest, cards: Vec<TitleData>) {
+        let answer = TitlesCardsData {
+            request: request.request,
+            kind: request.kind,
+            cards,
+        };
+        assert!(self.page.borrow_mut().cards(answer));
+    }
+
+    fn state(&self) -> ui::TitlesState {
+        let bridge = ui::TitlesBridge::get(&self.stage.window);
+        match self.kind {
+            TitleKind::Film => bridge.get_films(),
+            TitleKind::Show => bridge.get_shows(),
+        }
+    }
+
+    fn rows(&self) -> Vec<ui::TitleCardCell> {
+        let state = self.state();
+        (0..state.cells.row_count())
+            .filter_map(|index| state.cells.row_data(index))
+            .collect()
+    }
+
+    fn chosen(&self) -> Vec<(i32, ui::TitleKindUi, String)> {
+        self.chosen.borrow_mut().clone()
+    }
+
+    fn visible(&self) -> Vec<(i32, ui::TitleKindUi, i32, i32)> {
+        self.visible.borrow_mut().clone()
+    }
+
+    fn opened(&self) -> Vec<(i32, ui::TitleKindUi, [f32; 4])> {
+        self.opened.borrow_mut().clone()
+    }
+
+    fn built(&self) -> std::ops::Range<usize> {
+        self.stage
+            .bridge
+            .0
+            .shell
+            .borrow()
+            .with_elements(self.scope, "titles")
+    }
+}
+
+/// A page with one list and its visible cards, ready to show.
+fn ready(kind: TitleKind, list: &[ItemId]) -> TitlesStage {
+    let stage = TitlesStage::new(kind);
+    stage.genres(&["Western", "Drama"]);
+    stage.list(list);
+    stage.show();
+    let request = stage.pending_cards().expect("the span asks for cards");
+    let cards = request
+        .ids
+        .iter()
+        .map(|id| {
+            let card = if kind == TitleKind::Film {
+                rich_film(
+                    id.0,
+                    &format!("Film {}", id.0),
+                    Some(&format!("poster-{}", id.0)),
+                )
+            } else {
+                let mut card = show(id.0, &format!("Show {}", id.0), 2, 8);
+                card.poster = Some(format!("poster-{}", id.0));
+                card
+            };
+            data(card, Some([1, 2, 3]))
+        })
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+    stage
+}
+
+#[test]
+fn a_fresh_films_page_looks_for_its_first_list_only() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.show();
+    let view = stage.state();
+    assert_eq!(view.count, "");
+    assert_eq!(view.sort_label, "Recently added");
+    assert!(view.grid);
+    assert_eq!(view.total, 0);
+    assert!(view.note);
+    assert_eq!(view.note_title, "");
+    assert_eq!(view.note_body, "Looking…");
+    assert!(!view.note_clear_filters && !view.note_add_files);
+    assert!(stage.stage.exists("Looking…"));
+    assert!(view.cells.row_count() == 0);
+    assert!(stage.stage.exists("FILMS"));
+    assert!(!stage.stage.exists("SHOWS"));
+}
+
+#[test]
+fn a_fresh_shows_page_looks_for_its_first_list_only() {
+    let stage = TitlesStage::new(TitleKind::Show);
+    stage.show();
+    let view = stage.state();
+    assert_eq!(view.count, "");
+    assert_eq!(view.sort_label, "Recently added");
+    assert!(view.grid);
+    assert_eq!(view.total, 0);
+    assert!(view.note);
+    assert_eq!(view.note_body, "Looking…");
+    assert!(stage.stage.exists("SHOWS"));
+    assert!(!stage.stage.exists("FILMS"));
+}
+
+#[test]
+fn the_grid_shows_only_the_visible_span_of_ten_thousand_titles() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&["Western"]);
+    let list: Vec<ItemId> = (0..10_000).map(|index| ItemId(10_000 - index)).collect();
+    stage.list(&list);
+    stage.show();
+    // The span reports itself once the grid exists.
+    assert!(!stage.visible().is_empty());
+    let request = stage.pending_cards().expect("cards for the visible span");
+    assert!(!request.ids.is_empty());
+    assert!(request.ids.iter().all(|id| list.contains(id)));
+    let visible_span = *stage.visible().last().unwrap();
+    let (scope, kind, first, end) = visible_span;
+    assert_eq!(scope, stage.scope.0);
+    assert_eq!(kind, ui::TitleKindUi::Films);
+    assert_eq!(usize::try_from(first).unwrap(), 0);
+    assert!(usize::try_from(end).unwrap() > 0);
+    let span_len = usize::try_from(end - first).unwrap();
+    assert_eq!(stage.built().start, 0);
+    assert_eq!(stage.built().end, span_len);
+    let cards: Vec<TitleData> = request
+        .ids
+        .iter()
+        .map(|id| data(rich_film(id.0, &format!("Film {}", id.0), None), None))
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+    let rows = stage.rows();
+    assert_eq!(rows.len(), span_len);
+    assert_eq!(stage.state().total, 10_000);
+    assert_eq!(stage.state().count, "10000 films");
+    // The cells model and the rows agree in order and title.
+    for (offset, row) in rows.iter().enumerate() {
+        let id = list[offset].0;
+        assert_eq!(row.title, format!("Film {id}"));
+        assert_eq!(row.description, "1994, Unwatched");
+    }
+    // Only span cards exist as elements; no card off the span was requested or built.
+    assert!(stage.stage.exists("Film 10000"));
+    assert!(!stage.stage.exists("Film 1"));
+    // Scroll down: the span moves and asks only for the new visible cards.
+    stage.stage.wheel(480.0, 400.0, -2000.0);
+    let moved = *stage.visible().last().unwrap();
+    assert!(moved.2 > 0);
+    assert!(moved.3 <= 10_000);
+    let request = stage.pending_cards().expect("cards for the new span");
+    assert!(request.ids.iter().all(|id| list.contains(id)));
+    let next: Vec<TitleData> = request
+        .ids
+        .iter()
+        .map(|id| data(rich_film(id.0, &format!("Film {}", id.0), None), None))
+        .collect();
+    stage.put_cards(&request, next);
+    stage.show();
+    let rows = stage.rows();
+    assert!(rows.len() < 200);
+    let middle = rows[rows.len() / 2].title.clone();
+    assert!(stage.stage.exists(&middle), "span {moved:?}");
+    // Scroll to the far end: the span is clamped.
+    stage.stage.wheel(480.0, 400.0, -1e7);
+    let end = *stage.visible().last().unwrap();
+    assert!(usize::try_from(end.3).unwrap() <= 10_000);
+    assert!(usize::try_from(end.2).unwrap() < 10_000);
+    // And back to the start.
+    stage.stage.wheel(480.0, 400.0, 1e7);
+    let back = *stage.visible().last().unwrap();
+    assert_eq!(back.2, 0);
+    assert!(stage.built().len() < 200);
+}
+
+#[test]
+fn the_grid_has_four_columns_at_nine_sixty_and_seven_wider() {
+    let stage = ready(TitleKind::Film, &ids(1..=40));
+    // 4 columns at 960.
+    let at = |index: i64| {
+        stage
+            .stage
+            .find(&format!("Film {index}"))
+            .absolute_position()
+    };
+    let size = stage.stage.find("Film 1").size();
+    assert!(near(size.width, 168.0));
+    assert!(near(size.height, 315.0));
+    assert!(near(at(1).x, 48.0));
+    assert!(near(at(2).x, 48.0 + 192.0));
+    assert!(near(at(5).x, 48.0));
+    assert!(near(at(5).y - at(1).y, 332.0));
+    // A wider window has seven columns at 1416.
+    stage.stage.window.set_wider(456.0);
+    stage.stage.settle();
+    stage.stage.wheel(480.0, 400.0, 1e7);
+    stage.stage.settle();
+    let at = |index: i64| {
+        stage
+            .stage
+            .find(&format!("Film {index}"))
+            .absolute_position()
+    };
+    assert!(near(at(7).x, 48.0 + 6.0 * 192.0));
+    assert!(near(at(8).x, 48.0));
+    assert!(near(at(8).y - at(1).y, 332.0));
+}
+
+#[test]
+fn a_list_has_ninety_two_pixel_rows_with_aligned_columns() {
+    let stage = ready(TitleKind::Film, &ids(1..=12));
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    let row = stage.stage.find("Film 2");
+    assert_eq!(row.accessible_role(), Some(AccessibleRole::ListItem));
+    assert!(near(row.size().height, 92.0));
+    assert_eq!(
+        row.accessible_description().as_deref(),
+        Some("Western, Drama, 1994, 0h 45m, 83%, Unwatched")
+    );
+    // The artwork is 48 by 72 and both rows align their columns.
+    let art = |index: &str| {
+        let row = stage.stage.find(index);
+        row.query_descendants()
+            .match_id("Artwork::picture")
+            .find_first()
+            .expect("the row's poster")
+    };
+    let first = art("Film 1");
+    let second = art("Film 2");
+    assert!(near(first.size().width, 48.0) && near(first.size().height, 72.0));
+    assert!(near(
+        first.absolute_position().x,
+        second.absolute_position().x
+    ));
+    // The row contains its texts.
+    let labels = row.query_descendants().match_type_name("Label").find_all();
+    assert_eq!(
+        labels.len(),
+        6,
+        "title, genres, year, length, score and status"
+    );
+}
+
+#[test]
+fn header_has_title_count_sort_and_view_buttons() {
+    let stage = ready(TitleKind::Film, &ids(1..=12));
+    assert!(stage.stage.exists("FILMS"));
+    let view = stage.state();
+    assert_eq!(view.count, "12 films");
+    assert_eq!(view.sort_label, "Recently added");
+    let sort = stage.stage.find("Recently added");
+    assert_eq!(sort.accessible_role(), Some(AccessibleRole::Combobox));
+    assert_eq!(
+        sort.accessible_description().as_deref(),
+        Some("Sort and filter")
+    );
+    let grid = stage.stage.find("Grid view");
+    let list = stage.stage.find("List view");
+    assert_eq!(grid.accessible_role(), Some(AccessibleRole::Button));
+    assert_eq!(grid.accessible_checkable(), Some(true));
+    assert_eq!(grid.accessible_checked(), Some(true));
+    assert_eq!(list.accessible_checked(), Some(false));
+    // Tooltips of both round buttons.
+    let (x, y) = Stage::middle(&grid);
+    stage.stage.move_pointer(x, y);
+    stage.stage.pass(600);
+    stage.stage.settle();
+    let texts: Vec<_> = ui::OverlayBridge::get(&stage.stage.window)
+        .get_tooltips()
+        .iter()
+        .map(|tooltip| tooltip.text.clone())
+        .collect();
+    assert_eq!(texts, ["Grid view"]);
+    stage.stage.move_pointer(500.0, 580.0);
+    stage.stage.pass(600);
+    stage.stage.settle();
+    let (x, y) = Stage::middle(&list);
+    stage.stage.move_pointer(x, y);
+    stage.stage.pass(600);
+    stage.stage.settle();
+    let texts: Vec<_> = ui::OverlayBridge::get(&stage.stage.window)
+        .get_tooltips()
+        .iter()
+        .map(|tooltip| tooltip.text.clone())
+        .collect();
+    assert_eq!(texts, ["List view"]);
+    stage.stage.move_pointer(500.0, 580.0);
+    stage.stage.pass(600);
+    stage.stage.settle();
+    // Clicking the buttons reports their nodes, and toggles the view.
+    stage.stage.click("List view");
+    assert_eq!(
+        stage.chosen(),
+        [(
+            stage.scope.0,
+            ui::TitleKindUi::Films,
+            "list-view".to_owned()
+        )]
+    );
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    assert_eq!(stage.state(), {
+        let mut expected = stage.state();
+        expected.grid = false;
+        expected
+    });
+    let list = stage.stage.find("List view");
+    assert_eq!(list.accessible_checked(), Some(true));
+    stage.stage.click("Grid view");
+    assert_eq!(stage.chosen().last().unwrap().2, "grid-view".to_owned());
+    // Sorting opens the menu at the button's place.
+    stage.page.borrow_mut().set_view(TitlesMode::Grid);
+    stage.show();
+    let sort = stage.stage.find("Recently added");
+    let (place, size) = (sort.absolute_position(), sort.size());
+    stage.stage.click("Recently added");
+    let opened = stage.opened();
+    assert_eq!(opened.len(), 1);
+    let (scope, kind, anchor) = opened[0];
+    assert_eq!(scope, stage.scope.0);
+    assert_eq!(kind, ui::TitleKindUi::Films);
+    assert!(
+        near(anchor[0], place.x)
+            && near(anchor[1], place.y)
+            && near(anchor[2], size.width)
+            && near(anchor[3], size.height)
+    );
+}
+
+#[test]
+fn loading_empty_and_no_matches_are_distinct() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&["Western"]);
+    stage.show();
+    assert!(stage.stage.exists("Looking…"));
+    assert!(!stage.stage.exists("No films yet"));
+    // Empty library.
+    stage.list(&[]);
+    stage.show();
+    assert!(!stage.stage.exists("Looking…"));
+    assert!(stage.stage.exists("No films yet"));
+    assert!(stage
+        .stage
+        .exists("Add a folder. Koma finds the films and shows in it and brings their artwork and details here."));
+    assert!(stage.stage.exists("Add files"));
+    assert_eq!(stage.state().count, "0 films");
+    assert!(stage.stage.exists("Grid view"));
+    let add = stage.stage.find("Add files");
+    assert_eq!(add.accessible_role(), Some(AccessibleRole::Button));
+    assert_eq!(add.accessible_label().as_deref(), Some("Add files"));
+    stage.stage.click("Add files");
+    assert_eq!(stage.chosen().last().unwrap().2, "add-files".to_owned());
+    // Filtered empty: clear filters keeps the old note until the new list arrives, then moves focus to sort.
+    stage
+        .page
+        .borrow_mut()
+        .apply(crate::titles::TitlesChoice::Show(ShowFilter::Unwatched));
+    let request = stage
+        .page
+        .borrow_mut()
+        .needs_list()
+        .expect("list after filter");
+    let answer = TitlesListData {
+        visit: request.visit,
+        request: request.request,
+        kind: request.kind,
+        ids: Vec::new(),
+    };
+    assert!(stage.page.borrow_mut().list(answer));
+    stage.show();
+    assert!(stage.stage.exists("No matches"));
+    assert!(stage.stage.exists("No films match these filters."));
+    let clear = stage.stage.find("Clear filters");
+    assert_eq!(clear.accessible_role(), Some(AccessibleRole::Button));
+    assert_eq!(clear.accessible_label().as_deref(), Some("Clear filters"));
+    assert!(!stage.stage.exists("No films yet"));
+    stage.stage.click("Clear filters");
+    assert_eq!(stage.chosen().last().unwrap().2, "clear-filters".to_owned());
+    stage.page.borrow_mut().clear_filters();
+    stage.show();
+    // Before the answer arrives the old note stays.
+    assert!(stage.stage.exists("No matches"));
+    let request = stage
+        .page
+        .borrow_mut()
+        .needs_list()
+        .expect("list after clear");
+    let answer = TitlesListData {
+        visit: request.visit,
+        request: request.request,
+        kind: request.kind,
+        ids: vec![ItemId(5)],
+    };
+    assert!(stage.page.borrow_mut().list(answer));
+    stage.show();
+    assert!(!stage.stage.exists("No matches"));
+    assert_eq!(stage.stage.focused(), "sort");
+}
+
+#[test]
+fn shows_have_their_own_empty_and_no_match_words() {
+    let shows = TitlesStage::new(TitleKind::Show);
+    shows.genres(&["Mystery"]);
+    shows.show();
+    shows.list(&[]);
+    shows.show();
+    assert!(shows.stage.exists("No shows yet"));
+    shows
+        .page
+        .borrow_mut()
+        .apply(crate::titles::TitlesChoice::Genre(Some(
+            "Mystery".to_owned(),
+        )));
+    let request = shows.page.borrow_mut().needs_list().expect("filtered list");
+    let answer = TitlesListData {
+        visit: request.visit,
+        request: request.request,
+        kind: request.kind,
+        ids: Vec::new(),
+    };
+    assert!(shows.page.borrow_mut().list(answer));
+    shows.show();
+    assert!(shows.stage.exists("No matches"));
+    assert!(shows.stage.exists("No shows match these filters."));
+}
+
+fn menu_row(stage: &Stage, label: &str) -> ElementHandle {
+    ElementHandle::find_by_accessible_label(&stage.window, label)
+        .find(|element| element.accessible_role() == Some(AccessibleRole::Button))
+        .unwrap_or_else(|| panic!("no menu row {label}"))
+}
+
+/// A handler opens the menu at the sort button's place with the page's items.
+fn open_sort(stage: &TitlesStage) -> Scope {
+    let bridge = stage.stage.bridge.clone();
+    let pages = stage.page.clone();
+    ui::TitlesBridge::get(&stage.stage.window).on_open_sort(move |_, _, place| {
+        let items = pages.borrow().menu_items(&Strings::english());
+        let anchor = Anchor {
+            rect: Rect {
+                x: place.x,
+                y: place.y,
+                width: place.width,
+                height: place.height,
+            },
+            at_right: false,
+        };
+        bridge.update(|shell, now| shell.open_menu(items, anchor, now));
+    });
+    stage.stage.click("Recently added");
+    stage.stage.settle();
+    stage
+        .stage
+        .bridge
+        .update(|shell, _| shell.overlays().current_menu().unwrap().layer.scope)
+}
+
+#[test]
+fn sort_menu_ticks_stay_open_on_an_order() {
+    let stage = ready(TitleKind::Film, &ids(1..=12));
+    let strings = Strings::english();
+    let menu = open_sort(&stage);
+    assert_eq!(stage.stage.focus(), (menu.0, "0/0".to_owned()));
+    assert_eq!(
+        menu_row(&stage.stage, "Recently added").accessible_checked(),
+        Some(true)
+    );
+    assert_eq!(
+        menu_row(&stage.stage, "Title").accessible_checked(),
+        Some(false)
+    );
+    // Choosing Title keeps the menu open, moves the tick and keeps the focus there.
+    stage.stage.press(SlintKey::DownArrow);
+    assert_eq!(stage.stage.focus(), (menu.0, "0/1".to_owned()));
+    stage.stage.press(SlintKey::Return);
+    let events = stage.stage.events();
+    assert_eq!(events, [Event::Chosen { menu, token: 1 }]);
+    let choice = stage.page.borrow().menu_choice(1).unwrap();
+    assert!(stage.page.borrow_mut().apply(choice));
+    let items = stage.page.borrow().menu_items(&strings);
+    stage
+        .stage
+        .bridge
+        .update(|shell, _| shell.refresh_menu(menu, items));
+    stage.stage.settle();
+    assert_eq!(stage.stage.focus(), (menu.0, "0/1".to_owned()));
+    assert_eq!(
+        menu_row(&stage.stage, "Title").accessible_checked(),
+        Some(true)
+    );
+    assert_eq!(
+        menu_row(&stage.stage, "Recently added").accessible_checked(),
+        Some(false)
+    );
+}
+
+#[test]
+fn sort_submenu_ticks_and_a_filter_close_the_menu() {
+    let stage = ready(TitleKind::Film, &ids(1..=12));
+    let items = stage.page.borrow().menu_items(&Strings::english());
+    assert_eq!(items[0].label, "Recently added");
+    assert_eq!(items[0].tick, Some(true));
+    assert_eq!(items[6].icon, "funnel");
+    assert_eq!(items[7].icon, "tag");
+    let menu = open_sort(&stage);
+    // The Show submenu has its icons and ticks; choosing a filter closes the menu.
+    for _ in 0..5 {
+        stage.stage.press(SlintKey::DownArrow);
+    }
+    assert_eq!(stage.stage.focus(), (menu.0, "0/6".to_owned()));
+    stage.stage.press(SlintKey::RightArrow);
+    assert_eq!(stage.stage.focused(), "1/0");
+    assert_eq!(
+        menu_row(&stage.stage, "All").accessible_checked(),
+        Some(true)
+    );
+    stage.stage.press(SlintKey::DownArrow);
+    assert_eq!(
+        menu_row(&stage.stage, "Unwatched").accessible_checked(),
+        Some(false)
+    );
+    stage.stage.press(SlintKey::Return);
+    let events = stage.stage.events();
+    let Event::Chosen {
+        menu: chosen_menu,
+        token,
+    } = events[0]
+    else {
+        panic!("a choice of the submenu");
+    };
+    assert_eq!(chosen_menu, menu);
+    assert_eq!(token, 11);
+    let choice = stage.page.borrow().menu_choice(token).unwrap();
+    assert!(stage.page.borrow_mut().apply(choice));
+    let request = stage
+        .page
+        .borrow_mut()
+        .needs_list()
+        .expect("the filter needs a list");
+    let answer = TitlesListData {
+        visit: request.visit,
+        request: request.request,
+        kind: request.kind,
+        ids: Vec::new(),
+    };
+    assert!(stage.page.borrow_mut().list(answer));
+    stage.show();
+    stage.stage.pass(300);
+    stage.stage.settle();
+    assert!(!stage.stage.exists("All"));
+    assert_eq!(stage.state().sort_label, "Recently added, Unwatched");
+    assert_eq!(stage.stage.focused(), "sort");
+}
+
+/// A films page with six cards of alternating placeholder colours.
+fn six_placeholder_cards() -> TitlesStage {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&["Western"]);
+    stage.list(&ids(1..=6));
+    stage.show();
+    let request = stage.pending_cards().expect("cards");
+    let cards: Vec<TitleData> = request
+        .ids
+        .iter()
+        .map(|id| {
+            let mut card = rich_film(
+                id.0,
+                &format!("Film {}", id.0),
+                Some(&format!("key-{}", id.0)),
+            );
+            card.wash = if id.0 % 2 == 0 {
+                Some([10, 20, 30])
+            } else {
+                None
+            };
+            let placeholder = if id.0 % 2 == 0 {
+                Some([10, 20, 30])
+            } else {
+                None
+            };
+            data(card, placeholder)
+        })
+        .collect();
+    stage.put_cards(&request, cards);
+    stage
+}
+
+#[test]
+fn pictures_settle_into_matching_rows() {
+    let stage = six_placeholder_cards();
+    let called = Rc::new(RefCell::new(0));
+    let count = called.clone();
+    stage.show_with(move |_| {
+        *count.borrow_mut() += 1;
+        None
+    });
+    let rows = stage.rows();
+    assert_eq!(rows.len(), 6);
+    let velvet = ui::Palette::get(&stage.stage.window).get_velvet();
+    for (index, row) in rows.iter().enumerate() {
+        let id = 1 + i64::try_from(index).unwrap();
+        let expected = if id % 2 == 0 {
+            slint::Color::from_rgb_u8(10, 20, 30)
+        } else {
+            velvet
+        };
+        assert_eq!(row.placeholder, expected);
+        assert_eq!(row.source, slint::Image::default());
+    }
+    assert_eq!(*called.borrow(), 6, "one resolver call per picture request");
+    // A picture for one request updates only that row, keeping every other field.
+    let (cells, requests) = {
+        let model = stage.stage.bridge.0.titles.borrow();
+        (model.films.cells.clone(), model.films.requests.clone())
+    };
+    assert_eq!(requests.len(), 6);
+    let first_request = requests[0].clone().expect("a request");
+    let picture_one = picture(8, 12);
+    let before = cells.row_data(0).unwrap();
+    stage
+        .stage
+        .bridge
+        .apply_pictures(&[(first_request.clone(), picture_one.clone())]);
+    let after = cells.row_data(0).unwrap();
+    assert_eq!(after.source, picture_one);
+    assert_eq!(after.title, before.title);
+    assert_eq!(after.line, before.line);
+    assert_eq!(after.placeholder, before.placeholder);
+    assert_eq!(cells.row_data(1).unwrap().source, slint::Image::default());
+    // Duplicate entries use the first picture, and unknown ones change nothing.
+    let other = picture(16, 24);
+    let known = cells.row_data(1).unwrap();
+    let second_request = requests[1].clone().expect("a request");
+    stage.stage.bridge.apply_pictures(&[
+        (second_request.clone(), other.clone()),
+        (second_request.clone(), picture(1, 1)),
+        (
+            PictureRequest {
+                key: "unknown".to_owned(),
+                item: ItemId(999),
+                size: PictureSize::Grid,
+            },
+            picture(2, 2),
+        ),
+    ]);
+    assert_eq!(cells.row_data(1).unwrap().source, other);
+    assert_eq!(cells.row_data(1).unwrap().title, known.title);
+    assert_eq!(cells.row_data(2).unwrap().source, slint::Image::default());
+    // An empty list of pictures leaves everything.
+    stage.stage.bridge.apply_pictures(&[]);
+    assert_eq!(cells.row_data(0).unwrap().source, picture_one);
+    // The row was not rebuilt; the element stays.
+    let element = stage.stage.find("Film 1");
+    stage.show();
+    assert!(element.is_valid());
+    // Re-showing with a picture resolver puts the loaded picture back.
+    let request_for_two = second_request.clone();
+    let loaded = other.clone();
+    stage.show_with(move |request| (request == &request_for_two).then(|| loaded.clone()));
+    assert_eq!(stage.rows()[1].source, other);
+}
+
+#[test]
+fn clearing_pictures_resets_the_tab_and_drops_a_folder() {
+    let stage = six_placeholder_cards();
+    stage.show();
+    stage
+        .stage
+        .bridge
+        .clear_pictures(stage.scope, Some(TitleKind::Film));
+    let view = stage.state();
+    assert_eq!(view.total, 0);
+    assert_eq!(view.cells.row_count(), 0);
+    assert!(view.note);
+    assert_eq!(view.note_body, "Looking…");
+    assert_eq!(view.count, "");
+    assert_eq!(view.sort_label, "Recently added");
+    let model = stage.stage.bridge.0.titles.borrow();
+    assert!(model.films.cells.row_count() == 0);
+    assert!(model.films.requests.is_empty());
+    assert_eq!(stage.kind, TitleKind::Film);
+    drop(model);
+    // clear_pictures for a folder drops its model if present; without one it does nothing.
+    let folder_scope = Scope(77);
+    stage
+        .stage
+        .bridge
+        .0
+        .folders
+        .borrow_mut()
+        .insert(folder_scope.0, crate::bind::files::Folder::default());
+    stage.stage.bridge.clear_pictures(folder_scope, None);
+    assert!(
+        !stage
+            .stage
+            .bridge
+            .0
+            .folders
+            .borrow()
+            .contains_key(&folder_scope.0)
+    );
+    stage.stage.bridge.clear_pictures(Scope(78), None);
+}
+
+#[test]
+fn cards_show_their_states_and_described_bulbs() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&[]);
+    stage.list(&ids(1..=4));
+    stage.show();
+    let request = stage.pending_cards().expect("cards");
+    let cards: Vec<TitleData> = request
+        .ids
+        .iter()
+        .map(|id| {
+            let mut card = rich_film(id.0, &format!("Film {}", id.0), Some("poster"));
+            match id.0 {
+                1 => {}
+                2 => {
+                    card.progress = Progress::InProgress;
+                    card.state.position = MediaTime::from_nanos(22 * MINUTE);
+                }
+                3 => card.progress = Progress::Watched,
+                _ => {
+                    card.progress = Progress::InProgress;
+                    card.state.position = MediaTime::from_nanos(999 * MINUTE);
+                }
+            }
+            data(card, None)
+        })
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+    let rows = stage.rows();
+    assert_eq!(rows[0].state, ui::TitleStateUi::Unwatched);
+    assert_eq!(rows[0].lit, 0);
+    assert_eq!(rows[1].state, ui::TitleStateUi::InProgress);
+    assert_eq!(rows[1].lit, 6);
+    assert_eq!(rows[2].state, ui::TitleStateUi::Watched);
+    assert_eq!(rows[2].lit, 0);
+    assert_eq!(rows[3].state, ui::TitleStateUi::InProgress);
+    assert_eq!(rows[3].lit, 12);
+    let card = stage.stage.find("Film 1");
+    assert_eq!(card.accessible_role(), Some(AccessibleRole::Button));
+    assert_eq!(card.accessible_label().as_deref(), Some("Film 1"));
+    assert_eq!(
+        card.accessible_description().as_deref(),
+        Some("1994, Unwatched")
+    );
+    let _ = ElementHandle::find_by_element_id(&stage.stage.window, "BulbRow");
+    // The bullets inside the cards add no progress indicator.
+    let indicators = ElementQuery::from_root(&stage.stage.window)
+        .match_accessible_role(AccessibleRole::ProgressIndicator)
+        .find_all();
+    assert!(indicators.is_empty(), "{}", indicators.len());
+    assert!(stage.state().cells.row_count() == 4);
+    // The list rows describe their bulbs too and add no progress indicator.
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    let rows = stage.rows();
+    assert_eq!(rows[1].state, ui::TitleStateUi::InProgress);
+    let indicators = ElementQuery::from_root(&stage.stage.window)
+        .match_accessible_role(AccessibleRole::ProgressIndicator)
+        .find_all();
+    assert!(indicators.is_empty(), "{}", indicators.len());
+}
+
+#[test]
+fn titles_layout_is_virtualised_and_picture_requests_are_for_the_span_only() {
+    let stage = ready(TitleKind::Show, &[ItemId(40), ItemId(10), ItemId(30)]);
+    let view = stage.state();
+    assert_eq!(view.total, 3);
+    assert_eq!(view.count, "3 shows");
+    let rows = stage.rows();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].title, "Show 40");
+    assert_eq!(rows[1].title, "Show 10");
+    assert_eq!(rows[2].title, "Show 30");
+    assert_eq!(rows[0].line, "2 seasons");
+    let page = stage.page.borrow();
+    assert_eq!(page.visible_items(), [ItemId(40), ItemId(10), ItemId(30)]);
+    let wanted = page.wanted();
+    assert_eq!(wanted.len(), 3);
+    assert!(
+        wanted
+            .iter()
+            .all(|request| request.size == PictureSize::Grid)
+    );
+}
+
+#[test]
+fn unloaded_cells_are_loading_cards() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&[]);
+    stage.list(&[ItemId(4)]);
+    stage.show();
+    // The span reported itself during the settle; show again before the cards arrive.
+    stage.show();
+    let request = stage.pending_cards().expect("cards for the span");
+    assert_eq!(request.ids, [ItemId(4)]);
+    let view = stage.state();
+    assert_eq!(view.total, 1);
+    let row = view.cells.row_data(0).expect("a loading row");
+    assert_eq!(row.state, ui::TitleStateUi::Loading);
+    assert_eq!(row.lit, 0);
+    assert_eq!(row.title, "");
+    assert_eq!(row.line, "");
+    assert_eq!(row.genres, "");
+    assert_eq!(row.year, "");
+    assert_eq!(row.length, "");
+    assert_eq!(row.score, "");
+    assert_eq!(row.description, "");
+    assert_eq!(row.source, slint::Image::default());
+    assert_eq!(
+        row.placeholder,
+        ui::Palette::get(&stage.stage.window).get_velvet()
+    );
+    // The list row shows no status while waiting for its card.
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    let row = stage.state().cells.row_data(0).expect("a loading row");
+    assert_eq!(row.state, ui::TitleStateUi::Loading);
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&stage.stage.window, "TitleListRow").count(),
+        1
+    );
+}
+
+fn no_picture(_: &PictureRequest) -> Option<slint::Image> {
+    None
+}
+
+#[test]
+fn a_bridge_without_its_window_shows_and_clears_titles() {
+    let stage = Stage::new();
+    let bridge = stage.bridge.clone();
+    let strings = Strings::english();
+    let mut page = TitlesPage::new(TitleKind::Film, 7);
+    // The same resolver with the window and without it covers both sides of the upgrade.
+    bridge.show_titles(Scope(2), TitleKind::Film, &mut page, &strings, no_picture);
+    stage.window.hide().unwrap();
+    drop(stage);
+    bridge.show_titles(Scope(2), TitleKind::Film, &mut page, &strings, no_picture);
+    bridge.clear_titles(TitleKind::Film);
+    bridge.clear_titles(TitleKind::Show);
+}
+
+fn show_cards(stage: &TitlesStage) {
+    let request = stage.pending_cards().expect("show cards");
+    let cards = request
+        .ids
+        .iter()
+        .map(|id| {
+            let mut card = show(id.0, &format!("Show {}", id.0), 2, 8);
+            if id.0 == 2 {
+                card.poster = Some("poster-2".to_owned());
+                card.wash = Some([4, 5, 6]);
+                data(card, Some([4, 5, 6]))
+            } else {
+                data(card, None)
+            }
+        })
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+}
+
+fn load_film_tab(stage: &TitlesStage) -> TitlesPage {
+    let mut films_page = TitlesPage::new(TitleKind::Film, 2);
+    let list = films_page.needs_list().unwrap();
+    assert!(films_page.list(TitlesListData {
+        visit: list.visit,
+        request: list.request,
+        kind: list.kind,
+        ids: vec![ItemId(9)],
+    }));
+    let change = films_page.visible(0, 1);
+    let cards = change.cards.expect("the film's cards");
+    assert!(films_page.cards(TitlesCardsData {
+        request: cards.request,
+        kind: cards.kind,
+        cards: vec![data(
+            rich_film(9, "Film 9", Some("poster-9")),
+            Some([7, 8, 9]),
+        )],
+    }));
+    stage.stage.bridge.show_titles(
+        stage.scope,
+        TitleKind::Film,
+        &mut films_page,
+        &Strings::english(),
+        |_| None,
+    );
+    films_page
+}
+
+#[test]
+fn pictures_update_both_tabs_and_missing_rows_are_safe() {
+    let stage = TitlesStage::new(TitleKind::Show);
+    stage.genres(&[]);
+    stage.list(&[ItemId(1), ItemId(2)]);
+    stage.show();
+    show_cards(&stage);
+    let rows = stage.rows();
+    assert_eq!(rows[0].source, slint::Image::default());
+    assert_eq!(
+        rows[0].placeholder,
+        ui::Palette::get(&stage.stage.window).get_velvet()
+    );
+    assert_eq!(rows[1].source, slint::Image::default());
+    assert_eq!(rows[1].placeholder, slint::Color::from_rgb_u8(4, 5, 6));
+    let _films_page = load_film_tab(&stage);
+    let (film_request, show_request) = {
+        let model = stage.stage.bridge.0.titles.borrow();
+        (
+            model.films.requests[0].clone().expect("a film request"),
+            model.shows.requests[1].clone().expect("a show request"),
+        )
+    };
+    let film_image = picture(3, 4);
+    let show_image = picture(5, 6);
+    stage.stage.bridge.apply_pictures(&[
+        (film_request, film_image.clone()),
+        (show_request, show_image.clone()),
+    ]);
+    let bridge = ui::TitlesBridge::get(&stage.stage.window);
+    assert_eq!(
+        bridge.get_shows().cells.row_data(1).unwrap().source,
+        show_image
+    );
+    assert_eq!(
+        bridge.get_films().cells.row_data(0).unwrap().source,
+        film_image
+    );
+    // A request without a row is ignored.
+    let extra = PictureRequest {
+        key: "extra".to_owned(),
+        item: ItemId(99),
+        size: PictureSize::Grid,
+    };
+    {
+        let mut model = stage.stage.bridge.0.titles.borrow_mut();
+        model.shows.requests.push(Some(extra.clone()));
+    }
+    stage.stage.bridge.apply_pictures(&[(extra, picture(1, 1))]);
+    // Clearing Shows leaves Films; clearing Films resets it to looking.
+    stage.stage.bridge.clear_titles(TitleKind::Show);
+    let bridge = ui::TitlesBridge::get(&stage.stage.window);
+    assert_eq!(bridge.get_shows().total, 0);
+    assert_eq!(bridge.get_shows().cells.row_count(), 0);
+    assert_eq!(bridge.get_shows().note_body, "Looking…");
+    assert_eq!(bridge.get_films().total, 1);
+    assert_eq!(
+        bridge.get_films().cells.row_data(0).unwrap().source,
+        film_image
+    );
+    stage.stage.bridge.clear_titles(TitleKind::Film);
+    let bridge = ui::TitlesBridge::get(&stage.stage.window);
+    assert_eq!(bridge.get_films().total, 0);
+    assert_eq!(bridge.get_films().note_body, "Looking…");
+}
+
+#[test]
+fn a_long_list_creates_only_the_visible_rows() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.genres(&[]);
+    let list: Vec<ItemId> = (0..10_000).map(|index| ItemId(20_000 - index)).collect();
+    stage.list(&list);
+    stage.show();
+    let request = stage.pending_cards().expect("cards for the visible rows");
+    assert!(
+        !request.ids.is_empty() && request.ids.len() < 40,
+        "{}",
+        request.ids.len()
+    );
+    let span = *stage.visible().last().unwrap();
+    assert_eq!(usize::try_from(span.2).unwrap(), 0);
+    assert!(usize::try_from(span.3).unwrap() < 40);
+    let cards = request
+        .ids
+        .iter()
+        .map(|id| data(rich_film(id.0, &format!("Film {}", id.0), None), None))
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+    let rows = stage.rows();
+    assert_eq!(rows.len(), request.ids.len());
+    for (offset, id) in request.ids.iter().enumerate() {
+        assert_eq!(rows[offset].title, format!("Film {}", id.0));
+    }
+    assert!(stage.stage.exists(&format!("Film {}", list[0].0)));
+    stage.stage.wheel(480.0, 400.0, -5000.0);
+    let moved = *stage.visible().last().unwrap();
+    assert!(moved.2 > 0);
+    let request = stage.pending_cards().expect("cards for the new rows");
+    assert!(request.ids.len() < 40);
+    assert_eq!(
+        stage.page.borrow().visible_items().len(),
+        usize::try_from(moved.3 - moved.2).unwrap()
+    );
+    // Scrolling to the end clamps.
+    stage.stage.wheel(480.0, 400.0, -1e7);
+    let end = *stage.visible().last().unwrap();
+    assert!(usize::try_from(end.3).unwrap() <= 10_000);
+    assert!(stage.built().end <= 10_000);
+}
+
+fn row_labels(stage: &Stage, title: &str) -> Vec<ElementHandle> {
+    stage
+        .find(title)
+        .query_descendants()
+        .match_type_name("Label")
+        .find_all()
+}
+
+#[test]
+fn list_rows_align_columns_and_show_episodes_when_there_are_no_seasons() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.genres(&[]);
+    stage.list(&[ItemId(2), ItemId(7)]);
+    stage.show();
+    let request = stage.pending_cards().expect("cards");
+    let cards = request
+        .ids
+        .iter()
+        .map(|id| {
+            if id.0 == 2 {
+                let mut card = film(
+                    2,
+                    "A very long film title that must elide without moving the columns",
+                );
+                card.poster = None;
+                data(card, None)
+            } else {
+                let card = show(7, "Short", 0, 3);
+                data(card, Some([9, 8, 7]))
+            }
+        })
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+    let rows = stage.rows();
+    assert_eq!(
+        rows[0].title,
+        "A very long film title that must elide without moving the columns"
+    );
+    assert_eq!(rows[0].line, "");
+    assert_eq!(rows[0].year, "");
+    assert_eq!(rows[0].length, "");
+    assert_eq!(rows[0].score, "");
+    assert_eq!(rows[0].genres, "");
+    assert_eq!(rows[0].description, "Unwatched");
+    assert_eq!(rows[1].title, "Short");
+    assert_eq!(rows[1].line, "3 episodes");
+    assert_eq!(rows[1].length, "3 episodes");
+    assert_eq!(rows[1].description, "3 episodes, Unwatched");
+    let first_row = stage.stage.find(&rows[0].title);
+    assert!(near(first_row.size().width, 864.0));
+    assert_eq!(first_row.accessible_role(), Some(AccessibleRole::ListItem));
+    assert_eq!(
+        first_row.accessible_label().as_deref(),
+        Some(rows[0].title.as_str())
+    );
+    let first = row_labels(&stage.stage, &rows[0].title);
+    let second = row_labels(&stage.stage, "Short");
+    assert_eq!(first.len(), 6);
+    assert_eq!(second.len(), 6);
+    assert!(near(first[2].size().width, 120.0));
+    assert!(near(first[3].size().width, 120.0));
+    assert!(near(first[4].size().width, 72.0));
+    for index in [2, 3, 4, 5] {
+        assert!(
+            near(
+                first[index].absolute_position().x,
+                second[index].absolute_position().x
+            ),
+            "column {index}: {} {}",
+            first[index].absolute_position().x,
+            second[index].absolute_position().x
+        );
+    }
+}
+
+fn ring_near(stage: &Stage, x: f32, y: f32, height: f32) -> ElementHandle {
+    let ring = ElementHandle::find_by_element_id(&stage.window, "Control::ring").find(|ring| {
+        let place = ring.absolute_position();
+        near(place.x, x) && near(place.y, y) && near(ring.size().height, height)
+    });
+    ring.unwrap_or_else(|| panic!("no ring at {x}, {y} with height {height}"))
+}
+
+#[test]
+fn grid_layout_and_focus_ring_cover_the_artwork_only() {
+    let stage = ready(TitleKind::Film, &ids(1..=8));
+    let card = stage.stage.find("Film 1");
+    let (place, size) = (card.absolute_position(), card.size());
+    assert!(near(size.width, 168.0) && near(size.height, 315.0));
+    let art = card
+        .query_descendants()
+        .match_id("PosterCard::art")
+        .find_first()
+        .expect("the artwork");
+    assert!(near(art.absolute_position().x, place.x));
+    assert!(near(art.absolute_position().y, place.y));
+    assert!(near(art.size().width, 168.0) && near(art.size().height, 252.0));
+    let labels = card.query_descendants().match_type_name("Label").find_all();
+    assert_eq!(labels.len(), 2);
+    assert!(near(labels[0].absolute_position().y - place.y, 262.0));
+    assert!(near(
+        labels[1].absolute_position().y - labels[0].absolute_position().y,
+        labels[0].size().height + 3.0
+    ));
+    // The focus ring goes around the artwork, not the texts below it.
+    stage.stage.click("Film 1");
+    stage.stage.press("x");
+    assert!(stage.stage.ring());
+    let ring = ring_near(&stage.stage, place.x, art.absolute_position().y, 252.0);
+    assert!(near(ring.size().width, 168.0));
+    // The list row rings all of it.
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    let row = stage.stage.find("Film 1");
+    let (row_place, row_size) = (row.absolute_position(), row.size());
+    assert!(near(row_size.width, 864.0) && near(row_size.height, 92.0));
+    stage.stage.click("Film 1");
+    stage.stage.press("x");
+    let ring = ring_near(&stage.stage, row_place.x, row_place.y, 92.0);
+    assert!(near(ring.size().width, row_size.width));
+}
+
+#[test]
+fn reduced_motion_turns_off_lift_and_artwork_fade() {
+    let stage = ready(TitleKind::Film, &ids(1..=8));
+    let card = stage.stage.find("Film 1");
+    let art = card
+        .query_descendants()
+        .match_id("PosterCard::art")
+        .find_first()
+        .expect("the artwork");
+    let picture_element = card
+        .query_descendants()
+        .match_id("Artwork::picture")
+        .find_first()
+        .expect("the picture");
+    let top = art.absolute_position().y;
+    stage.stage.bridge.set_reduced_motion(true);
+    stage.stage.settle();
+    // The lift is instant.
+    let (x, y) = Stage::middle(&card);
+    stage.stage.move_pointer(x, y);
+    stage.stage.pass(1);
+    assert!(near(art.absolute_position().y, top - 3.0));
+    stage.stage.move_pointer(20.0, 580.0);
+    stage.stage.pass(1);
+    assert!(near(art.absolute_position().y, top));
+    // The artwork fades in at once.
+    let request = {
+        let model = stage.stage.bridge.0.titles.borrow();
+        model.films.requests[0].clone().expect("a picture request")
+    };
+    let image = picture(12, 18);
+    stage.stage.bridge.apply_pictures(&[(request, image)]);
+    stage.stage.settle();
+    assert!(near(picture_element.computed_opacity(), 1.0));
+}
+
+#[test]
+fn lift_and_artwork_fade_animate_without_reduced_motion() {
+    let stage = ready(TitleKind::Film, &ids(1..=8));
+    let card = stage.stage.find("Film 1");
+    let art = card
+        .query_descendants()
+        .match_id("PosterCard::art")
+        .find_first()
+        .expect("the artwork");
+    let top = art.absolute_position().y;
+    let (x, y) = Stage::middle(&card);
+    stage.stage.move_pointer(x, y);
+    stage.stage.pass(1);
+    let raised = art.absolute_position().y;
+    assert!(raised < top && raised > top - 3.0, "{raised} {top}");
+    stage.stage.pass(200);
+    assert!(near(art.absolute_position().y, top - 3.0));
+    let picture_element = card
+        .query_descendants()
+        .match_id("Artwork::picture")
+        .find_first()
+        .expect("the picture");
+    let request = {
+        let model = stage.stage.bridge.0.titles.borrow();
+        model.films.requests[0].clone().expect("a picture request")
+    };
+    // Reading the opacity first evaluates the placeholder state (0), as drawing does.
+    assert!(near(picture_element.computed_opacity(), 0.0));
+    stage
+        .stage
+        .bridge
+        .apply_pictures(&[(request, picture(14, 20))]);
+    stage.stage.pass(1);
+    stage.stage.pass(80);
+    let opacity = picture_element.computed_opacity();
+    assert!(opacity > 0.0 && opacity < 1.0, "{opacity}");
+    stage.stage.pass(400);
+    assert!(near(picture_element.computed_opacity(), 1.0));
+}
