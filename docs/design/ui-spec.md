@@ -112,7 +112,9 @@ Koma finds the films and shows in it and brings their artwork and details here."
   cell is 252 + 50 = 302 px high (poster and two text lines), rows are 30 px apart (`grid-row-gap`), and the
   in-progress bulbs sit 8 px under the texts in that gap (5 px bulbs). The card's control is 315 px high so
   the whole card including its bulbs is clickable and focusable, while rows keep the 302 px pitch (`Grid`
-  has one cell height) **[Call]**. Unknown year or subtitle is blank.
+  has one cell height) **[Call]**. A film without a year shows an empty line; a show always shows its
+  seasons (`title-seasons`) or episodes (`title-episodes`, including "0 episodes" when it has no seasons
+  and no episodes).
 - **List:** rows with a 48 × 72 poster, title and genres, year, length, score and status. Title uses
   `Type.button` and genres `Type.card-subtitle`; columns are year (120 px), length (120 px), score (72 px,
   `Type.list-score`) and status (150 px). A film's length is `Xh YYm` with the minutes zero-padded and
