@@ -1,5 +1,6 @@
-# Builds and verifies the installers on every tier-1 OS (ADR-0034). Its checks are listed in .github/rulesets/main-protection.json and are required (live since 2026-12-06); the artefacts are
-# kept for 14 days. Third-party actions are pinned by commit SHA; the comment names the release.
+# Builds and verifies the installers on every tier-1 OS and Linux and Windows arm64 (ADR-0034, ADR-0077). Its checks are
+# listed in .github/rulesets/main-protection.json and are required (live since 2026-12-06); the artefacts are kept for
+# 14 days. Third-party actions are pinned by commit SHA; the comment names the release.
 name: package
 
 on:
@@ -24,8 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04, label: linux }
-          - { os: windows-latest, label: windows }
+          - { os: ubuntu-22.04, label: linux-x64 }
+          - { os: windows-latest, label: windows-x64 }
+          - { os: ubuntu-22.04-arm, label: linux-arm64 }
+          - { os: windows-11-arm, label: windows-arm64 }
           # macOS is off in CI since 2026-12-23 by owner request; see the comment in ci.yml to restore it.
           # - { os: macos-latest, label: macos }
     runs-on: ${{ matrix.os }}
