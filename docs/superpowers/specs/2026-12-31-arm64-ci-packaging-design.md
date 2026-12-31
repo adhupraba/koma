@@ -123,8 +123,11 @@ not validated.
   and `cargo xtask macos` prove x86_64 and code structure before pushing. Remote PR jobs prove arm64 on
   `ubuntu-24.04-arm`, `ubuntu-22.04-arm` and `windows-11-arm`; a release dry run (`workflow_dispatch`) proves the
   five-job release matrix and publish path. A dry run attempted on `feat/arm64-support` (run 52982560062,
-  2026-12-31) was rejected by the `release` environment rules, which allow only `main` and `v*`; it remains to be
-  run on `main` after merge.
+  2026-12-31) had its five `package / …` jobs rejected at 14:33:26–28 by the `release` environment protection
+  rule, which allows only `main` and `v*` ("Branch feat/arm64-support is not allowed to deploy to release due to
+  environment protection rules"), so no package or publish job ran; the `flatpak / flatpak` job (no `release`
+  environment) ran to success, `check` and `publish` were skipped and the whole run failed. The package/publish
+  dry run remains to be run on `main` after merge.
 - Verify register gains V-132 (Windows arm64 runner toolchain), V-133 (Windows arm64 FFmpeg/dav1d/libass/stub
   stack and FFI ABI), V-134 (Windows arm64 NSIS install and PE machines), V-135 (Windows arm64 signing), V-136
   (Linux arm64 packages/tools), V-137 (arm64 libass/FFmpeg callback and `VaList` ABI) and V-138 (Windows arm64

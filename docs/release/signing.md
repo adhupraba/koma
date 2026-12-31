@@ -46,7 +46,7 @@ Choose one:
 Then add the provider's branch to `cargo xtask sign-windows`, add its credentials as secrets of the protected `release`
 environment and run the release workflow.
 
-**signTool discovery.** The `Prepare Windows signing` step looks under
+**signtool discovery.** The `Prepare Windows signing` step looks under
 `%ProgramFiles(x86)%\Windows Kits\10\bin\<version>\<arch>\signtool.exe` (newest installed version first). On an
 x64 runner it looks only for `x64`; when `RUNNER_ARCH` is `ARM64` it prefers `arm64\signtool.exe` and falls back to
 `x64\signtool.exe`. With no `WINDOWS_CERTIFICATE` secret the Windows package stays unsigned; when a certificate is

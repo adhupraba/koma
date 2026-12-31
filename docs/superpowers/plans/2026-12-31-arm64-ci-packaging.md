@@ -159,14 +159,17 @@ libass 0.17.5, FreeType/HarfBuzz/FriBidi; LLVM 22.1.8 on the Windows arm64 runne
   `package / linux-arm64` (2m40s) and `package / windows-arm64` (5m46s) are green (runs 52979423655 and
   52979423584, 2026-12-31; the first arm64 run 52975979597/52975979768 failed `gate / windows-arm64` only on
   coverage, fixed by `rust-lld` in `d6857b4`; no assembly fallback was needed). All 11 checks were green on
-  `723708d`/`0b1e620`.
+  `723708d` (runs 52979423655, 52979423584 and 52979422942); `0b1e620`'s run was cancelled when `47149fc` was
+  pushed (only the x64 mutants and package jobs completed).
 - [ ] Run a release `workflow_dispatch` dry run: attempted on `feat/arm64-support` (run 52982560062,
-  2026-12-31) but rejected immediately by the `release` environment protection rules, which allow only `main` and
-  `v*` tags; run on `main` after merge and confirm all five package jobs, publish, SBOM/checksums/attestations
-  and arm64 artefact names.
+  2026-12-31), where the five `package / …` jobs failed at 14:33:26–28 with "Branch feat/arm64-support is not
+  allowed to deploy to release due to environment protection rules": the `release` environment protection rule
+  rejected them, so no package or publish job ran; the `flatpak / flatpak` job (no `release` environment) ran to
+  success, `check` and `publish` were skipped and the whole run failed. Run the package/publish dry run on `main`
+  after merge and confirm all five package jobs, publish, SBOM/checksums/attestations and arm64 artefact names.
 - [x] Update verify register closed rows/rows with run IDs, dates and timings; finalize `docs/progress.md` with
   measured arm64 results and the ruleset update: V-132, V-133, V-134, V-136, V-137 and V-138 closed 2026-12-31;
-  V-43, V-44, V-46, V-121 and V-135 updated; results and live ruleset recorded in `docs/progress.md`.
+  V-43, V-44, V-46, V-47, V-52, V-121 and V-135 updated; results and live ruleset recorded in `docs/progress.md`.
 - [x] Run local gates: `cargo xtask ci --base origin/main` (fmt 1.2s, clippy 5.6s, deny 2.4s, coverage 123.4s at
   100.00% lines/regions, doc tests 8.3s, 66 mutants: 58 caught, 8 unviable, 0 missed, 81.7s),
   `cargo xtask windows --base origin/main` (clippy 25.4s, tests 144.9s, doc tests 4.4s, 66 mutants: 58 caught,

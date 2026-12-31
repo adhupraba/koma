@@ -65,7 +65,7 @@ are those of `cargo xtask ci`. It refuses to start when the setup is missing or 
 CI stays the gate. A pass here makes a pass there likely, not certain; a failure here can be Wine's.
 
 ## 6. FFmpeg for Windows
-The `gate / windows` job uploads `.ffmpeg/install` as the artefact `ffmpeg-windows-<stamp>`, where the stamp is the SHA-256
+The `gate / windows` job uploads `.ffmpeg/install` as the artefact `ffmpeg-windows-<stamp>` (renamed `ffmpeg-windows-x64-<stamp>` by ADR-0077, 2026-12-31), where the stamp is the SHA-256
 of `xtask/ffmpeg.toml`. `cross-setup` takes the newest one whose run came from this repository and not from a fork, because
 its DLLs are run on the developer's machine. After a change of the pins, or 90 days after the last run, there is none until
 CI has run again.

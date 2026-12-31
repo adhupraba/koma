@@ -174,15 +174,16 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   `--arch=aarch64 --as=clang` from `[configure].windows_arm64`; dav1d builds with `CC=clang-cl` (restored to `CC=cl`
   before FFmpeg); libass's `koma-clang-arm64-asm` patch compiles its aarch64 `.S` files with
   `clang --target=arm64-pc-windows-msvc`. No `gas-preprocessor.pl` is used (GPLv2-or-later). For the coverage gate,
-  Windows arm64 needs `RUSTFLAGS=-C linker=rust-lld`: LLVM's Windows runtime padding-handling defect exposed by
+  Windows arm64 needs `RUSTFLAGS='-C linker=rust-lld'`: LLVM's Windows runtime padding-handling defect exposed by
   `link.exe`'s three-byte `.lprfn` gap leaves `.profraw` symbol names empty (LLVM #243922, rust-lang/rust #150123,
   cargo-llvm-cov#436; checked 2026-12-31); `rust-lld` produced readable profiles in run 52979423655. The gate sets it
   only on `gate / windows-arm64` (not `gate / linux-arm64`); for a local `cargo xtask ci` on Windows arm64, set it
-  yourself: PowerShell `$env:RUSTFLAGS = '-C linker=rust-lld'`, bash `RUSTFLAGS=-C linker=rust-lld`. Package builds
+  yourself: PowerShell `$env:RUSTFLAGS = '-C linker=rust-lld'`, bash
+  `RUSTFLAGS='-C linker=rust-lld' cargo xtask ci`. Package builds
   do not need it. Linux arm64 uses the unchanged Linux recipe. Measured times: warm `gate / linux-arm64` 12m17s and
   `gate / windows-arm64` 12m46s; warm `package / linux-arm64` 2m40s and `package / windows-arm64` 5m46s; the cold
   first arm64 runs were 15m14s, 17m48s (the Windows arm64 gate failed only coverage before the `rust-lld` fix;
-  V-138), 7m1s and 16m39s. `V-132`, `V-133` and `V-138` are closed.
+  V-138), 7m1s and 16m39s. `V-132`, `V-133`, `V-134`, `V-136`, `V-137` and `V-138` are closed.
 
 ## Platform facts about the libass stack (checked 2026-12-20)
 - Linux builds only libass (autotools) against the system fontconfig, FreeType, HarfBuzz and FriBidi; CI and

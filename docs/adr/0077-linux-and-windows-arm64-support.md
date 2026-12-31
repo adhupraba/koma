@@ -122,7 +122,8 @@ The work is not only a matrix addition:
     `docs/testing/strategy.md`, `docs/requirements/owner-requirements.md`, the design doc, `xtask/README.md`,
     `CONTRIBUTING.md`, `AGENTS.md` §1.5, `docs/progress.md`, `docs/roadmap.md`, `docs/release/signing.md`, the
     `xtask/ffmpeg.toml`/patch notes, the FFI ABI comments in `koma-subs` and `koma-ffmpeg`, and the verify
-    register. Add open rows V-132 to V-138 for the arm64 facts that only a real runner can confirm.
+    register. Add rows V-132 to V-138 for the arm64 facts that only a real runner can confirm (V-132, V-133,
+    V-134, V-136, V-137 and V-138 closed 2026-12-31; V-135 remains open for signing).
 
 ## Consequences
 
