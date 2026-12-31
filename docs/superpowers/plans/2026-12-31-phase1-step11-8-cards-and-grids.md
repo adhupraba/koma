@@ -209,7 +209,7 @@ pub fn subtitle(card: &Card, strings: &Strings) -> String
 pub fn length_label(card: &Card, strings: &Strings) -> String
 pub fn score_label(card: &Card, strings: &Strings) -> String
 pub fn genres_label(card: &Card) -> String
-pub fn count_label(kind: TitleKind, count: usize, order: TitleOrder, show: ShowFilter, genre: Option<&str>, strings: &Strings) -> String
+pub fn count_label(kind: TitleKind, count: usize, show: ShowFilter, genre: Option<&str>, strings: &Strings) -> String
 pub fn sort_label(order: TitleOrder, show: ShowFilter, genre: Option<&str>, strings: &Strings) -> String
 pub fn state_label(state: TitleState, strings: &Strings) -> String
 pub fn description_card(card: &Card, strings: &Strings) -> String

@@ -68,13 +68,12 @@ fn count(
     genre: Option<&str>,
     strings: &Strings,
 ) -> String {
-    count_label(kind, number, TitleOrder::Added, show, genre, strings)
+    count_label(kind, number, show, genre, strings)
 }
 
 #[test]
 fn titles_mode_distinguishes_grid_and_list() {
     assert_ne!(TitlesMode::Grid, TitlesMode::List);
-    assert_eq!(TitlesMode::Grid, TitlesMode::Grid.clone());
     assert_eq!(format!("{:?}", TitlesMode::List), "List");
 }
 
@@ -133,6 +132,29 @@ fn film_subtitle_is_its_year() {
     assert_eq!(subtitle(&card, &strings), "");
     card.year = Some(1994);
     assert_eq!(subtitle(&card, &strings), "1994");
+}
+
+#[test]
+fn episodes_and_other_videos_follow_film_rules() {
+    let strings = Strings::english();
+    for kind in [
+        CardKind::Episode {
+            show: ItemId(1),
+            season: Some(2),
+            episode: 3,
+        },
+        CardKind::Other,
+    ] {
+        let mut card = film(6, "Not a film");
+        card.kind = kind;
+        card.year = Some(1994);
+        card.length = Some(MediaTime::from_nanos(100 * MINUTE));
+        card.progress = Progress::InProgress;
+        card.state.position = MediaTime::from_nanos(50 * MINUTE);
+        assert_eq!(subtitle(&card, &strings), "1994", "{kind:?}");
+        assert_eq!(length_label(&card, &strings), "1h 40m", "{kind:?}");
+        assert_eq!(state(&card), TitleState::InProgress(6), "{kind:?}");
+    }
 }
 
 #[test]
@@ -294,15 +316,20 @@ fn state_labels_and_descriptions_omit_empty_pieces() {
     assert_eq!(state_label(TitleState::Watched, &strings), "Watched");
 
     let mut card = film(3, "Descriptions");
-    card.genres = vec!["Drama".to_owned(), String::new(), "Western".to_owned()];
+    card.genres = vec![
+        "Western".to_owned(),
+        String::new(),
+        "Drama".to_owned(),
+        "Comedy".to_owned(),
+    ];
     card.year = Some(1994);
     card.length = Some(MediaTime::from_nanos(45 * MINUTE));
     card.rating_tenths = Some(83);
-    assert_eq!(genres_label(&card), "Drama, Western");
+    assert_eq!(genres_label(&card), "Western, Drama, Comedy");
     assert_eq!(description_card(&card, &strings), "1994, Unwatched");
     assert_eq!(
         description_row(&card, &strings),
-        "Drama, Western, 1994, 0h 45m, 83%, Unwatched"
+        "Western, Drama, Comedy, 1994, 0h 45m, 83%, Unwatched"
     );
 
     let mut blank = film(5, "Blank");
@@ -314,7 +341,7 @@ fn state_labels_and_descriptions_omit_empty_pieces() {
     let mut show_card = show(7, "Show", 2, 10, 5);
     show_card.progress = Progress::InProgress;
     show_card.year = Some(2020);
-    show_card.genres = vec!["Mystery".to_owned()];
+    show_card.genres = vec!["Mystery".to_owned(), "Comedy".to_owned()];
     show_card.rating_tenths = Some(91);
     assert_eq!(
         description_card(&show_card, &strings),
@@ -322,7 +349,7 @@ fn state_labels_and_descriptions_omit_empty_pieces() {
     );
     assert_eq!(
         description_row(&show_card, &strings),
-        "Mystery, 2020, 2 seasons, 91%, In progress"
+        "Mystery, Comedy, 2020, 2 seasons, 91%, In progress"
     );
 }
 
@@ -362,7 +389,6 @@ fn count_labels_have_lowercase_filters_and_join() {
         count_label(
             TitleKind::Film,
             3,
-            TitleOrder::Length,
             ShowFilter::All,
             Some("Western"),
             &strings
@@ -373,7 +399,6 @@ fn count_labels_have_lowercase_filters_and_join() {
         count_label(
             TitleKind::Film,
             0,
-            TitleOrder::Title,
             ShowFilter::All,
             Some("Western"),
             &strings
@@ -381,32 +406,17 @@ fn count_labels_have_lowercase_filters_and_join() {
         "0 films, western"
     );
     assert_eq!(
-        count_label(
-            TitleKind::Film,
-            1,
-            TitleOrder::Year,
-            ShowFilter::Unwatched,
-            None,
-            &strings
-        ),
+        count_label(TitleKind::Film, 1, ShowFilter::Unwatched, None, &strings),
         "1 film, unwatched"
     );
     assert_eq!(
-        count_label(
-            TitleKind::Show,
-            2,
-            TitleOrder::Rating,
-            ShowFilter::InProgress,
-            None,
-            &strings
-        ),
+        count_label(TitleKind::Show, 2, ShowFilter::InProgress, None, &strings),
         "2 shows, in progress"
     );
     assert_eq!(
         count_label(
             TitleKind::Show,
             1,
-            TitleOrder::Added,
             ShowFilter::All,
             Some("Étranger"),
             &strings
@@ -417,7 +427,6 @@ fn count_labels_have_lowercase_filters_and_join() {
         count_label(
             TitleKind::Film,
             20,
-            TitleOrder::Added,
             ShowFilter::Unwatched,
             Some("Western"),
             &strings
@@ -428,7 +437,6 @@ fn count_labels_have_lowercase_filters_and_join() {
         count_label(
             TitleKind::Show,
             4,
-            TitleOrder::Length,
             ShowFilter::InProgress,
             Some("Noir"),
             &strings
@@ -533,9 +541,9 @@ fn picture_request_uses_poster_key_and_size() {
 fn menu_items_include_orders_ticks_submenus_and_tokens() {
     let strings = Strings::english();
     let genres = vec![
+        "Western".to_owned(),
         "Drama".to_owned(),
         "Mystery".to_owned(),
-        "Western".to_owned(),
     ];
     let items = menu_items(
         TitleOrder::Year,
@@ -598,9 +606,9 @@ fn menu_items_include_orders_ticks_submenus_and_tokens() {
     };
     let genres_expected = [
         ("Any genre", 100, false),
-        ("Drama", 101, false),
-        ("Mystery", 102, true),
-        ("Western", 103, false),
+        ("Western", 101, false),
+        ("Drama", 102, false),
+        ("Mystery", 103, true),
     ];
     assert_eq!(genre_items.len(), genres_expected.len());
     for (index, (label, token, tick)) in genres_expected.into_iter().enumerate() {
@@ -615,7 +623,7 @@ fn menu_items_include_orders_ticks_submenus_and_tokens() {
 #[test]
 fn menu_ticks_follow_current_order_show_and_genre() {
     let strings = Strings::english();
-    let genres = vec!["Drama".to_owned(), "Western".to_owned()];
+    let genres = vec!["Western".to_owned(), "Drama".to_owned()];
     let orders = [
         TitleOrder::Added,
         TitleOrder::Title,
@@ -652,7 +660,7 @@ fn menu_ticks_follow_current_order_show_and_genre() {
         let items = menu_items(
             TitleOrder::Added,
             show_filter,
-            Some("Western"),
+            Some("Drama"),
             &genres,
             &strings,
         );
@@ -673,7 +681,7 @@ fn menu_ticks_follow_current_order_show_and_genre() {
 
 #[test]
 fn menu_choice_maps_tokens_and_bounds() {
-    let genres = vec!["Drama".to_owned(), "Western".to_owned()];
+    let genres = vec!["Western".to_owned(), "Drama".to_owned()];
     for (token, order) in [
         (0, TitleOrder::Added),
         (1, TitleOrder::Title),
@@ -696,11 +704,11 @@ fn menu_choice_maps_tokens_and_bounds() {
     assert_eq!(menu_choice(100, &genres), Some(TitlesChoice::Genre(None)));
     assert_eq!(
         menu_choice(101, &genres),
-        Some(TitlesChoice::Genre(Some("Drama".to_owned())))
+        Some(TitlesChoice::Genre(Some("Western".to_owned())))
     );
     assert_eq!(
         menu_choice(102, &genres),
-        Some(TitlesChoice::Genre(Some("Western".to_owned())))
+        Some(TitlesChoice::Genre(Some("Drama".to_owned())))
     );
     for token in [-1, 5, 9, 13, 99, 103, i32::MIN, i32::MAX] {
         assert_eq!(menu_choice(token, &genres), None, "{token}");

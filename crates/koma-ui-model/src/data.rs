@@ -1,5 +1,6 @@
-//! What `koma-app` gives the pages of Files and Library to show. Nothing here is read from a database or a disk by the
-//! pages themselves. `Debug` leaves out every name, title and path (ADR-0028).
+//! What `koma-app` gives the pages of Files, Library, Films and Shows to show, with the picture requests of the title
+//! cards. Nothing here is read from a database or a disk by the pages themselves. `Debug` leaves out every name,
+//! title, genre, path and key (ADR-0028).
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -549,7 +550,6 @@ mod tests {
     #[test]
     fn picture_size_distinguishes_grid_and_row() {
         assert_ne!(PictureSize::Grid, PictureSize::Row);
-        assert_eq!(PictureSize::Grid, PictureSize::Grid.clone());
         assert_eq!(format!("{:?}", PictureSize::Grid), "Grid");
         assert_eq!(format!("{:?}", PictureSize::Row), "Row");
     }

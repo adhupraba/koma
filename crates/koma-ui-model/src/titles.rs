@@ -197,7 +197,6 @@ fn joined<'a>(pieces: impl IntoIterator<Item = &'a str>) -> String {
 pub fn count_label(
     kind: TitleKind,
     count: usize,
-    _order: TitleOrder,
     show: ShowFilter,
     genre: Option<&str>,
     strings: &Strings,
