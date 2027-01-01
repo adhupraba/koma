@@ -60,7 +60,7 @@ D27) until those machines are available. On Windows and macOS the window code (t
   Flatpak allows `org.freedesktop.portal.*` automatically, whereas `org.freedesktop.FileManager1` requires
   `--talk-name=org.freedesktop.FileManager1` in `packaging/flatpak/io.github.adhupraba.koma.yml` once `finish-args:` are
   added in step 11.
-- Credentials use `keyring-core` 1.1.0 with per-OS stores from the `keyring` 4.2.0 ecosystem (all `MIT OR Apache-2.0`):
+- Credentials use `keyring-core` 1.1.1 with per-OS stores from the `keyring` 4.2.0 ecosystem (all `MIT OR Apache-2.0`):
   `zbus-secret-service-keyring-store` 1.0.1 (`crypto-rust`, uses `zbus` 5 matching Slint, no `tokio`),
   `windows-native-keyring-store` 1.1.0 (`windows-sys` 0.61.2), and `apple-native-keyring-store` 1.0.3 (`keychain`).
   Flatpak Secret portal access remains tracked as V-42.

@@ -38,7 +38,8 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
   without a subwoofer, and the sum can pass 1.0 until the limiter.
 - The size of the pieces pushed never changes the result.
 - Samples come from files, so any float may arrive: what is not finite becomes silence, and the rest is cut at ±64 (36 dB above full scale).
-  Without this `rubato` 5.1.1 panics at about 1e37 (2026-12-12).
+  Without this `rubato` 5.1.1 panics at about 1e37 (2026-12-12). 5.2.0 no longer panics (release notes, 2027-01-01);
+  the cut stays.
 - A rate that only converts in blocks longer than a quarter of a second or 65,536 frames (44,101 Hz) is rounded to 10 Hz, above
   327,680 Hz to 100 Hz. The length then changes by the same share: at most 0.5 % at 1 kHz, and 0.02 % from 22 kHz. The limit assumes a
   device rate that is a multiple of 100 Hz. A block gives at least 256 device
