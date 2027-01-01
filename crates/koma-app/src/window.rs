@@ -346,8 +346,8 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let run_result = window.run().context("cannot run the main window");
     // Ensure stages 1 to 3 run even when the event loop exited without a close request.
     run_early_shutdown();
-    // It holds the artwork service: after this only the window's hooks do, and they go with the window in stage 7,
-    // before the session marker.
+    // It holds the artwork service. The window's hooks, `env` and `env_cell` still do: the hooks go with the window in
+    // stage 7, the other two when this function returns, which is before the session marker goes.
     drop(run_early_shutdown);
     let (joined, outcome) = joined_outcome.borrow_mut().take().unwrap_or((true, None));
     let since = shutdown_clock.borrow().unwrap_or_else(Instant::now);
@@ -742,16 +742,18 @@ fn upload_pictures(
     device: wgpu::Device,
     queue: wgpu::Queue,
 ) -> impl FnMut(RenderPhase) + 'static {
-    // Not the whole of `env`: the hook lasts as long as the window, and needs no worker.
+    // Only what the hook uses. The whole of `env` still lives as long as the window, as the bridge's event callback
+    // holds it; it holds the window weakly, so this is no cycle.
     let (pictures, wants) = (Rc::clone(&env.pictures), Rc::clone(&env.wants));
     let window = env.window.clone();
+    // Made once: each call makes a new one, and a frame must not allocate.
+    let bin = env.pictures.borrow().as_ref().map(Artwork::bin);
     move |phase| {
         if phase == RenderPhase::BeforeRendering {
             follow_scale(&window, &wants);
         }
         let mut arrived = Vec::new();
-        if let Some(pictures) = pictures.borrow_mut().as_mut() {
-            let bin = pictures.bin();
+        if let (Some(pictures), Some(bin)) = (pictures.borrow_mut().as_mut(), &bin) {
             arrived = pictures.on_phase(
                 phase,
                 |staged| upload(&device, &queue, bin.clone(), staged),

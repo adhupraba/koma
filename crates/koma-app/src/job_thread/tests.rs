@@ -33,6 +33,8 @@ use crate::workers::{Times, WatchedSource};
 
 /// Long timeout so only broken code reaches it.
 const LIMIT: Duration = Duration::from_secs(20);
+/// How long a woken thread may take to say so: far below the `LIMIT` it waits, so a lost wake fails the test.
+const WOKEN: Duration = Duration::from_secs(2);
 
 const SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -446,25 +448,25 @@ fn a_wish_and_stop_wake_the_thread_that_waits() {
     let inbox = Arc::new(JobInbox::default());
     let over = sleeper(&inbox);
     inbox.missing(koma_core::ItemId(7));
-    assert!(over.recv_timeout(LIMIT).unwrap());
+    assert!(over.recv_timeout(WOKEN).unwrap());
 
     let over = sleeper(&inbox);
     inbox.refresh();
-    assert!(over.recv_timeout(LIMIT).unwrap());
+    assert!(over.recv_timeout(WOKEN).unwrap());
 
     let over = sleeper(&inbox);
     inbox.wake();
-    assert!(over.recv_timeout(LIMIT).unwrap());
+    assert!(over.recv_timeout(WOKEN).unwrap());
     let _ = inbox.take();
 
     let over = sleeper(&inbox);
     inbox.visible(&[koma_core::ItemId(5)]);
-    assert!(over.recv_timeout(LIMIT).unwrap());
+    assert!(over.recv_timeout(WOKEN).unwrap());
     let _ = inbox.take();
 
     let over = sleeper(&inbox);
     inbox.stop();
-    assert!(!over.recv_timeout(LIMIT).unwrap());
+    assert!(!over.recv_timeout(WOKEN).unwrap());
     // Wishes after stop do nothing.
     inbox.missing(koma_core::ItemId(3));
     inbox.refresh();
@@ -1646,15 +1648,33 @@ fn a_wish_that_cannot_be_saved_is_tried_again() {
 }
 
 #[test]
+fn an_empty_wish_withdraws_one_that_could_not_be_saved() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let (alpha, _) = two_films_with_waiting_details(&env);
+
+    env.in_session(&mut |jobs| {
+        with_jobs_triggers(env.folder.path(), true);
+        env.workers.visible(&[alpha]);
+        assert_eq!(jobs.step_caught(), Duration::from_secs(5));
+
+        with_jobs_triggers(env.folder.path(), false);
+        env.workers.visible(&[]);
+        env.advance(Duration::from_secs(5));
+        assert_eq!(jobs.step_caught(), REST);
+    });
+    assert_eq!(enrich_priority(&env, alpha), Some(job_priority::DETAILS));
+}
+
+#[test]
 fn only_the_newest_wish_for_titles_on_screen_waits() {
     let inbox = JobInbox::default();
     inbox.visible(&[ItemId(4), ItemId(9)]);
     inbox.visible(&[ItemId(2)]);
-    assert_eq!(inbox.take().visible, [ItemId(2)]);
-    assert!(inbox.take().visible.is_empty());
+    assert_eq!(inbox.take().visible, Some(vec![ItemId(2)]));
+    assert_eq!(inbox.take().visible, None);
     inbox.visible(&[ItemId(4)]);
     inbox.visible(&[]);
-    assert!(inbox.take().visible.is_empty());
+    assert_eq!(inbox.take().visible, Some(Vec::new()));
 }
 
 #[test]

@@ -98,7 +98,10 @@ fn stopped(inbox: &WatchInbox) -> bool {
 fn the_titles_on_screen_reach_koma_jobs() {
     let workers = workers();
     workers.visible(&[ItemId(8), ItemId(3)]);
-    assert_eq!(workers.jobs.take().visible, [ItemId(8), ItemId(3)]);
+    assert_eq!(
+        workers.jobs.take().visible,
+        Some(vec![ItemId(8), ItemId(3)])
+    );
 }
 
 #[test]

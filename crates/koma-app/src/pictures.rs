@@ -140,6 +140,18 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_of_the_old_scale_that_arrives_after_a_new_one_is_dropped() {
+        let mut wants = Wants::new();
+        let poster = grid("p", 1);
+        wants.set(PAGE, std::slice::from_ref(&poster));
+        let old = wants.id(&poster);
+        assert!(wants.rescale(2.0));
+        assert_eq!(wants.arrived(std::slice::from_ref(&old)), []);
+        let new = wants.id(&poster);
+        assert_eq!(wants.arrived(&[old, new.clone()]), [(new, poster)]);
+    }
+
+    #[test]
     fn a_page_wants_its_pictures_in_the_order_of_its_requests() {
         let mut wants = Wants::new();
         wants.rescale(2.0);

@@ -81,14 +81,15 @@ impl JobParts {
 pub(crate) struct Asked {
     pub missing: BTreeSet<ItemId>,
     pub refresh: bool,
-    pub visible: Vec<ItemId>,
+    /// The titles on screen as newly told; none when nothing new was told, which an empty list is not.
+    pub visible: Option<Vec<ItemId>>,
 }
 
 #[derive(Default)]
 struct Slots {
     missing: BTreeSet<ItemId>,
-    /// The titles on screen, as last told.
-    visible: Vec<ItemId>,
+    /// The titles on screen as last told, until taken.
+    visible: Option<Vec<ItemId>>,
     refresh: bool,
     news: bool,
     stopped: bool,
@@ -117,14 +118,15 @@ impl JobInbox {
         self.news.notify_one();
     }
 
-    /// Notes which titles are on screen, in place of those noted before: only the newest are fetched first, so that
-    /// scrolling through a large library does not raise all of it. Nothing after [`JobInbox::stop`].
+    /// Notes which titles are on screen, in place of those noted before: an empty list withdraws a wish that is not
+    /// saved yet. While `koma-jobs` runs a job or rests after a failure only the newest wish waits; while it is idle
+    /// each wish is saved at once, so titles scrolled past stay raised as well. Nothing after [`JobInbox::stop`].
     pub(crate) fn visible(&self, items: &[ItemId]) {
         let mut slots = lock(&self.state);
         if slots.stopped {
             return;
         }
-        slots.visible = items.to_vec();
+        slots.visible = Some(items.to_vec());
         slots.news = true;
         drop(slots);
         self.news.notify_one();
@@ -206,7 +208,7 @@ impl JobInbox {
         Asked {
             missing: mem::take(&mut slots.missing),
             refresh: mem::take(&mut slots.refresh),
-            visible: mem::take(&mut slots.visible),
+            visible: slots.visible.take(),
         }
     }
 
@@ -265,9 +267,8 @@ impl Jobs<'_> {
         let asked = self.workers.jobs.take();
         self.missing.extend(asked.missing);
         self.refresh |= asked.refresh;
-        // Empty when nothing new was told.
-        if !asked.visible.is_empty() {
-            self.visible = asked.visible;
+        if let Some(visible) = asked.visible {
+            self.visible = visible;
         }
         self.work(now, wall)
             .unwrap_or_else(|error| self.store_failed(&error))
