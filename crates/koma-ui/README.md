@@ -110,8 +110,9 @@ icons of the Files and folder pages were fetched on 2026-12-30, `squares-four.sv
 - Each message of `koma-ui-model`'s `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order
   (tested there).
 - `PosterGrid` and `TitlesRows` report their first visible span only after a 0 ms `Timer`, so the pre-layout span is
-  not sent; later changes report from the `changed` handler. A cell index past the end of `state.cells` uses
-  `TitlesScreen.empty-cell` (loading state, velvet placeholder), never an uninitialised row.
+  not sent; later changes report from the `changed` handler. A cell index past the end of the model, on the Films and
+  Shows screen and on folder pages, uses `EmptyTitle.cell` (loading state, velvet placeholder; `TitlesScreen.empty-cell`
+  for its rows), never an uninitialised row.
 - `TitlesBridge` defaults both tabs to the loading state ("Looking…"); before Rust sets them the Films and Shows pages
   show that note only.
 - `Bulbs` with `described: true` adds no progress-indicator role or label of its own, because the card or row's
