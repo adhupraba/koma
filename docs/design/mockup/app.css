@@ -515,6 +515,11 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 /* ---------- mock-only controls (not part of the design) ---------- */
 .shot .mock{display:none}
 .mock{position:fixed;right:12px;top:84px;z-index:100;font:12px system-ui,sans-serif;color:#bbb}
+/* The player of phase 1, until pull request 11 (UI spec 2.9): back, title, play/pause. */
+.player.basic .p-top .tools,.player.basic .scrub,.player.basic .times,.player.basic .side,.player.basic [data-p=back10],.player.basic [data-p=prev],.player.basic [data-p=next],.player.basic [data-p=fwd10],.player.basic .pause-card,.player.basic .hud-chip,.player.basic .stats-hud,.player.basic .upnext{display:none}
+.player .pwait{display:none;align-self:center}
+.player.loading video,.player.loading canvas,.player.loading .cue,.player.loading .pp{display:none}
+.player.loading .pwait{display:inline-flex}
 .player-open .mock>button{opacity:.3}
 .player-open .mock>button:hover{opacity:1}
 .mock>button{padding:6px 10px;border-radius:7px;background:rgba(20,20,24,.9);border:1px solid #3a3a44;color:#ddd}

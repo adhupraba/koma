@@ -1000,6 +1000,7 @@ function openPlayer(id, ep, fileName, trailer) {
   $('#pTitle').textContent = trailer ? x.title + ': trailer' : x ? x.title : fileName;
   $('#pSub').textContent = !x ? 'Living room NAS' : player.ep ? 'Season ' + player.ep.s + ', episode ' + player.ep.e + ': ' + player.ep.title : x.year + ', ' + x.genres.join(', ');
   closeMenu(true);
+  PEL.classList.remove('basic', 'loading');
   PEL.hidden = false; player.open = true; document.body.classList.add('player-open');
   V.src = FILE; PV.src = FILE; V.muted = true; V.playbackRate = player.speed;
   const t0 = +(Q.get('t') || 0);
@@ -1251,15 +1252,20 @@ document.addEventListener('keydown', e => {
   if (player.open && !sheets.length && !menu) {
     wake();
     const k = e.key.toLowerCase();
+    // The player of phase 1 has only play/pause and skip; ↑ and ↓ move the focus (UI spec 2.9).
+    const basic = PEL.classList.contains('basic');
+    if (basic && e.key === 'Backspace') { e.preventDefault(); return closePlayer(); }
     if (e.key === ' ' || k === 'k') { e.preventDefault(); V.paused ? V.play() : V.pause(); return; }
     if (e.key === 'ArrowLeft' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return seek(-prefs.skip); }
     if (e.key === 'ArrowRight' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return seek(prefs.skip); }
+    if (!basic) {
     if (e.key === 'ArrowUp' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return setVol(player.vol + .1); }
     if (e.key === 'ArrowDown' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return setVol(player.vol - .1); }
     if (k === 'f') return toggleFull();
     if (k === 'm') return setVol(player.muted ? .8 : 0);
     if (k === 'c') return openMenu($('[data-p=subs]'), subsItems(), {alignRight: true});
     if (k === 'i') { player.stats = player.stats === 'Off' ? 'Compact' : player.stats === 'Compact' ? 'Full' : 'Off'; $('#stats').hidden = player.stats === 'Off'; if (player.stats !== 'Off') drawStats(); return; }
+    }
   }
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
     if (inInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
@@ -1278,7 +1284,7 @@ document.addEventListener('keydown', e => {
 // ===================== mock-only panel =====================
 const MOCK = [
   ['Screens', [['Splash', 'splash'], ['Home', 'home'], ['Home, empty library', 'home-empty'], ['Films (grid)', 'films'], ['Films (list)', 'films-list'], ['Films, looking', 'films-looking'], ['Films, empty library', 'films-empty'], ['Films, no matches', 'films-no-match'], ['Shows', 'shows'], ['Shows, looking', 'shows-looking'], ['Shows, empty library', 'shows-empty'], ['Shows, no matches', 'shows-no-match'], ['Files', 'files'], ['Folder', 'folder:nas'], ['Folder, no picture sizes yet', 'folder-no-sizes:nas'], ['Folder, checked every hour', 'folder:local'], ['Folder, deep down', 'folder:nas/Films/Noir/Restored/1950s'], ['Folder, not looked at yet', 'folder:new'], ['Folder, no answer from the disk', 'folder:nas/Camera card'], ['Drive not connected', 'folder:travel'], ['No files found', 'folder:films'], ['Empty folder', 'folder:nas/Home video'], ['Files, every status', 'files:states'], ['Files, no source', 'files:none'], ['Library', 'library'], ['Titles that need review', 'review'], ['Search', 'search'], ['Search results', 'search:lan'], ['No results', 'search:zzz'], ['Film detail', 'film:lantern'], ['Show detail', 'show:static'], ['Settings', 'settings:appearance'], ['Settings, subtitles', 'settings:subtitles']]],
-  ['Player', [['Player', 'player:lantern'], ['Paused', 'player-paused'], ['Gear menu', 'player-menu'], ['Advanced options', 'player-adv'], ['Chapters', 'player-chapters'], ['Playback stats', 'player-stats'], ['Up next', 'player-upnext'], ['Picture in picture', 'player-pip']]],
+  ['Player', [['Player', 'player:lantern'], ['Player, phase 1', 'player-basic'], ['Player, phase 1, loading', 'player-basic-loading'], ['Player, phase 1, error', 'player-basic-error'], ['Paused', 'player-paused'], ['Gear menu', 'player-menu'], ['Advanced options', 'player-adv'], ['Chapters', 'player-chapters'], ['Playback stats', 'player-stats'], ['Up next', 'player-upnext'], ['Picture in picture', 'player-pip']]],
   ['Sheets and menus', [['Add files', 'sheet:add-share'], ['Add an SMB share', 'sheet:add-smb'], ['Connecting', 'sheet:add-smb-connecting'], ['Edit Home', 'sheet:edit-home'], ['Search metadata', 'sheet:edit-meta'], ['Confirm', 'sheet:confirm'], ['First start notice', 'sheet:online'], ['Database recovery', 'sheet:restore'], ['About Koma', 'sheet:about'], ['Get more subtitles', 'sheet:subs'], ['App menu', 'menu:app'], ['Sort and filter', 'menu:sort'], ['Card context menu', 'menu:ctx'], ['Season picker', 'menu:season'], ['Toast', 'toast']]],
 ];
 function syncMock() { $$('#mock [data-pref]').forEach(b => b.classList.toggle('on', ({bg: prefs.bg, m: prefs.reduced ? 'reduced' : 'full', os})[b.dataset.pref] === b.dataset.v)); }
@@ -1330,6 +1336,9 @@ function runScreen(s) {
     case 'show': tab('shows'); return go('show', arg);
     case 'settings': tab('home'); return go('settings', arg || 'general');
     case 'player': tab('home'); return openPlayer(arg || 'lantern');
+    case 'player-basic': tab('home'); openPlayer('lantern'); PEL.classList.add('basic'); return after(() => $('#pp').focus({preventScroll: true}), 600);
+    case 'player-basic-loading': tab('home'); openPlayer('lantern'); PEL.classList.add('basic', 'loading'); return after(() => V.pause(), 300);
+    case 'player-basic-error': tab('home'); return after(() => toast('This video cannot be played'), 300);
     case 'player-paused': tab('home'); openPlayer('lantern'); return after(() => { V.pause(); }, 300);
     case 'player-menu': tab('home'); openPlayer('lantern'); return after(() => gearMenu($('[data-p=gear]')), 600);
     case 'player-adv': tab('home'); openPlayer('lantern'); return after(() => advSheet('Video'), 600);
