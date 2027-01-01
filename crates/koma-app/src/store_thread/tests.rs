@@ -1580,6 +1580,29 @@ fn a_titles_list_that_cannot_be_read_is_answered_after_a_rest_with_its_serial() 
 }
 
 #[test]
+fn titles_cards_that_cannot_be_read_are_answered_after_a_rest_with_their_serial() {
+    let (mut fixture, titles) = with_titles();
+    let other = rusqlite::Connection::open(fixture.folder.path().join("library.db")).unwrap();
+    other
+        .execute_batch("ALTER TABLE item_genres RENAME TO away")
+        .unwrap();
+    let view = View::TitlesCards(CardsRequest {
+        request: 6,
+        kind: TitleKind::Film,
+        ids: vec![titles.amber],
+    });
+    assert_eq!(read(&mut fixture, view).titles_cards, None);
+    assert!(fixture.store.read_again);
+    other
+        .execute_batch("ALTER TABLE away RENAME TO item_genres")
+        .unwrap();
+    fixture.run();
+    let cards = fixture.take().titles_cards.unwrap();
+    assert_eq!((cards.request, cards.kind), (6, TitleKind::Film));
+    assert_eq!(cards.cards.len(), 1);
+}
+
+#[test]
 fn damage_that_a_titles_read_meets_is_noted() {
     let mut fixture = Fixture::prepared(
         |databases| {
@@ -1594,6 +1617,7 @@ fn damage_that_a_titles_read_meets_is_noted() {
     fixture.run();
     fixture.take();
     let view = list_view(7, 5, TitleKind::Film, TitleOrder::Title, None);
+    assert!(!fixture.marked());
     assert_eq!(read(&mut fixture, view).titles_list, None);
     assert!(fixture.store.read_again);
     assert!(fixture.marked());

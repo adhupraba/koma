@@ -94,7 +94,9 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `damage::{is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
   `koma_db::check_files` found.
 - `store_thread::{StoreInbox, Change, View}` — what the interface asks of `koma-store`: changes are done in order and
-  before any view, of each kind of view only the newest waits, and at most 256 changes wait. A change that fails tells
+  before any view, of each kind of view only the newest waits, and at most 256 changes wait. Films and Shows share the
+  slot of each of their three reads (list, genres, cards), so only the current page asks, and again at each visit. A
+  change that fails tells
   the user and reads the views again. The thread also wakes at least every 30 s, so that a source that hangs shows. After a step that panicked, or a view
   that could not be read, it reads everything again once it has rested.
 - `online::Online` — whether a request may go out: offline until the settings are read and until the first start notice

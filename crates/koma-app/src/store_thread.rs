@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use koma_core::{Card, CardKind, ItemId, ItemKey, Source, SourceId, TitleKind, VPath};
+use koma_core::{Card, CardKind, ItemId, ItemKey, Source, SourceId, VPath};
 use koma_db::{Databases, DbError};
 use koma_library::watch::ListWish;
 use koma_ui::data::{
@@ -87,8 +87,9 @@ pub enum View {
     Library,
     /// The Settings page and the first start notice.
     Settings,
-    /// The list of the Films or the Shows page. Each of the three reads of these pages has one slot for both, as only
-    /// one of them is on the screen.
+    /// The list of the Films or the Shows page. Each of the three reads of these pages has one slot for both, although
+    /// both are on the screen during a crossfade: ask only for the page that is current, and ask for everything again
+    /// at each visit of a page (`TitlesPage::visit`), since the other one's request may have taken its place.
     TitlesList(ListRequest),
     /// The genres of the sort menu of the Films or the Shows page.
     TitlesGenres(GenresRequest),
@@ -539,7 +540,8 @@ impl Store {
             View::Library => self
                 .library(visit)
                 .map(|library| self.put(|updates| updates.library = Some(library))),
-            // Their answers carry the visit and the serial of the request, so that the page can tell a late one.
+            // Their answers carry the serial of the request, and those of lists and genres the visit, so that the page
+            // can tell a late one.
             View::TitlesList(request) => self
                 .titles_list(&request)
                 .map(|list| self.put(|updates| updates.titles_list = Some(list))),
@@ -547,7 +549,7 @@ impl Store {
                 .titles_genres(request)
                 .map(|genres| self.put(|updates| updates.titles_genres = Some(genres))),
             View::TitlesCards(request) => self
-                .titles_cards(request.request, request.kind, &request.ids)
+                .titles_cards(&request)
                 .map(|cards| self.put(|updates| updates.titles_cards = Some(cards))),
         };
         if let Err(error) = read {
@@ -661,17 +663,14 @@ impl Store {
             })
     }
 
-    fn titles_cards(
-        &self,
-        request: u64,
-        kind: TitleKind,
-        ids: &[ItemId],
-    ) -> Result<TitlesCardsData, DbError> {
-        self.databases.cards(ids).map(|cards| TitlesCardsData {
-            request,
-            kind,
-            cards: cards.into_iter().map(title_data).collect(),
-        })
+    fn titles_cards(&self, request: &CardsRequest) -> Result<TitlesCardsData, DbError> {
+        self.databases
+            .cards(&request.ids)
+            .map(|cards| TitlesCardsData {
+                request: request.request,
+                kind: request.kind,
+                cards: cards.into_iter().map(title_data).collect(),
+            })
     }
 
     fn library(&self, visit: u64) -> Result<LibraryData, DbError> {

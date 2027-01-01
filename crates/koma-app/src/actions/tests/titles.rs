@@ -443,6 +443,64 @@ fn a_page_that_leaves_is_forgotten_when_its_animation_ends() {
     assert_eq!(stage.settle(), [format!("forget {shows} Some(Show)")]);
 }
 
+/// Films and Shows share the store's slots, so a request of the page that fades out would take the place of one of the
+/// page that takes over, which would then wait for it without end.
+#[test]
+fn a_page_that_fades_out_is_drawn_and_asks_the_store_for_nothing() {
+    let (mut stage, films) = Stage::films();
+    let s = films.0;
+    stage.settle();
+    stage.tab(Tab::Shows);
+    let shows = stage.scope();
+    stage.answer_list(&[40]);
+    let asked = stage.visible(shows, SHOW, 0, 1);
+    assert_eq!(asked[0], "cards Show v2 [40]");
+    // Still fading: a flick or a resize reports a span of Films, with a card that it does not have.
+    assert_eq!(
+        stage.visible(films, FILM, 0, 3),
+        [
+            format!("render {s} Film"),
+            format!("want {s} [30, 10]"),
+            "raise [30, 10, 20]".to_owned(),
+        ]
+    );
+    assert_eq!(
+        stage.chosen(films, FILM, "clear-filters"),
+        [format!("render {s} Film")]
+    );
+    // The next visit asks for all of it.
+    let back = stage.tab(Tab::Films);
+    assert!(back[0].starts_with("list Film v3"), "{back:?}");
+}
+
+#[test]
+fn an_answer_for_a_page_that_fades_out_asks_the_store_for_nothing() {
+    let (mut stage, films) = Stage::films();
+    let s = films.0;
+    stage.settle();
+    stage.library_changed();
+    let request = stage.lists.last().unwrap().clone();
+    stage.tab(Tab::Shows);
+    // The new list has a title near the visible part whose card the page does not have.
+    let titles_list = Some(TitlesListData {
+        visit: request.visit,
+        request: request.request,
+        kind: request.kind,
+        ids: vec![ItemId(50), ItemId(30)],
+    });
+    assert_eq!(
+        stage.updates(Updates {
+            titles_list,
+            ..Updates::default()
+        }),
+        [
+            format!("render {s} Film"),
+            format!("want {s} [30]"),
+            "raise [50, 30]".to_owned(),
+        ]
+    );
+}
+
 #[test]
 fn a_covered_page_keeps_its_pictures_and_one_that_went_at_once_does_not() {
     let (mut stage, films) = Stage::films();
@@ -623,9 +681,16 @@ fn a_choice_without_a_titles_menu_or_page() {
     stage.open_sort(films, FILM);
     let menu = stage.menu_scope().expect("an open menu");
     stage.tab(Tab::Files);
+    // The page still fades: it is drawn, and asks for nothing.
+    assert_eq!(
+        stage.event(choice(menu)),
+        [format!("render {} Film", films.0)]
+    );
     stage.settle();
     // No scope shows the page, so nothing is drawn; the order is kept for the next visit.
-    assert_eq!(stage.event(choice(menu)), ["list Film v1 r3"]);
+    assert_eq!(stage.event(choice(menu)), Vec::<String>::new());
+    stage.tab(Tab::Films);
+    assert_eq!(stage.lists.last().unwrap().query.order, TitleOrder::Title);
 }
 
 #[test]

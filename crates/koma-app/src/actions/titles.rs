@@ -2,6 +2,9 @@
 //!
 //! Each change of a page asks for what the page is then missing, and each render comes before the pictures it wants, so
 //! that no picture is forgotten while a model still shows it.
+//!
+//! Only the page that is current asks the store: Films and Shows share its slots, so a request of a page that fades out
+//! would take the place of one of the page that takes over. A page loses nothing by it, as a visit asks for everything.
 #![forbid(unsafe_code)]
 
 use std::time::Duration;
@@ -38,7 +41,7 @@ impl AppState {
     }
 
     /// The grid or list of the page `scope` has the titles from `first` up to `end` near the visible part. A page that
-    /// is covered still counts: its elements are there and report a new span when the window changes.
+    /// is covered or fades out still counts: its elements are there and report a new span when the window changes.
     pub fn on_titles_visible(
         &mut self,
         scope: Scope,
@@ -47,11 +50,14 @@ impl AppState {
         end: usize,
     ) -> Vec<Action> {
         let mut out = Vec::new();
+        let current = self.active_page == Some(scope);
         let Some(page) = self.shown_page(scope, kind) else {
             return out;
         };
         let change = page.visible(first, end);
-        if let Some(request) = change.cards {
+        if let Some(request) = change.cards
+            && current
+        {
             out.push(Action::Show(
                 View::TitlesCards(request),
                 page.visit_number(),
@@ -73,6 +79,7 @@ impl AppState {
     ) -> Vec<Action> {
         let mut out = Vec::new();
         self.poll_sheets(shell, now, &mut out);
+        let current = self.active_page == Some(scope);
         let Some(page) = self.shown_page(scope, kind) else {
             return out;
         };
@@ -84,7 +91,9 @@ impl AppState {
             }
             Some(TitlesIntent::ClearFilters) => {
                 page.clear_filters();
-                drain(page, &mut out);
+                if current {
+                    drain(page, &mut out);
+                }
                 out.push(Action::RenderTitles { scope, kind });
             }
             Some(TitlesIntent::AddFiles) => self.open_add_files(shell, now, &mut out),
@@ -150,14 +159,17 @@ impl AppState {
         if ours != menu {
             return;
         }
+        let active = self.active_page;
         let slot = self.titles_mut(kind);
         if let Some(choice) = slot.page.menu_choice(token) {
             slot.page.apply(choice);
         }
         // An order keeps the menu open and moves the tick; a closed menu ignores this.
         shell.refresh_menu(menu, slot.page.menu_items(strings));
-        drain(&mut slot.page, out);
         if let Some(scope) = slot.scope {
+            if active == Some(scope) {
+                drain(&mut slot.page, out);
+            }
             out.push(Action::RenderTitles { scope, kind });
         }
     }
@@ -174,6 +186,7 @@ impl AppState {
         out: &mut Vec<Action>,
     ) {
         let sort_menu = self.sort_menu;
+        let active = self.active_page;
         for kind in [TitleKind::Film, TitleKind::Show] {
             let slot = self.titles_mut(kind);
             let page = &mut slot.page;
@@ -199,7 +212,9 @@ impl AppState {
             if !(listed || named || carded) {
                 continue;
             }
-            drain(page, out);
+            if active == Some(scope) {
+                drain(page, out);
+            }
             render(scope, page, out);
             if listed {
                 out.push(Action::RaiseVisible(page.visible_items()));
