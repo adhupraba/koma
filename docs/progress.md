@@ -250,6 +250,7 @@ Step 11, database reads (`feat/db-reads-step11`, 2026-12-29):
 
 Supply chain, `zbus` and `zvariant` (`fix/zvariant-advisory`, 2026-12-29):
 - The `RUSTSEC-2026-0724` ignore and `[bans]` entry were removed from `deny.toml` once `cargo deny` no longer flagged `zbus` 5.19.1, and `zvariant` was updated to `5.15.2` (`zbus` `5.19.2`, `zbus_macros` `5.19.2`, `zvariant_utils` `4.2.1`) for the RustSec `zvariant` memory/panic advisory ([zbus#2273](https://github.com/z-galaxy/zbus/pull/2273)).
+- `zbus` and `zbus_macros` are at `5.19.3` (2027-01-01): RUSTSEC-2026-0752, a deadlock that can stop a D-Bus service from answering calls, affects 5.19.2 ([zbus#2301](https://github.com/z-galaxy/zbus/pull/2301)).
 - zbus 6 has to wait for Slint: `i-slint-backend-winit` 1.19.1 (the newest release) and Slint's main branch require zbus 5 (checked 2026-12-28). Move `koma-platform` and `zbus-secret-service-keyring-store` (2.0.0 uses zbus 6) together with Slint, so that there is one copy; the ignores of RUSTSEC-2026-0370, 0371 and 0372 go then too.
 
 Step 8, match scoring (`feat/library-match-score`, 2026-12-24):

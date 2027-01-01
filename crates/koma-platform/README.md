@@ -76,7 +76,7 @@ D27) until those machines are available. On Windows and macOS the window code (t
   the desktop's own.
 - Flatpak lets every application talk to `org.freedesktop.portal.*`, without a permission in the manifest
   ([Flatpak documentation](https://docs.flatpak.org/en/latest/sandbox-permissions.html)). Not tried yet (V-23, V-25).
-- `zbus` 5.19.2 or later 5.x (MIT; 5.19.1 fixed RUSTSEC-2026-0724, 2026-12-28, and 5.19.2 pulls in `zvariant` 5.15.2 for its memory/panic advisory, 2026-12-29), `async-io` 2.6.0 and `futures-lite` 2.7.0 (both Apache-2.0 or MIT) are direct dependencies on
+- `zbus` 5.19.3 or later 5.x (MIT; 5.19.1 fixed RUSTSEC-2026-0724, 2026-12-28, 5.19.2 pulls in `zvariant` 5.15.2 for its memory/panic advisory, 2026-12-29, and 5.19.3 fixes the service deadlock of RUSTSEC-2026-0752, 2027-01-01), `async-io` 2.6.0 and `futures-lite` 2.7.0 (both Apache-2.0 or MIT) are direct dependencies on
   Linux; they were in the tree already through Slint's winit backend. `zbus` 5 brings `zvariant`, `zbus_names` and
   `zvariant_derive`, which are reported as unmaintained because they were merged into `zbus` 6 (RUSTSEC-2026-0370, -0371
   and -0372, no vulnerability). `deny.toml` ignores them until Slint moves to `zbus` 6; this crate must then move with it,

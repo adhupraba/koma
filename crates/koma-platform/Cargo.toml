@@ -29,9 +29,10 @@ futures-lite = { version = "2.7.0", default-features = false, features = ["std"]
 raw-window-handle = "0.6.2"
 wayland-client = { version = "0.31.15", features = ["dlopen", "system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
-# The major version and the runtime that Slint's winit backend uses, so that there is one copy. 5.19.2 includes the
-# RUSTSEC-2026-0724 fix (5.19.1) and the zvariant 5.15.2 memory/panic fix (zbus#2273).
-zbus = { version = "5.19.2", default-features = false, features = ["async-io"] }
+# The major version and the runtime that Slint's winit backend uses, so that there is one copy. 5.19.3 fixes the
+# service deadlock of RUSTSEC-2026-0752; it also has the RUSTSEC-2026-0724 fix (5.19.1) and the zvariant 5.15.2
+# memory/panic fix (zbus#2273).
+zbus = { version = "5.19.3", default-features = false, features = ["async-io"] }
 # Pure-Rust crypto; shares the sibling `zbus` dependency's `async-io` runtime feature.
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
 
@@ -44,4 +45,4 @@ apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # `bus-impl` lets the tests be the message bus.
-zbus = { version = "5.19.2", default-features = false, features = ["bus-impl"] }
+zbus = { version = "5.19.3", default-features = false, features = ["bus-impl"] }
