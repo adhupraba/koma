@@ -2792,6 +2792,7 @@ dependencies = [
  "koma-metadata",
  "koma-net",
  "koma-platform",
+ "koma-player",
  "koma-render",
  "koma-sources",
  "koma-subs",
