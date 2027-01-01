@@ -20,7 +20,8 @@ Times are passed in, so no module reads a clock.
   shows an item), and `cell_id` and `cell_of` for the ids of the items.
 - `nav` — `Navigation`: the tab and its stack of pages, with their phases and what is visible.
 - `pages` — `Pages` runs a `Navigation` over time. `push`, `pop`, `switch_tab` and `inserted` start the movements,
-  `advance` ends those that are due and returns the scopes of the pages that are gone, `next_wake` says when. `views` gives
+  `advance` ends those that are due and returns the scopes of the pages that are gone (`Shell::advance` then returns
+  `Event::PageGone`), `next_wake` says when. `views` gives
   each page's `Place`, which Slint animates to; `current`, `tab`, `at_first_page` and `is_scrolled` are for the top bar.
 - `overlay` — `Overlays`: sheets (`top_sheet`), the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
   `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a

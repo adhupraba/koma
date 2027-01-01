@@ -160,7 +160,8 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   [plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-6-artwork-service.md), D13. `koma-app` does this in the
   hook of its artwork service.
 - **[Verify]** An element that keeps an old source and is never drawn again does no harm when its texture is gone: Skia's
-  image stays in Slint's cache. Checked with Vulkan's validation layer in step 11, pull request 8 (V-124 in the
+  image stays in Slint's cache. A run with Vulkan's validation layer in step 11, pull request 8b-2, reported nothing but
+  did not force this case; pull request 9 finishes the check (V-124 in the
   [verify register](../../docs/verify-register.md)).
 - Freeing is what costs the UI thread in an upload: each picture has a texture, a view and a buffer of its own, and
   `Queue::submit` frees what nothing else holds. So a caller keeps the upload buffers that `record` gives back and the

@@ -5,8 +5,8 @@ the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md))
 bridge to the plain Rust modules of [`koma-ui-model`](../koma-ui-model/README.md) that decide what the shell does
 ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell around the screens is there
 (top bar, page host, lists, splash), and of the screens the Files, folder, Library, Settings, Films and Shows pages plus
-the Add files sheet; the others follow in step 11. The Films and Shows screens are built in Slint and the bridge but are
-not wired into `koma-app` until step 11 pull request 8b-2.
+the Add files sheet; the others follow in step 11. `koma-app` wires the Films
+and Shows screens since step 11, pull request 8b-2.
 `examples/gallery.rs` shows everything with made-up content.
 
 ## Public API
