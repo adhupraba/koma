@@ -81,11 +81,15 @@ impl JobParts {
 pub(crate) struct Asked {
     pub missing: BTreeSet<ItemId>,
     pub refresh: bool,
+    /// The titles on screen as newly told; none when nothing new was told, which an empty list is not.
+    pub visible: Option<Vec<ItemId>>,
 }
 
 #[derive(Default)]
 struct Slots {
     missing: BTreeSet<ItemId>,
+    /// The titles on screen as last told, until taken.
+    visible: Option<Vec<ItemId>>,
     refresh: bool,
     news: bool,
     stopped: bool,
@@ -109,6 +113,20 @@ impl JobInbox {
             return;
         }
         slots.missing.insert(item);
+        slots.news = true;
+        drop(slots);
+        self.news.notify_one();
+    }
+
+    /// Notes which titles are on screen, in place of those noted before: an empty list withdraws a wish that is not
+    /// saved yet. While `koma-jobs` runs a job or rests after a failure only the newest wish waits; while it is idle
+    /// each wish is saved at once, so titles scrolled past stay raised as well. Nothing after [`JobInbox::stop`].
+    pub(crate) fn visible(&self, items: &[ItemId]) {
+        let mut slots = lock(&self.state);
+        if slots.stopped {
+            return;
+        }
+        slots.visible = Some(items.to_vec());
         slots.news = true;
         drop(slots);
         self.news.notify_one();
@@ -190,6 +208,7 @@ impl JobInbox {
         Asked {
             missing: mem::take(&mut slots.missing),
             refresh: mem::take(&mut slots.refresh),
+            visible: slots.visible.take(),
         }
     }
 
@@ -216,6 +235,8 @@ pub(crate) struct Jobs<'a> {
     asked: bool,
     /// Items whose stored picture was reported missing, kept until queued.
     missing: BTreeSet<ItemId>,
+    /// The titles on screen whose waiting details are to be raised, kept until saved.
+    visible: Vec<ItemId>,
     /// Whether a full metadata refresh was requested, kept until handled.
     refresh: bool,
     /// When the provider pause expires, if a provider failed.
@@ -246,11 +267,18 @@ impl Jobs<'_> {
         let asked = self.workers.jobs.take();
         self.missing.extend(asked.missing);
         self.refresh |= asked.refresh;
+        if let Some(visible) = asked.visible {
+            self.visible = visible;
+        }
         self.work(now, wall)
             .unwrap_or_else(|error| self.store_failed(&error))
     }
 
     fn work(&mut self, now: Instant, wall: SystemTime) -> Result<Duration, StoreError> {
+        if !self.visible.is_empty() {
+            self.databases.raise_enrich(&self.visible)?;
+            self.visible.clear();
+        }
         if !self.missing.is_empty() {
             let missing = &self.missing;
             self.databases.write_jobs(wall, &mut |batch| {
@@ -507,6 +535,7 @@ pub(crate) fn with_jobs(
         providers,
         asked: false,
         missing: BTreeSet::new(),
+        visible: Vec::new(),
         refresh: false,
         closed_until: None,
         upkeep_at: clock().0 + FIRST_UPKEEP,

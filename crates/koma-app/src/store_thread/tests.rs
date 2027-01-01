@@ -5,10 +5,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use koma_core::{FileStat, ItemKind, ItemMetadata, RootLook, SourceFolder, SourceState};
+use koma_core::{
+    FileStat, ItemKind, ItemMetadata, RootLook, SourceFolder, SourceState, TitleKind, TitleOrder,
+};
 use koma_db::{DbFile, LibraryBatch};
 use koma_library::scan_queue::ScanTask;
 use koma_library::watch::WatchAction;
+use koma_ui::data::{TitlesCardsData, TitlesGenresData, TitlesListData};
+use koma_ui::titles::{ShowFilter, TitlesPage, query};
 use tempfile::TempDir;
 
 use super::*;
@@ -1340,4 +1344,348 @@ fn play_updates_workers_playing_flag() {
     fixture.step();
     assert_eq!(rx.recv_timeout(LIMIT).unwrap(), None);
     assert!(!fixture.workers.is_playing());
+}
+
+/// The films and the show of the reads of the Films and Shows pages, added in no order that a read has.
+struct Titles {
+    source: SourceId,
+    birch: ItemId,
+    cedar: ItemId,
+    amber: ItemId,
+    show: ItemId,
+}
+
+fn add_titles(databases: &Databases) -> Titles {
+    let source = databases.user().add_source("Films", "/films").unwrap();
+    let (birch, cedar, amber, show) = databases
+        .write(SystemTime::now(), |batch| {
+            let describe = |item, rating, wash, genres: &[&str]| {
+                let metadata = ItemMetadata {
+                    rating_tenths: Some(rating),
+                    wash_rgb: wash,
+                    genres: genres.iter().map(|&genre| genre.to_owned()).collect(),
+                    ..ItemMetadata::default()
+                };
+                batch
+                    .save_metadata(item, &metadata)
+                    .map(|saved| assert!(saved))
+            };
+            let film = |title, path| {
+                let item = batch.add_item(ItemKind::Film, title, None)?;
+                let file = file(batch, source, path)?;
+                batch.add_part(item, file, 1)?;
+                // Gives the item the key under which it can be marked as watched.
+                let stat = FileStat {
+                    size: 1,
+                    modified: UNIX_EPOCH,
+                };
+                let mut hash = [0; 32];
+                hash[..path.len()].copy_from_slice(path.as_bytes());
+                assert!(batch.set_fingerprint(file, stat, &hash)?);
+                Ok::<_, DbError>(item)
+            };
+            let birch = film("Birch", "Left/b.mkv")?;
+            describe(birch, 50, None, &["Horror"])?;
+            let cedar = film("Cedar", "Kept/c.mkv")?;
+            describe(cedar, 90, Some([200, 100, 50]), &["Western", "Drama"])?;
+            let amber = film("Amber", "Kept/a.mkv")?;
+            describe(amber, 70, None, &["Drama"])?;
+            let key = ItemKey::unmatched_show("yak", None).unwrap();
+            let show = batch.add_show(&key, "Yak", None)?;
+            let kind = ItemKind::Episode {
+                show,
+                season: Some(1),
+                episode: 1,
+            };
+            let episode = batch.add_item(kind, "Yak", None)?;
+            batch.add_part(episode, file(batch, source, "Kept/y.mkv")?, 1)?;
+            describe(show, 60, None, &["Comedy"])?;
+            Ok((birch, cedar, amber, show))
+        })
+        .unwrap();
+    Titles {
+        source,
+        birch,
+        cedar,
+        amber,
+        show,
+    }
+}
+
+/// A fixture with [`add_titles`] that has done its first reads.
+fn with_titles() -> (Fixture, Titles) {
+    let mut fixture = Fixture::new();
+    let titles = add_titles(&fixture.databases);
+    fixture.run();
+    fixture.take();
+    (fixture, titles)
+}
+
+fn list_view(
+    visit: u64,
+    request: u64,
+    kind: TitleKind,
+    order: TitleOrder,
+    genre: Option<&str>,
+) -> View {
+    View::TitlesList(ListRequest {
+        visit,
+        request,
+        kind,
+        query: query(kind, order, ShowFilter::All, genre),
+    })
+}
+
+/// Lets the thread read one view and gives what it put.
+fn read(fixture: &mut Fixture, view: View) -> Updates {
+    fixture.inbox().show(view, 1);
+    fixture.step();
+    fixture.take()
+}
+
+#[test]
+fn a_titles_list_follows_its_query() {
+    use TitleKind::{Film, Show};
+    let (mut fixture, titles) = with_titles();
+    let Titles {
+        birch,
+        cedar,
+        amber,
+        show,
+        ..
+    } = titles;
+    let marked = fixture.databases.set_watched(amber, true).unwrap();
+    assert_eq!(marked.marked(), 1);
+    let cases = [
+        (Film, TitleOrder::Title, None, vec![amber, birch, cedar]),
+        (Film, TitleOrder::Rating, None, vec![cedar, amber, birch]),
+        (Film, TitleOrder::Title, Some("Drama"), vec![amber, cedar]),
+        (Film, TitleOrder::Title, Some("Comedy"), vec![]),
+        (Show, TitleOrder::Title, None, vec![show]),
+    ];
+    for (serial, (kind, order, genre, ids)) in (20..).zip(cases) {
+        let updates = read(&mut fixture, list_view(7, serial, kind, order, genre));
+        // An empty list is an answer too.
+        let list = TitlesListData {
+            visit: 7,
+            request: serial,
+            kind,
+            ids,
+        };
+        assert_eq!(updates.titles_list, Some(list));
+    }
+    let unwatched = View::TitlesList(ListRequest {
+        visit: 8,
+        request: 3,
+        kind: Film,
+        query: query(Film, TitleOrder::Title, ShowFilter::Unwatched, None),
+    });
+    let list = read(&mut fixture, unwatched).titles_list.unwrap();
+    assert_eq!(list.ids, [birch, cedar]);
+}
+
+#[test]
+fn the_genres_of_a_kind_come_by_name_without_those_of_hidden_titles() {
+    let (mut fixture, titles) = with_titles();
+    let genres = |fixture: &mut Fixture, kind| {
+        let view = View::TitlesGenres(GenresRequest {
+            visit: 7,
+            request: 4,
+            kind,
+        });
+        read(fixture, view).titles_genres.unwrap()
+    };
+    let data = |kind, names: &[&str]| TitlesGenresData {
+        visit: 7,
+        request: 4,
+        kind,
+        names: names.iter().map(|&name| name.to_owned()).collect(),
+    };
+    assert_eq!(
+        genres(&mut fixture, TitleKind::Film),
+        data(TitleKind::Film, &["Drama", "Horror", "Western"])
+    );
+    assert_eq!(
+        genres(&mut fixture, TitleKind::Show),
+        data(TitleKind::Show, &["Comedy"])
+    );
+    let left = vpath(titles.source, "Left");
+    fixture
+        .databases
+        .user()
+        .set_folder_included(&left, false)
+        .unwrap();
+    assert_eq!(
+        genres(&mut fixture, TitleKind::Film),
+        data(TitleKind::Film, &["Drama", "Western"])
+    );
+}
+
+#[test]
+fn cards_come_in_the_order_asked_for_with_their_placeholder() {
+    let (mut fixture, titles) = with_titles();
+    let removed = ItemId(999);
+    let view = View::TitlesCards(CardsRequest {
+        request: 6,
+        kind: TitleKind::Film,
+        ids: vec![titles.amber, removed, titles.cedar],
+    });
+    let cards = fixture
+        .databases
+        .cards(&[titles.amber, titles.cedar])
+        .unwrap();
+    assert_eq!(
+        read(&mut fixture, view).titles_cards,
+        Some(TitlesCardsData {
+            request: 6,
+            kind: TitleKind::Film,
+            cards: vec![
+                TitleData {
+                    card: cards[0].clone(),
+                    placeholder: None,
+                },
+                TitleData {
+                    card: cards[1].clone(),
+                    placeholder: Some(koma_artwork::mix_room_rgb([200, 100, 50])),
+                },
+            ],
+        })
+    );
+}
+
+#[test]
+fn a_titles_list_that_cannot_be_read_is_answered_after_a_rest_with_its_serial() {
+    let (mut fixture, titles) = with_titles();
+    let other = rusqlite::Connection::open(fixture.folder.path().join("library.db")).unwrap();
+    other
+        .execute_batch("ALTER TABLE item_genres RENAME TO away")
+        .unwrap();
+    let view = list_view(7, 5, TitleKind::Film, TitleOrder::Title, Some("Drama"));
+    assert_eq!(read(&mut fixture, view).titles_list, None);
+    assert!(fixture.store.read_again);
+    other
+        .execute_batch("ALTER TABLE away RENAME TO item_genres")
+        .unwrap();
+    fixture.run();
+    assert_eq!(
+        fixture.take().titles_list,
+        Some(TitlesListData {
+            visit: 7,
+            request: 5,
+            kind: TitleKind::Film,
+            ids: vec![titles.amber, titles.cedar],
+        })
+    );
+    assert!(!fixture.marked());
+}
+
+#[test]
+fn titles_cards_that_cannot_be_read_are_answered_after_a_rest_with_their_serial() {
+    let (mut fixture, titles) = with_titles();
+    let other = rusqlite::Connection::open(fixture.folder.path().join("library.db")).unwrap();
+    other
+        .execute_batch("ALTER TABLE item_genres RENAME TO away")
+        .unwrap();
+    let view = View::TitlesCards(CardsRequest {
+        request: 6,
+        kind: TitleKind::Film,
+        ids: vec![titles.amber],
+    });
+    assert_eq!(read(&mut fixture, view).titles_cards, None);
+    assert!(fixture.store.read_again);
+    other
+        .execute_batch("ALTER TABLE away RENAME TO item_genres")
+        .unwrap();
+    fixture.run();
+    let cards = fixture.take().titles_cards.unwrap();
+    assert_eq!((cards.request, cards.kind), (6, TitleKind::Film));
+    assert_eq!(cards.cards.len(), 1);
+}
+
+#[test]
+fn damage_that_a_titles_read_meets_is_noted() {
+    let mut fixture = Fixture::prepared(
+        |databases| {
+            databases
+                .write(SystemTime::now(), |batch| {
+                    batch.add_item(ItemKind::Film, "glass-harbour", None)
+                })
+                .unwrap();
+        },
+        |folder| break_pages(folder, "library.db", "glass-harbour"),
+    );
+    fixture.run();
+    fixture.take();
+    let view = list_view(7, 5, TitleKind::Film, TitleOrder::Title, None);
+    assert!(!fixture.marked());
+    assert_eq!(read(&mut fixture, view).titles_list, None);
+    assert!(fixture.store.read_again);
+    assert!(fixture.marked());
+}
+
+#[test]
+fn films_and_shows_share_the_slot_of_each_titles_read() {
+    let fixture = Fixture::new();
+    let inbox = fixture.inbox();
+    let cards = |kind, request| {
+        View::TitlesCards(CardsRequest {
+            request,
+            kind,
+            ids: vec![ItemId(3)],
+        })
+    };
+    let genres = |kind, request| {
+        View::TitlesGenres(GenresRequest {
+            visit: 2,
+            request,
+            kind,
+        })
+    };
+    for (kind, request) in [(TitleKind::Film, 1), (TitleKind::Show, 2)] {
+        let list = list_view(2, request, kind, TitleOrder::Title, None);
+        inbox.show(list, 2);
+        inbox.show(genres(kind, request), 2);
+        inbox.show(cards(kind, request), 2);
+    }
+    let now = Instant::now();
+    assert!(matches!(
+        inbox.next(now),
+        Work::View(
+            View::TitlesList(ListRequest {
+                request: 2,
+                kind: TitleKind::Show,
+                ..
+            }),
+            2
+        )
+    ));
+    assert!(matches!(
+        inbox.next(now),
+        Work::View(View::TitlesGenres(GenresRequest { request: 2, .. }), 2)
+    ));
+    assert!(matches!(
+        inbox.next(now),
+        Work::View(View::TitlesCards(CardsRequest { request: 2, .. }), 2)
+    ));
+    assert!(matches!(inbox.next(now), Work::Idle));
+}
+
+#[test]
+fn a_titles_answer_that_is_read_again_is_dropped_by_the_page() {
+    let (mut fixture, titles) = with_titles();
+    let mut page = TitlesPage::new(TitleKind::Film, 7);
+    page.visit(7);
+    let request = page.needs_list().unwrap();
+    let list = read(&mut fixture, View::TitlesList(request))
+        .titles_list
+        .unwrap();
+    // A page asks for what was added last first; these were added together.
+    assert_eq!(list.ids, [titles.amber, titles.cedar, titles.birch]);
+    assert!(page.list(list.clone()));
+    // After damage or a panic everything that was shown is read again, with the serial of that time.
+    fixture.inbox().again();
+    fixture.step();
+    let again = fixture.take().titles_list.unwrap();
+    assert_eq!(again, list);
+    assert!(!page.list(again));
 }

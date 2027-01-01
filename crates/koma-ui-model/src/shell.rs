@@ -62,6 +62,8 @@ pub enum Event {
     SheetClosed(String),
     /// The active page changed (a page was popped or a tab was opened).
     PageChanged,
+    /// The last animation of a page that left has ended: the page and its elements are gone.
+    PageGone,
 }
 
 /// What Slint needs to know about the focus. The numbers only count up: a change starts something.
@@ -811,20 +813,23 @@ impl Shell {
         }
     }
 
-    /// Does what is due.
-    pub fn advance(&mut self, now: Duration) {
+    /// Does what is due. Returns [`Event::PageGone`] when pages that left are gone now.
+    pub fn advance(&mut self, now: Duration) -> Option<Event> {
         for gone in self.overlays.advance(now) {
             self.focus.forget(gone);
             self.sheets.retain(|(scope, _)| *scope != gone);
             self.anchors.retain(|(scope, _)| *scope != gone);
         }
+        let mut page_gone = None;
         if let Some(pages) = &mut self.pages {
             for gone in pages.advance(now) {
                 self.focus.forget(gone);
                 self.lists.retain(|list| list.scope != gone);
+                page_gone = Some(Event::PageGone);
             }
         }
         self.update_scopes();
+        page_gone
     }
 
     /// When [`advance`](Self::advance) has something to do next.
@@ -1739,6 +1744,27 @@ mod tests {
         shell.advance(ms(240));
         assert_eq!(shell.pages().unwrap().views().len(), 1);
         assert_eq!(shell.next_wake(), Some(ms(260)));
+    }
+
+    #[test]
+    fn a_page_that_has_left_is_told_when_its_animation_ends() {
+        let mut shell = home();
+        assert_eq!(shell.advance(ms(0)), None);
+        shell.open_page(film("a"), ms(0));
+        shell.inserted(Scope(11), ms(0));
+        assert_eq!(shell.advance(ms(240)), None, "no page left");
+        assert!(shell.pop_page(ms(300)));
+        assert_eq!(shell.advance(ms(539)), None, "it still moves");
+        assert_eq!(shell.pages().unwrap().views().len(), 2);
+        assert_eq!(shell.advance(ms(540)), Some(Event::PageGone));
+        assert_eq!(shell.pages().unwrap().views().len(), 1);
+        assert_eq!(shell.advance(ms(600)), None, "it is told once");
+
+        shell.open_tab(Tab::Films, ms(700));
+        let films = shell.pages().unwrap().current();
+        shell.inserted(films, ms(700));
+        assert_eq!(shell.advance(ms(999)), None);
+        assert_eq!(shell.advance(ms(1000)), Some(Event::PageGone), "a tab");
     }
 
     #[test]

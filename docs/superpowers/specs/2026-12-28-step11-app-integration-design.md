@@ -247,6 +247,9 @@ Each has its own plan, written when its turn comes, and its own review. The muta
 > pages; split above 90 mutants, or 25 in `koma-ui`) and 8b-2 (the Films and Shows wiring; split above 130, or 110 in
 > `koma-app`). Row 8 as a whole may go over 300
 > ([plan](../plans/2026-12-31-phase1-step11-8-cards-and-grids.md#split-of-8b)).
+>
+> **Note, 2027-01-01:** 8a, 8b-1 (#194) and 8b-2 are built; a screen now asks the artwork service for pictures. The
+> validation-layer check of V-124 is partial and moves to pull request 9.
 
 Playback (10) comes before Home and the detail pages: it carries the largest risk, gives their buttons something to do, and ends the second program early.
 Pull request 9 is early for the same reason: if real cards miss the frame budget, the later screens are built with the fix.

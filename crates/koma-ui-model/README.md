@@ -20,7 +20,8 @@ Times are passed in, so no module reads a clock.
   shows an item), and `cell_id` and `cell_of` for the ids of the items.
 - `nav` — `Navigation`: the tab and its stack of pages, with their phases and what is visible.
 - `pages` — `Pages` runs a `Navigation` over time. `push`, `pop`, `switch_tab` and `inserted` start the movements,
-  `advance` ends those that are due and returns the scopes of the pages that are gone, `next_wake` says when. `views` gives
+  `advance` ends those that are due and returns the scopes of the pages that are gone (`Shell::advance` then returns
+  `Event::PageGone`), `next_wake` says when. `views` gives
   each page's `Place`, which Slint animates to; `current`, `tab`, `at_first_page` and `is_scrolled` are for the top bar.
 - `overlay` — `Overlays`: sheets (`top_sheet`), the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
   `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
@@ -71,7 +72,7 @@ Times are passed in, so no module reads a clock.
   are pull-style and return `None` while that request is in flight; `list`, `genres` and `cards` accept only an answer
   of the matching kind and visit/serial (a wrong kind is rejected without consuming the in-flight request). `genres`
   clears a chosen genre that has disappeared and asks for a new list. `visible(first, end)` clamps to the list and
-  returns `VisibleChange { cards, items, changed }`; an unchanged range keeps an in-flight cards request, a new range
+  returns `VisibleChange { cards, items }`; an unchanged range keeps an in-flight cards request, a new range
   supersedes it. `show`, `chosen`, `set_view`, `clear_filters`, `apply`, `menu_items`, `menu_choice`, `wanted` and
   `visible_items` drive what to draw and what the user asked for (`TitlesIntent`). When the list changes, `show`
   moves the focus of a `titles/N` node with its title (else the next title still there, else the one before, else

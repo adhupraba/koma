@@ -9,7 +9,10 @@ use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use koma_core::{ItemId, SourceId, SourcesNow};
-use koma_ui::data::{FilesData, FolderData, FolderListing, LibraryData, ScanSummary, SettingsData};
+use koma_ui::data::{
+    FilesData, FolderData, FolderListing, LibraryData, ScanSummary, SettingsData, TitlesCardsData,
+    TitlesGenresData, TitlesListData,
+};
 
 /// Most toasts that wait for the interface.
 const MAX_MESSAGES: usize = 8;
@@ -111,6 +114,12 @@ pub struct Updates {
     pub library: Option<LibraryData>,
     /// The Settings page and the first start notice: one snapshot, which a newer one replaces.
     pub settings: Option<SettingsData>,
+    /// The list of the Films or the Shows page: one snapshot, which a newer one replaces.
+    pub titles_list: Option<TitlesListData>,
+    /// The genres of the Films or the Shows page: one snapshot, which a newer one replaces.
+    pub titles_genres: Option<TitlesGenresData>,
+    /// Cards of the Films or the Shows page: one snapshot, which a newer one replaces.
+    pub titles_cards: Option<TitlesCardsData>,
     /// Whether the library changed: one flag, however often it did.
     pub library_changed: bool,
     /// Result of the folder picker dialog.

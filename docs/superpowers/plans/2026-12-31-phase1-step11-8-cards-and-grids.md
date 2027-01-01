@@ -465,23 +465,23 @@ Write tests first.
 **Files:** `crates/koma-app/src/outbox.rs`, `outbox/tests.rs`; `crates/koma-app/src/store_thread.rs`, `store_thread/tests.rs`
 
 Write tests first.
-- [ ] `View` (`store_thread.rs:73-87`) gains:
+- [x] `View` (`store_thread.rs:73-87`) gains:
 ```rust
 TitlesList { kind: TitleKind, query: TitleQuery, request: u64 },
 TitlesGenres { kind: TitleKind, request: u64 },
 TitlesCards { kind: TitleKind, request: u64, ids: Vec<ItemId> },
 ```
   `Updates` (`outbox.rs:97-123`) gains `titles_list: Option<TitlesListData>`, `titles_genres: Option<TitlesGenresData>`, `titles_cards: Option<TitlesCardsData>`; `Debug`/`PartialEq`/`Eq` still hold (redacted data types). `StoreInbox::same_kind`/`replace_or_push` behaviour unchanged (one waiting request per variant; Films and Shows list requests share the variant so the latest active page wins; tests).
-- [ ] `Store::view` (`store_thread.rs:501-529`) arms:
+- [x] `Store::view` (`store_thread.rs:501-529`) arms:
   - `TitlesList`: `databases.titles(&query)` → `TitlesListData { visit, request, kind, ids }` put into `updates.titles_list`.
   - `TitlesGenres`: `databases.genres(kind)` → names only → `TitlesGenresData`.
   - `TitlesCards`: if `ids.is_empty()` skip DB and return empty data (or put empty cards); else `databases.cards(&ids)` → `TitleData` with placeholder `mix_room_rgb` → `TitlesCardsData`.
   - Errors log through `self.log(&error)` (redacted), set `read_again` as other views; configured `read_again` retries all reads after rest.
   - Empty `TitlesList` is `ids: []`, not an absent slot; tests distinguish `None` from empty.
-- [ ] Outbox tests: each new slot is latest-wins (two puts, second replaces first), independent slots coexist, `take` clears them, Debug has no title/genre/key, `put` wakes once when a new slot appears.
-- [ ] Store tests (real temp DBs, existing style): `titles` returns ids in the requested order/filter (use a library with multiple films/shows, ratings, lengths, genres, progress, favourites ignored); empty result; `genres` names sorted and excludes genres of hidden/left-out titles; `cards` returns requested order, omits a removed id, placeholder `mix_room_rgb(wash)` or none; Debug redaction; a damaged DB takes the damage path and sets `read_again` (as existing tests do).
-- [ ] **Verify:** `cargo test -p koma-app outbox`; `cargo test -p koma-app store_thread`; `cargo test -p koma-app --lib`.
-- [ ] **Commit:** `feat(app): read title lists and cards` (38 chars)
+- [x] Outbox tests: each new slot is latest-wins (two puts, second replaces first), independent slots coexist, `take` clears them, Debug has no title/genre/key, `put` wakes once when a new slot appears.
+- [x] Store tests (real temp DBs, existing style): `titles` returns ids in the requested order/filter (use a library with multiple films/shows, ratings, lengths, genres, progress, favourites ignored); empty result; `genres` names sorted and excludes genres of hidden/left-out titles; `cards` returns requested order, omits a removed id, placeholder `mix_room_rgb(wash)` or none; Debug redaction; a damaged DB takes the damage path and sets `read_again` (as existing tests do).
+- [x] **Verify:** `cargo test -p koma-app outbox`; `cargo test -p koma-app store_thread`; `cargo test -p koma-app --lib`.
+- [x] **Commit:** `feat(app): read title lists and cards` (38 chars)
   - add title list, genre and card views to the store thread
   - add matching outbox slots and redacted tests
 - **Expected mutants:** 8.
@@ -490,7 +490,7 @@ TitlesCards { kind: TitleKind, request: u64, ids: Vec<ItemId> },
 **Files:** `crates/koma-app/src/actions.rs`, `actions/tests.rs`; `crates/koma-ui-model` small additions only if missing from Task 4 (avoid unless required); update `window.rs` call sites for changed signatures (compiles; full wiring Task 15)
 
 Write tests first. This is the largest coordination task; keep functions small and pure where possible.
-- [ ] `Action` (`actions.rs:96-155`) gains (names indicative, keep Debug redacted):
+- [x] `Action` (`actions.rs:96-155`) gains (names indicative, keep Debug redacted):
 ```rust
 RenderTitles { scope: Scope, kind: TitleKind },
 Want { page: u64, requests: Vec<PictureRequest> },
@@ -498,31 +498,31 @@ RaiseVisible(Vec<ItemId>),
 ForgetPictures { scope: Scope, clear_titles: Option<TitleKind> },
 ```
   where `page` for `Want` is `scope.0 as u64` and `ForgetPictures.clear_titles` is `Some(kind)` only if no page view of that kind remains in `shell.pages().views()` (so a new same-kind page is never cleared by an old one leaving).
-- [ ] `AppState` fields: `films: TitlesPage`, `shows: TitlesPage`, `titles_scope: Option<(Scope, TitleKind)>`, `sort_menu: Option<(Scope, TitleKind)>`, `picture_pages: BTreeMap<u64, Option<TitleKind>>` (tracked picture pages for cleanup; `Some(kind)` for a Titles page, `None` for a folder page), `last_raised: Option<(TitleKind, Vec<ItemId>)>`, `last_raised_folder: BTreeMap<Scope, Vec<ItemId>>`, `cleanup_at: Option<Duration>`.
+- [x] `AppState` fields: `films: TitlesPage`, `shows: TitlesPage`, `titles_scope: Option<(Scope, TitleKind)>`, `sort_menu: Option<(Scope, TitleKind)>`, `picture_pages: BTreeMap<u64, Option<TitleKind>>` (tracked picture pages for cleanup; `Some(kind)` for a Titles page, `None` for a folder page), `last_raised: Option<(TitleKind, Vec<ItemId>)>`, `last_raised_folder: BTreeMap<Scope, Vec<ItemId>>`, `cleanup_at: Option<Duration>`.
   `AppState::new` initialises both pages with visit 0; helpers `titles(kind) -> &TitlesPage`, `titles_mut(kind)`, `titles_page_mut(&mut self, kind: TitleKind) -> &mut TitlesPage` (for window `RenderTitles`).
-- [ ] `on_event(event, shell, now, strings)`: signature gains `strings: &Strings` (D15); update window.rs caller (Task 15 can pass `&ui.strings`? `create_bridge` event closure uses `run_step`, which provides strings) and existing tests. Event paths:
+- [x] `on_event(event, shell, now, strings)`: signature gains `strings: &Strings` (D15); update window.rs caller (Task 15 can pass `&ui.strings`? `create_bridge` event closure uses `run_step`, which provides strings) and existing tests. Event paths:
   - `Event::AddFiles` existing.
   - `Event::Chosen { menu, token }`: if `sort_menu` is `Some((scope, kind))` and `scope == menu`: `let choice = titles(kind).menu_choice(token)`; on `Order`/`Show`/`Genre`: `page.apply(choice)`; for an Order, `shell.refresh_menu(menu, page.menu_items(strings))` (keep open, tick moved, focus stays via shell); for a filter, the menu closes, the list need is bumped (`page.needs_list()` → `Action::Show(View::TitlesList { kind, query, request }, visit)`), and `Action::RenderTitles { scope, kind }` keeps the old grid until the data arrives. If `shell.overlays().current_menu()` no longer names `scope`, clear `sort_menu`. Unknown tokens/menus are ignored; `Event::ItemMenu` stays ignored.
   - `Event::PageChanged`: existing; also schedule cleanup (`cleanup_at = Some(now + PAGE_CLEANUP)`; `PAGE_CLEANUP = 300 ms`, after 240 ms nav/tab + margin, reduced motion still waits at most that unless tests advance); maybe use constant from `Motion`? Fixed `Duration::from_millis(300)` documented; `next_wake` includes it.
-- [ ] `sync_active_page` (`630-697`): handle `Route::Tab(Tab::Films|Shows)`:
+- [x] `sync_active_page` (`630-697`): handle `Route::Tab(Tab::Films|Shows)`:
   - `let kind = ...; self.titles_scope = Some((current, kind)); let visit = self.take_visit(); let page = titles_mut(kind); page.visit(visit);`
   - push `Show(View::TitlesList { kind, query, request, visit }, visit)` from `page.needs_list()`, `Show(View::TitlesGenres { kind, request }, visit)` from `page.needs_genres()`, and `Action::RenderTitles { scope: current, kind }`. No `Want` is sent yet: the page has a new scope with no pictures, and the old scope is cleaned up when it is gone.
   - For folder/library/files existing; set `titles_scope = None` when current is not a Titles tab (so stale callbacks ignored); update `active_page` logic (current code returns early if `active_page == Some(current)`). When `library_changed` `re_show_active` called while already on page, handle separately.
-- [ ] `re_show_active(&mut self, shell, out)` (change `&self`→`&mut self`; update calls in `on_updates:368`, `on_tick:585` and tests): for `Route::Tab(Films|Shows)`: `page.refresh()`, push `Show(TitlesList…)`, `Show(TitlesGenres…)`, `RenderTitles`, `Want(page.wanted())`; if sort menu open for this page, `shell.refresh_menu(menu, page.menu_items(strings))` requires strings: `re_show_active` may need `strings: &Strings` param (update `on_updates`/`on_tick`/`refresh` callers/tests) or skip menu refresh on library change until next open; simpler pass strings when available (`on_updates` has strings; `on_tick` has strings). Update signatures and tests. For folder/library/files unchanged.
-- [ ] `on_updates` (`275-378`): before library_changed, accept `updates.titles_list`, `updates.titles_genres`, `updates.titles_cards`:
+- [x] `re_show_active(&mut self, shell, out)` (change `&self`→`&mut self`; update calls in `on_updates:368`, `on_tick:585` and tests): for `Route::Tab(Films|Shows)`: `page.refresh()`, push `Show(TitlesList…)`, `Show(TitlesGenres…)`, `RenderTitles`, `Want(page.wanted())`; if sort menu open for this page, `shell.refresh_menu(menu, page.menu_items(strings))` requires strings: `re_show_active` may need `strings: &Strings` param (update `on_updates`/`on_tick`/`refresh` callers/tests) or skip menu refresh on library change until next open; simpler pass strings when available (`on_updates` has strings; `on_tick` has strings). Update signatures and tests. For folder/library/files unchanged.
+- [x] `on_updates` (`275-378`): before library_changed, accept `updates.titles_list`, `updates.titles_genres`, `updates.titles_cards`:
   - Determine the active kind/scope from `shell.pages()`/`self.titles_scope`; for each accepted page data (`page.list(data)`/`genres(data)`/`cards(data)`), if accepted and active for that kind: if `page.needs_cards()` returns a request, push `Show(View::TitlesCards { kind, request, ids }, page.visit_number())`; push `RenderTitles`; push `Want { page: scope.0 as u64, requests: page.wanted() }`; push `RaiseVisible` with the visible ids when they differ from `last_raised`; update `picture_pages` for the active page scope.
   - `library_changed` (existing `refresh.mark(now)`): if throttled, `on_tick` calls re_show when due; when `re_show_active` runs on a titles page refresh as above; tests for throttle with titles.
   - Folder `updates.folder` etc unchanged except `FolderData.titles` type.
-- [ ] `on_titles_visible(scope, kind, first, end, shell, now)` (public for window): ignore unless `titles_scope == Some((scope,kind))`; `let change = page.visible(first,end)`; push `Show(TitlesCards…)` if `change.cards` Some; push `RenderTitles`; push `Want { page: scope.0 as u64, requests: page.wanted() }`; if `change.items` differs from last raised for kind, push `RaiseVisible(change.items.clone())`.
-- [ ] `on_folder_titles_visible(scope, first, end, shell, now)`: find folder slot, call `page.titles_visible(first,end)`; push `RenderFolder(scope)`; `Want { page: scope.0 as u64, requests: page.titles_wanted() }`; update `last_raised_folder`/push `RaiseVisible` if visible ids changed (map per scope; remove on page gone).
-- [ ] `on_titles_chosen(scope, kind, node, shell, now)`:
+- [x] `on_titles_visible(scope, kind, first, end, shell, now)` (public for window): ignore unless `titles_scope == Some((scope,kind))`; `let change = page.visible(first,end)`; push `Show(TitlesCards…)` if `change.cards` Some; push `RenderTitles`; push `Want { page: scope.0 as u64, requests: page.wanted() }`; if `change.items` differs from last raised for kind, push `RaiseVisible(change.items.clone())`.
+- [x] `on_folder_titles_visible(scope, first, end, shell, now)`: find folder slot, call `page.titles_visible(first,end)`; push `RenderFolder(scope)`; `Want { page: scope.0 as u64, requests: page.titles_wanted() }`; update `last_raised_folder`/push `RaiseVisible` if visible ids changed (map per scope; remove on page gone).
+- [x] `on_titles_chosen(scope, kind, node, shell, now)`:
   - ignore unless active scope/kind; `let intent = titles(kind).chosen(node)`; `SetView`: `page.set_view(mode)`, push `RenderTitles`, `Want(page.wanted())` (row size changes Grid ↔ Row; models drop old images before want); `ClearFilters`: `page.clear_filters()`, push `Show(TitlesList…)` from `page.needs_list()`, `RenderTitles` (keep old note/grid until accepted); `AddFiles`: call `open_add_files(shell, now, out)`; `Activate(_)`: nothing (D2).
-- [ ] `on_titles_open_sort(scope, kind, anchor: Rect, shell, now, strings)`: ignore unless active; `let menu = shell.open_menu(titles(kind).menu_items(strings), Anchor { rect: anchor, at_right: false }, now); self.sort_menu = Some((menu, kind));` (no action).
-- [ ] `on_scale_changed(shell, now) -> Vec<Action>`: re-render active picture pages and re-send wants at the current window scale: Titles → `RenderTitles` + `Want(page.wanted())`; Folder → `RenderFolder` + `Want(page.titles_wanted())`; ignores if no active picture page.
-- [ ] `on_tick`: existing refresh due + folder timeouts; add cleanup: when `cleanup_at` due, compare tracked picture pages (Titles scope + folder scopes) with `shell.pages().views()`; for gone pages push `ForgetPictures { scope, clear_titles: Some(kind) if no remaining view of that tab kind and titles_scope is not that kind else None }`; remove tracked entries; reset `cleanup_at` to the next needed time or none. `next_wake` includes the cleanup time; `on_event(PageChanged)` schedules cleanup when any picture page was visible.
-- [ ] Tests (`actions/tests.rs`, update existing call sites for signatures): entering Films/Shows asks list+genres, renders, updates titles_scope and visit; visible range requests missing cards + render + want order; sort menu open stores scope, chosen order keeps menu open with new ticks and keeps query, chosen filter closes/changes query/requests list; stale menu token ignored; `library_changed` refresh with throttle (same visit, new request serial), old grid kept; page leave cleanup after 300 ms and not before; rapid tab switch leaves new title page untouched; folder titles visible/wants; scale change emits Render+Want; Event::ItemMenu ignored; `Action` Debug no title/key; add-files/clear-filters intents; focus moves not needed here (view-model tests).
-- [ ] **Verify:** `cargo test -p koma-app actions`; `cargo test -p koma-app --lib`.
-- [ ] **Commit:** `feat(app): coordinate titles pages and menus` (45 chars)
+- [x] `on_titles_open_sort(scope, kind, anchor: Rect, shell, now, strings)`: ignore unless active; `let menu = shell.open_menu(titles(kind).menu_items(strings), Anchor { rect: anchor, at_right: false }, now); self.sort_menu = Some((menu, kind));` (no action).
+- [x] `on_scale_changed(shell, now) -> Vec<Action>`: re-render active picture pages and re-send wants at the current window scale: Titles → `RenderTitles` + `Want(page.wanted())`; Folder → `RenderFolder` + `Want(page.titles_wanted())`; ignores if no active picture page.
+- [x] `on_tick`: existing refresh due + folder timeouts; add cleanup: when `cleanup_at` due, compare tracked picture pages (Titles scope + folder scopes) with `shell.pages().views()`; for gone pages push `ForgetPictures { scope, clear_titles: Some(kind) if no remaining view of that tab kind and titles_scope is not that kind else None }`; remove tracked entries; reset `cleanup_at` to the next needed time or none. `next_wake` includes the cleanup time; `on_event(PageChanged)` schedules cleanup when any picture page was visible.
+- [x] Tests (`actions/tests.rs`, update existing call sites for signatures): entering Films/Shows asks list+genres, renders, updates titles_scope and visit; visible range requests missing cards + render + want order; sort menu open stores scope, chosen order keeps menu open with new ticks and keeps query, chosen filter closes/changes query/requests list; stale menu token ignored; `library_changed` refresh with throttle (same visit, new request serial), old grid kept; page leave cleanup after 300 ms and not before; rapid tab switch leaves new title page untouched; folder titles visible/wants; scale change emits Render+Want; Event::ItemMenu ignored; `Action` Debug no title/key; add-files/clear-filters intents; focus moves not needed here (view-model tests).
+- [x] **Verify:** `cargo test -p koma-app actions`; `cargo test -p koma-app --lib`.
+- [x] **Commit:** `feat(app): coordinate titles pages and menus` (45 chars)
   - route Films, Shows and folder title requests through AppState
   - handle sort menu choices, refresh, cleanup and scale changes
   - emit render, want and visible job actions in a fixed order
@@ -532,7 +532,7 @@ ForgetPictures { scope: Scope, clear_titles: Option<TitleKind> },
 **Files:** new `crates/koma-app/src/pictures.rs` (with `#[cfg(test)] mod tests` or `pictures/tests.rs`), `crates/koma-app/src/lib.rs`; `crates/koma-app/src/workers.rs`, `workers/tests.rs`; `crates/koma-app/src/job_thread.rs`, `job_thread/tests.rs`
 
 Write tests first.
-- [ ] `pictures.rs`:
+- [x] `pictures.rs`:
 ```rust
 pub struct Wants { /* per page: requests + Vec<Wanted>; by_id: HashMap<PictureId, PictureRequest>; */ }
 impl Wants {
@@ -546,10 +546,10 @@ impl Wants {
 pub fn size_bucket(size: PictureSize) -> SizeBucket; // Grid -> SizeBucket::Grid, Row -> SizeBucket::Row
 ```
   `set`: map each request to `Wanted { id: PictureId::new(request.key.clone().into(), size_bucket(request.size), scale), item: request.item }`, preserve request order exactly, update reverse map only for ids used by any page (remove old ids no page uses; shared ids across pages stay until all pages drop them); return the `Wanted` list for `Artwork::want(page, …)`. `remove`: drop page and reverse entries no other page uses (caller still calls `Artwork::want(page, Vec::new())`). `requests_for`: return only arrived ids currently mapped, in arrived order (dedupe if same id arrives once); unknown ignored. Debug omits keys. Tests: mapping Grid/Row and scales 1/1.33/2 (168/252, 48/72 sizes via PictureId::size), order preserved, two pages sharing an id, removing one page keeps reverse mapping, removing last removes it, re-set replaces old page ids, `requests_for` order/filter/unknown, empty page, Debug redaction.
-- [ ] `Workers::visible(&self, items: &[ItemId])` (`workers.rs` near `picture_missing:404`): forwards to `self.jobs.visible(items)`; no DB.
-- [ ] `JobInbox` (`job_thread.rs:79-200`): `Slots.visible: BTreeSet<ItemId>`; `Asked.visible`; `JobInbox::visible(items: &[ItemId])` inserts and wakes unless `stopped`; `take()` drains; `Jobs` gets `visible: BTreeSet<ItemId>` (like `missing`); `Jobs::work` at the top (before missing handling, `job_thread.rs:253-262`): if `!self.visible.is_empty()`, `self.databases.raise_enrich(&self.visible)?`, clear set; on `StoreError` propagate through existing `work` → `store_failed` path; still no new job rows. Tests in `job_thread/tests.rs`: visible wish raises an existing `Enrich` job to `VISIBLE` before a pick; does not create a job for an item with none; empty/stopped ignored; a visible wish after stop does nothing; existing `missing` behaviour unchanged.
-- [ ] **Verify:** `cargo test -p koma-app pictures`; `cargo test -p koma-app workers`; `cargo test -p koma-app job_thread`.
-- [ ] **Commit:** `feat(app): map wants and raise visible jobs` (44 chars)
+- [x] `Workers::visible(&self, items: &[ItemId])` (`workers.rs` near `picture_missing:404`): forwards to `self.jobs.visible(items)`; no DB.
+- [x] `JobInbox` (`job_thread.rs:79-200`): `Slots.visible: BTreeSet<ItemId>`; `Asked.visible`; `JobInbox::visible(items: &[ItemId])` inserts and wakes unless `stopped`; `take()` drains; `Jobs` gets `visible: BTreeSet<ItemId>` (like `missing`); `Jobs::work` at the top (before missing handling, `job_thread.rs:253-262`): if `!self.visible.is_empty()`, `self.databases.raise_enrich(&self.visible)?`, clear set; on `StoreError` propagate through existing `work` → `store_failed` path; still no new job rows. Tests in `job_thread/tests.rs`: visible wish raises an existing `Enrich` job to `VISIBLE` before a pick; does not create a job for an item with none; empty/stopped ignored; a visible wish after stop does nothing; existing `missing` behaviour unchanged.
+- [x] **Verify:** `cargo test -p koma-app pictures`; `cargo test -p koma-app workers`; `cargo test -p koma-app job_thread`.
+- [x] **Commit:** `feat(app): map wants and raise visible jobs` (44 chars)
   - add Wants mapping between PictureRequest and artwork ids
   - add the visible wish to the job inbox and raise enrich jobs
 - **Expected mutants:** 10.
@@ -558,32 +558,32 @@ pub fn size_bucket(size: PictureSize) -> SizeBucket; // Grid -> SizeBucket::Grid
 **Files:** `crates/koma-app/src/window.rs` (coverage-excluded), `docs/testing/coverage-exclusions.md` (update the `window.rs` reason), `crates/koma-app/src/actions.rs` tiny call-site adapters if Task 13 left any; record the validation outcome in `docs/verify-register.md` in Task 16
 
 No new logic in `window.rs`; everything it calls is tested in `pictures.rs`, `actions.rs`, `bind/titles.rs`, `bind/files.rs`.
-- [ ] `Env`/UI state gains `wants: Rc<RefCell<Wants>>` and a `last_scale: Cell<f32>` (tiny comparison state in `window.rs`; `Wants` stays the tested state). `Wants::new(window.scale_factor())`.
-- [ ] `execute_actions` (`window.rs:119-181`):
+- [x] `Env`/UI state gains `wants: Rc<RefCell<Wants>>` and a `last_scale: Cell<f32>` (tiny comparison state in `window.rs`; `Wants` stays the tested state). `Wants::new(window.scale_factor())`.
+- [x] `execute_actions` (`window.rs:119-181`):
   - `RenderTitles { scope, kind }`: with the window, borrow the UI state, get `page = ui.app.titles_page_mut(kind)`, and call `ui.bridge.show_titles(scope, kind, page, &ui.strings, |request| resolve_picture(&env.pictures, scale, request))`. `resolve_picture` borrows `pictures` only for the lookup and returns `Option<slint::Image>` (a clone of `Artwork::picture(id)`); the id is `PictureId::new(request.key.clone().into(), size_bucket(request.size), scale)`. No borrow is held across a model change: the closure is called per row while `show_titles` builds cells, and no Slint callback runs during that loop; the short per-call borrow keeps it safe if one does.
   - `Want { page, requests }`: `let scale = window.scale_factor(); let wanted = env.wants.borrow_mut().set(page, &requests, scale); if let Some(p) = env.pictures.borrow_mut().as_mut() { p.want(page, wanted); }`; drop borrows before returning. Must run after `RenderTitles`/`RenderFolder` in the action list.
   - `RaiseVisible(items)`: `env.workers.visible(&items)`.
   - `ForgetPictures { scope, clear_titles }`: `env.wants.borrow_mut().remove(scope.0 as u64)`; if a service exists, `p.want(scope.0 as u64, Vec::new())`; then `bridge.clear_pictures(scope, clear_titles)` (folder model by scope, or titles by kind when `clear_titles` is `Some`).
   - Existing arms adapt `RenderFolder` to pass the same resolver; `show_folder` signature from Task 11.
-- [ ] `wire_pages` (`window.rs:377-454`): add `TitlesBridge` callback wiring:
+- [x] `wire_pages` (`window.rs:377-454`): add `TitlesBridge` callback wiring:
   - `on_open_sort(scope, kind, place)` → run_step `app.on_titles_open_sort(Scope(scope), kind_from_ui(kind), rect_from_place(place), shell, now, strings)`.
   - `on_chosen(scope, kind, node)` → `app.on_titles_chosen(...)`.
   - `on_visible(scope, kind, first, end)` → `app.on_titles_visible(...)`.
   - `FilesBridge.on_titles_visible(scope, first, end)` → `app.on_folder_titles_visible(Scope(scope), first, end, shell, now)`.
   - `create_bridge`'s events closure (`window.rs:334-357`) passes `strings` into `app.on_event(event, shell, now, strings)` (via `run_step` closure parameter).
   - `kind_from_ui`: `TitleKindUi::Films => TitleKind::Film`, etc.; `whole` conversions as bind does; anchor `Place {x,y,width,height}` → `Rect`.
-- [ ] `upload_pictures` (`window.rs:641-689`) / `install_notifier`:
+- [x] `upload_pictures` (`window.rs:641-689`) / `install_notifier`:
   - Call `pictures.on_phase(...)` in a scope; capture `arrived: Vec<PictureId>`; drop the mutable borrow.
   - If `arrived` non-empty: under a short immutable borrow of `pictures` and `wants`, for each `(id, request) = wants.borrow().requests_for(&arrived)` clone the image from `pictures.picture(&id)` → owned `Vec<(PictureRequest, slint::Image)>`; drop both borrows; then `with_ui(|ui| ui.bridge.apply_pictures(&pairs))` (no service borrow held; callbacks cannot re-enter service). If the window/UI_STATE is gone, drop pairs.
   - On `RenderingSetup`/`BeforeRendering`, compare `window.scale_factor()` to `last_scale`; if changed (and finite > 0), update and schedule a UI step (`weak.upgrade_in_event_loop` or `run_step` after dropping borrows) that calls `app.on_scale_changed(shell, now)` → actions re-render active picture pages (which clears old-size images with resolver returning None for new PictureIds) and `Want` at new scale; tests for `pictures`/actions; manual V-139. Avoid calling during `RenderingSetup` before UI_STATE exists; guard.
   - Shutdown `clear`/teardown unchanged; `ForgetPictures`/model clear on shutdown handled by window dropping models; no extra.
-- [ ] `docs/testing/coverage-exclusions.md`: update `window.rs` reason to mention titles bridge callbacks, picture want/arrive/scale hooks and folder title visibility.
-- [ ] Manual checks (record commands/results in Task 16 docs):
+- [x] `docs/testing/coverage-exclusions.md`: update `window.rs` reason to mention titles bridge callbacks, picture want/arrive/scale hooks and folder title visibility.
+- [x] Manual checks (record commands/results in Task 16 docs):
   - Build with `eval "$(cargo xtask ffmpeg env)"` and run `cargo run -p koma-app -- --safe-mode` (or normal) under a temporary data dir with a few sample videos/pictures from the test fixtures; scroll Films/Shows grid/list, sort/filter, switch tabs, open a folder page, watch placeholder→picture fade, switch grid/list, move window/resize; no full-screen GPU run on the owner's desktop without asking (AGENTS §7).
   - **V-124:** run the same scrolling/page-change/tab-switch scenario with Vulkan validation layer enabled (e.g. `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` on Linux; `VK_LOADER_LAYERS_ENABLE` if required) and check the log has no validation errors from dropped/reused textures, including pictures evicted after scroll and after switching pages/views. If clean, note to close V-124 in Task 16; if issues, leave open with the finding.
   - Verify no title/genre/key appears in the log (`ADR-0028`).
-- [ ] **Verify:** `cargo check -p koma-app`; `cargo test -p koma-app`; `cargo xtask lint-tokens`; `cargo xtask check-docs`; manual runs above.
-- [ ] **Commit:** `feat(app): wire titles pages and pictures` (41 chars)
+- [x] **Verify:** `cargo check -p koma-app`; `cargo test -p koma-app`; `cargo xtask lint-tokens`; `cargo xtask check-docs`; manual runs above.
+- [x] **Commit:** `feat(app): wire titles pages and pictures` (41 chars)
   - wire titles callbacks, picture wants, arrivals and page cleanup
   - detect scale changes and update the coverage exclusion reason
   - record manual and validation-layer results for V-124
@@ -592,20 +592,36 @@ No new logic in `window.rs`; everything it calls is tested in `pictures.rs`, `ac
 ### Task 16: Integration Test, Documents and Gate of 8b
 **Files:** `crates/koma-app/tests/library.rs` (extend harness with a titles-and-pictures step; or add `tests/titles.rs` sharing helpers); `docs/superpowers/specs/2026-12-28-step11-app-integration-design.md` (dated note for PR 8), `docs/progress.md`, `docs/roadmap.md`, `docs/architecture/overview.md`, `docs/i18n.md`, `docs/verify-register.md`, `crates/koma-app/README.md`, `crates/koma-db/README.md`, `crates/koma-ui/README.md`, `crates/koma-ui-model/README.md`
 
-- [ ] Extend `crates/koma-app/tests/library.rs` (real temp dirs, SQLite, `koma-store`, `Workers`, `Artwork<DecodedImage, DecodedImage>`, `DiskCache`) with `titles_list_cards_and_pictures`:
+- [x] Extend `crates/koma-app/tests/library.rs` (real temp dirs, SQLite, `koma-store`, `Workers`, `Artwork<DecodedImage, DecodedImage>`, `DiskCache`) with `titles_list_cards_and_pictures`:
   - The existing harness creates a source with sample films/shows and a fake provider with PNG posters; after enrichment (or direct fixture setup) call `Workers.store().show(View::TitlesList { kind: Film, query: TitleQuery { order: TitleOrder::Title, ..Default::default() }, request: 1 }, visit)` and take `Updates.titles_list`; assert ids in title order and all films; call `View::TitlesGenres` and assert genre names; build `TitlesPage::new(Film, visit)`, feed list/genres, `visible(0, 4)`, request cards, call `View::TitlesCards` and take `updates.titles_cards`; assert `TitleData.card` content and `placeholder == card.wash.map(mix_room_rgb)`; request pictures via `pictures::Wants::new(1.0).set(page, &page.wanted(), 1.0)` and `Artwork::want`, pump `before_frame` until arrived ids include a poster `PictureId` and `picture(&id)` exists; assert `requests_for` maps it back to the `PictureRequest`; feed a second page/filter and a stale request serial to confirm dropped answers. Also call `Workers::visible(&[item])` with a queued Enrich job and assert its priority becomes `job_priority::VISIBLE` (read through the job store helper the existing `job_thread` tests use).
   - Keep the test bounded (`wait_until` with 20 s limit like `library.rs:206-215`), no sleeps for ordering.
-- [ ] Documents:
+- [x] Documents:
   - Step 11 design dated note (2026-12-31): PR 8 split into 8a/8b; `raise_enrich`; placeholder from wash/BlurHash not decoded; card activation waits PR 13; pull request 9 follows; scale change handled with V-139.
   - `docs/progress.md`: move 8a/8b out of "In flight" after merge; add deferred findings: (a) activating cards/rows does nothing until detail pages (PR 13), `Event::ItemMenu` ignored; (b) thousands separator not added in PR 8; (c) grid uniform pitch (D6) differs from mock-up for rows without progress after a progress row; (d) 50k-film `genres()` over budget still (already listed, repeat if needed); (e) V-139 open if not verified; (f) `TitlesBridge` fixed films/shows transient on rapid tab switch; (g) list separator `", "` literal as documented; plus actual 8a/8b coverage/mutant numbers from CI.
   - `docs/roadmap.md` step 11 status; `docs/architecture/overview.md` (titles view-model, `TitlesBridge`, `pictures`, `raise_enrich`); `docs/i18n.md` note on list separator/lowercase count; crate READMEs (`koma-app` new actions/store views/pictures/job wish; `koma-db` raise_enrich; `koma-ui`/`koma-ui-model` any remaining docs).
   - `docs/verify-register.md`: close V-124 only if Task 15 validation was clean (move to Closed with outcome/date; otherwise update row with finding and keep open); add **V-139** open if multi-monitor scale not checked on real hardware (assumption: moving window across scale factors re-renders and resends wants at the new physical size; where `pictures.rs`/`window.rs`; resolved by a real multi-monitor check on Linux/Windows; Owner Claude; Open); leave V-135 open (V-46 is already closed, run 52988220822); update "Last reviewed" date 2026-12-31.
-- [ ] Gates:
+- [x] Gates:
   - `cargo fmt --check`; `cargo clippy --workspace --all-targets --all-features`; `cargo test -p koma-db`; `cargo test -p koma-ui-model`; `cargo test -p koma-ui`; `cargo test -p koma-app`; `cargo xtask lint-tokens`; `cargo xtask check-docs`; `cargo xtask check-exclusions`; `cargo xtask ci --base origin/main`; `cargo xtask windows --base origin/main`; `cargo xtask macos`; `cargo mutants --list --in-diff`; report actual outputs in the PR.
-- [ ] **Commit:** `docs(app): document titles wiring and gate` (43 chars)
+- [x] **Commit:** `docs(app): document titles wiring and gate` (43 chars)
   - add the titles integration test through store and artwork
   - update progress, roadmap, design note and verify rows
 - **Expected mutants:** 3 (test-only plus any tiny adapter; actual count from `cargo mutants`).
+
+---
+
+## Changed while building (8b-2)
+
+A check of Tasks 10 to 16 against the code before building, and the reviews of each task, replaced the task text above in these points. The code and the crate READMEs are the reference.
+
+- **Views (Task 12):** `View::TitlesList`, `TitlesGenres` and `TitlesCards` carry the page model's own requests (`ListRequest`, `GenresRequest`, `CardsRequest`).
+- **Page cleanup (Task 13):** no timer. The shell says `Event::PageGone` when the last animation of a page that left has ended; `AppState` forgets the pages that are not among the views.
+- **Pages and spans (Task 13):** a new page, and a switch between grid and list, resets the span before the next render. Callbacks are checked against the page's scope, so a covered page still reports. Only the current page asks the store and raises jobs.
+- **Order (D13):** each render comes before the pictures it wants; a page that goes lets go of its models before nothing wants its pictures.
+- **Sort menu (D15):** it is anchored at the right of its button, and a new list of genres refreshes an open menu, as a genre's token is its place in the list.
+- **Pictures (Task 14):** `Wants` keeps the requests of each page and one scale (`rescale`, `id`, `set`, `arrived`), without a reverse map.
+- **Visible job wish (D14):** the newest wish replaces the one before, it does not add to it; an empty one withdraws a wish that was not saved. While `koma-jobs` is idle each wish is saved at once.
+- **Integration test (Task 16):** it is `crates/koma-app/tests/titles.rs`, drives the page with its own requests and does not check the priority of a queued job.
+- **V-124:** not closed; pull request 9 finishes it on the real GPU. V-139 and V-140 are new rows of the [verify register](../../verify-register.md).
 
 ---
 

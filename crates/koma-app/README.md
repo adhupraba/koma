@@ -9,15 +9,16 @@ database opening with the recovery sheet and post-first-frame integrity check, a
 ([design](../../docs/superpowers/specs/2026-12-28-step11-app-integration-design.md)).
 
 Since pull request 6b ([plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-6-artwork-service.md)) it has the
-artwork service, which loads stored pictures on two threads and hands them to the frame as textures. No screen asks it
-for a picture yet.
+artwork service, which loads stored pictures on two threads and hands them to the frame as textures. Since pull request
+8b-2 ([plan](../../docs/superpowers/plans/2026-12-31-phase1-step11-8-cards-and-grids.md)) the Films, Shows and folder
+pages show them ([below](#pictures-of-the-pages)).
 
 Pull request 7 ([plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)) adds the thread
 `koma-store`, which saves what the user changes and reads what the pages show. The program starts it once the databases
 are open and ends it at shutdown. After the first frame it starts the thread `koma-scan`, which scans the sources, the
 thread `koma-jobs`, which runs background library jobs and cache upkeep, and one thread `koma-watch-<n>` for each source
 ([below](#scanning-and-watching)). Since 7h (`actions.rs`, `window.rs`), the Files, Folder, Library and Settings pages,
-the Add files, Confirm and first-start Notice sheets, `Artwork::missing`/`retry`, the 128 MiB `answers` cache, and the
+the Add files, Confirm and first-start Notice sheets, since 8b-2 the Films and Shows pages, `Artwork::missing`/`retry`, the 128 MiB `answers` cache, and the
 detached Linux folder picker are all wired to these workers. Pull request 7 also repairs damaged databases at the next
 start ([below](#damaged-databases)).
 
@@ -61,7 +62,13 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   step.
 - `actions::{AppState, Action, RefreshGate, REFRESH_INTERVAL, folder_route, parse_folder_route}` — pure UI-thread
   coordinator translating `Shell` events, page intents, `Outbox::take` updates and timers into view-model renders and
-  side-effect `Action`s, throttling `library_changed` refreshes to once per second (leading + trailing).
+  side-effect `Action`s, throttling `library_changed` refreshes to once per second (leading + trailing). For the Films
+  and Shows pages it keeps one `TitlesPage` each, asks the store for what the current page is missing, and names the
+  pictures a page wants (`Want`), the titles on screen (`RaiseVisible`) and the pages that are gone (`ForgetPictures`);
+  `on_titles_visible`, `on_titles_chosen`, `on_titles_open_sort`, `on_folder_titles_visible` and `on_scale_changed`
+  answer the window.
+- `pictures::Wants` — which pictures each page wants, as the pages ask (`PictureRequest`) and as the artwork service
+  asks (`Wanted`, at the scale of the window): `rescale`, `id`, `set` and `arrived`.
 - `outbox::{Outbox, Updates, Message, PickedFolder}` — the one way from the worker threads to the interface: the latest
   snapshot of each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures
   again for, the redacted `PickedFolder` outcome of the folder picker, at most eight toasts (including
@@ -75,7 +82,7 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   changed folders (`Times::settle`), and scans (6 h, or 1 h for a source that cannot be watched). `databases_open`
   starts `koma-store`, unless `stop` was called or the thread is there; `koma-store` starts `koma-scan`, `koma-jobs`
   and the watch threads after `first_frame_drawn`; `scan`, `look_again`, `list`, `picture_missing(item)`,
-  `refresh_details()` and detached `pick_folder(title, pick)` forward UI requests (after damage, `scan` and
+  `visible(items)` (the titles on screen), `refresh_details()` and detached `pick_folder(title, pick)` forward UI requests (after damage, `scan` and
   `refresh_details` send `Message::Damaged`); `set_playing`/`is_playing` pause timed scans and watcher renewals during
   playback; `stop` ends the watch threads, the scans and the jobs; `finish_store` returns when every waiting change is
   done, and drops them, logging how many, when no thread ever ran. Call it from one thread only. `damaged`, from any
@@ -87,14 +94,18 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
   `pictures` caches, built via `JobParts::new(&online, answers, pictures)`) and the inbox/loop (`job_thread::run`) that
   runs one job per step, gates requests on the notice, key, online switch and picture store, pauses a failing provider
-  for five minutes (`ProviderPause`), handles missing pictures and refreshes, and runs monotonic upkeep (after
+  for five minutes (`ProviderPause`), raises the waiting enrichment jobs of the titles on screen (it queues none; only
+  the newest wish waits while it is busy), handles missing pictures and refreshes, and runs monotonic upkeep (after
   5 minutes, then every 24 hours when idle).
 - `source_root::{SourceRoot, SourceMaker, LocalRoot, local_roots}` — what the threads do with the folder of a source:
   look, list, watch and scan. A trait, so that the tests can put a folder in memory in its place, which can hang.
 - `damage::{is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
   `koma_db::check_files` found.
 - `store_thread::{StoreInbox, Change, View}` — what the interface asks of `koma-store`: changes are done in order and
-  before any view, of each kind of view only the newest waits, and at most 256 changes wait. A change that fails tells
+  before any view (`View::TitlesList`, `TitlesGenres` and `TitlesCards` for the Films and Shows pages), of each kind of
+  view only the newest waits, and at most 256 changes wait. Films and Shows share the
+  slot of each of their three reads (list, genres, cards), so only the current page asks, and again at each visit. A
+  change that fails tells
   the user and reads the views again. The thread also wakes at least every 30 s, so that a source that hangs shows. After a step that panicked, or a view
   that could not be read, it reads everything again once it has rested.
 - `online::Online` — whether a request may go out: offline until the settings are read and until the first start notice
@@ -134,13 +145,26 @@ Rules for callers:
 - Take a picture out of the models **before** it is no longer wanted: a texture that leaves the cache is freed a frame
   later.
 - Send complete lists: `want` replaces what a page asked for, and an empty list takes its pictures back.
-- `on_phase` returns the pictures that arrived. The service is borrowed while the hook runs, so a model that is changed
-  with them must not call back into the service.
+- `on_phase` returns the pictures that arrived. `window.rs` lets go of the service and of the wants before it puts
+  them into a model.
 - `missing` and `wake` only send a message. `missing` must hold no database, or a late worker could not be left behind
   ([ADR-0072](../../docs/adr/0072-a-late-artwork-worker-does-not-keep-the-databases-open.md)).
 
 `cargo run --release -p koma-app --example artwork` times `want` and `before_frame` with a full cache, without a GPU
 ([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6b-2026-12-29)).
+
+## Pictures of the pages
+Every render of a page of cards is followed by the pictures its cards near the visible part want, and `window.rs` hands
+them to `Wants::set` and `Artwork::want`. A card shows a picture that is ready at once; the others arrive in the
+rendering notifier, which asks `Wants::arrived` who wants them and puts them into the models of the same frame.
+
+A page is gone when the shell says `Event::PageGone`, after its last animation; then its models let go of the pictures
+before nothing wants them. A page that another of the same kind replaces is no longer wanted at once, as both draw the
+same models. In the notifier the window also compares its scale factor: a new one draws every page of cards again and
+asks for the pictures at the new size (**[Verify]** V-139).
+
+A run with Vulkan's validation layer on 2027-01-01 (debug build, private X server, software GPU) reported nothing about
+pictures (V-124 stays open), and one message when a menu opens (**[Verify]** V-140).
 
 ## Scanning and watching
 `koma-scan` takes one request at a time from a queue with at most one for each source: the clean-up after a removed
@@ -222,13 +246,14 @@ set aside, written or removed is logged and does not stop the start.
 - Debug builds on Mesa's CPU driver can abort at exit because `i-slint-core` 1.19.1 holds `Backend` (including its
   cloned `WGPUConfiguration::Manual` device and queue) inside `GLOBAL_CONTEXT` (`thread_local! OnceCell<SlintContext>`)
   with no public teardown API, after debug `wgpu-core` lock-tracking TLS is destroyed. Release builds omit lock tracking
-  and exit cleanly.
+  and exit cleanly. Such an abort writes a crash report.
 - `macos/entitlements.plist` is empty: the hardened runtime with no exceptions (ADR-0023).
 - `icons/` holds placeholders ([icons/README.md](icons/README.md)).
 
 ## How to test
 `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-app`; `cargo test -p koma-app --test library` runs the full
 source-to-picture lifecycle with real files, databases, watchers, caches and a fake HTTP provider (skipped under Wine
-10.0 in `xtask/src/cross/gaps.rs` due to its subfolder-watching gap); `cargo run -p koma-app -- --check-runtime`
+10.0 in `xtask/src/cross/gaps.rs` due to its subfolder-watching gap); `cargo test -p koma-app --test titles` runs the
+Films page model against the jobs, `koma-store` and the artwork service; `cargo run -p koma-app -- --check-runtime`
 checks the loaded FFmpeg, libass and audio backend. To try a run without touching your own data, set `XDG_DATA_HOME`,
 `XDG_CACHE_HOME` and `XDG_STATE_HOME` to empty folders (Linux). Packages: `cargo xtask package`.

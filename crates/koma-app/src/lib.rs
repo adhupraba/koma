@@ -17,6 +17,7 @@ pub mod new_source;
 pub mod notifier;
 pub mod online;
 pub mod outbox;
+pub mod pictures;
 pub mod run;
 mod scan_thread;
 pub mod session;

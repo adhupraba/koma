@@ -152,6 +152,13 @@ impl TitlesStage {
         self.show_with(|_| None);
     }
 
+    /// Switches the view as the app does: a render, the new elements report their span, and another render.
+    fn view_as(&self, mode: TitlesMode) {
+        self.page.borrow_mut().set_view(mode);
+        self.show();
+        self.show();
+    }
+
     fn show_with(&self, image: impl Fn(&PictureRequest) -> Option<slint::Image>) {
         self.show_without_settling(image);
         self.stage.settle();
@@ -451,8 +458,7 @@ fn the_grid_has_four_columns_at_nine_sixty_and_seven_wider() {
 #[test]
 fn a_list_has_ninety_two_pixel_rows_with_aligned_columns() {
     let stage = ready(TitleKind::Film, &ids(1..=12));
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     let row = stage.stage.find("Film 2");
     assert_eq!(row.accessible_role(), Some(AccessibleRole::ListItem));
     assert!(near(row.size().height, 92.0));
@@ -574,16 +580,14 @@ fn header_has_title_count_sort_and_view_buttons() {
             "list-view".to_owned()
         )]
     );
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     assert!(!stage.state().grid);
     let list = stage.stage.find("List view");
     assert_eq!(list.accessible_checked(), Some(true));
     stage.stage.click("Grid view");
     assert_eq!(stage.chosen().last().unwrap().2, "grid-view".to_owned());
     // Sorting opens the menu at the button's place.
-    stage.page.borrow_mut().set_view(TitlesMode::Grid);
-    stage.show();
+    stage.view_as(TitlesMode::Grid);
     let sort = stage.stage.find("Recently added");
     let (place, size) = (sort.absolute_position(), sort.size());
     stage.stage.click("Recently added");
@@ -716,7 +720,7 @@ fn open_sort(stage: &TitlesStage) -> Scope {
                 width: place.width,
                 height: place.height,
             },
-            at_right: false,
+            at_right: true,
         };
         bridge.update(|shell, now| shell.open_menu(items, anchor, now));
     });
@@ -1134,8 +1138,7 @@ fn switching_from_grid_to_rows_reports_the_row_span() {
         stage.take_visible(),
         [(stage.scope.0, ui::TitleKindUi::Films, 0, 16)]
     );
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     let reported = stage.take_visible();
     assert_eq!(reported.len(), 1, "the rows report one new span");
     let (scope, kind, first, end) = reported[0];
@@ -1358,7 +1361,7 @@ fn pseudo_locale_note_cards_and_rows_fit_at_nine_sixty() {
         );
     }
 
-    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.view_as(TitlesMode::List);
     stage.show_in(&pseudo);
     let cells = stage.rows();
     assert!(cells[0].length.contains('~'));
@@ -1534,8 +1537,7 @@ fn clicking_or_pressing_enter_on_grid_cards_chosen_their_global_index() {
 fn clicking_or_pressing_enter_on_list_rows_chosen_their_global_index() {
     let stage = scrolled_films_stage();
     let list = ids(1..=40);
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     answer_pending_cards(&stage);
     stage.show();
     let page_ids = stage.page.borrow().visible_items();
@@ -1614,8 +1616,7 @@ fn the_grid_takes_the_focus_on_sort_and_moves_by_tab_and_arrows() {
 #[test]
 fn the_list_takes_the_focus_on_sort_and_moves_by_tab_and_arrows() {
     let stage = ready(TitleKind::Film, &ids(1..=40));
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     assert_eq!(stage.stage.focus().0, stage.scope.0);
     assert_eq!(stage.stage.focused(), "sort");
     stage.stage.press(SlintKey::Tab);
@@ -1667,8 +1668,7 @@ fn a_refreshed_grid_keeps_the_focus_on_its_title() {
 #[test]
 fn a_refreshed_list_keeps_the_focus_on_its_title() {
     let stage = ready(TitleKind::Film, &ids(1..=4));
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     for _ in 0..3 {
         stage.stage.press(SlintKey::Tab);
     }
@@ -1693,8 +1693,7 @@ fn a_refreshed_list_keeps_the_focus_on_its_title() {
 /// Titles added before the focused one push it to a number that had no element when the list arrived.
 fn title_moves_past_the_built_cells(mode: TitlesMode) {
     let stage = ready(TitleKind::Film, &ids(1..=4));
-    stage.page.borrow_mut().set_view(mode);
-    stage.show();
+    stage.view_as(mode);
     for _ in 0..3 {
         stage.stage.press(SlintKey::Tab);
     }
@@ -1838,8 +1837,7 @@ fn pictures_match_shared_keys_and_sizes_keeping_grid_elements() {
 #[test]
 fn list_rows_match_shared_pictures_by_row_size() {
     let stage = shared_key_stage();
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     let list_row = stage.stage.find("Film 12");
     let requests = row_requests(&stage);
     assert!(
@@ -1958,8 +1956,7 @@ fn cards_show_their_states_and_described_bulbs() {
     assert!(indicators.is_empty(), "{}", indicators.len());
     assert!(stage.state().cells.row_count() == 4);
     // The list rows describe their bulbs too and add no progress indicator.
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     let rows = stage.rows();
     assert_eq!(rows[1].state, ui::TitleStateUi::InProgress);
     let indicators = ElementQuery::from_root(&stage.stage.window)
@@ -2019,8 +2016,7 @@ fn unloaded_cells_are_loading_cards() {
         ui::Palette::get(&stage.stage.window).get_velvet()
     );
     // The list row shows no status while waiting for its card.
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     let row = stage.state().cells.row_data(0).expect("a loading row");
     assert_eq!(row.state, ui::TitleStateUi::Loading);
     assert_eq!(
@@ -2352,8 +2348,7 @@ fn grid_layout_and_focus_ring_cover_the_artwork_only() {
     let ring = ring_near(&stage.stage, place.x, art.absolute_position().y, 252.0);
     assert!(near(ring.size().width, 168.0));
     // The list row rings all of it.
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     let row = stage.stage.find("Film 1");
     let (row_place, row_size) = (row.absolute_position(), row.size());
     assert!(near(row_size.width, 864.0) && near(row_size.height, 92.0));
@@ -2461,8 +2456,7 @@ fn tab_leaves_the_grid_and_shift_tab_enters_at_its_last_item() {
 #[test]
 fn tab_leaves_the_list_and_shift_tab_enters_at_its_last_item() {
     let stage = ready(TitleKind::Film, &ids(1..=4));
-    stage.page.borrow_mut().set_view(TitlesMode::List);
-    stage.show();
+    stage.view_as(TitlesMode::List);
     for _ in 0..3 {
         stage.stage.press(SlintKey::Tab);
     }

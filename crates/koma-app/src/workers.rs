@@ -405,6 +405,11 @@ impl Workers {
         self.jobs.missing(item);
     }
 
+    /// Tells `koma-jobs` which titles are on screen, so that their waiting details are fetched first.
+    pub fn visible(&self, items: &[ItemId]) {
+        self.jobs.visible(items);
+    }
+
     /// Asks `koma-jobs` to fetch the details of every matched and kept title again. After damage the user is told of
     /// the damage instead.
     pub fn refresh_details(&self) {
