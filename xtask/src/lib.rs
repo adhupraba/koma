@@ -81,6 +81,9 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::Macos => {
             tools::HostOs::current().and_then(|os| cross::run::macos(os, sys, out))
         }
+        cli::Command::Perf { save } => {
+            tools::HostOs::current().and_then(|os| perf::run(os, save.as_deref(), sys, out))
+        }
         cli::Command::Package => tools::HostOs::current()
             .and_then(|os| {
                 tools::HostArch::current()
@@ -180,6 +183,21 @@ mod tests {
             let downloads = sys.commands.join("\n").contains("\ncargo xwin cache");
             assert_eq!(downloads, accepted && linux, "{options:?}");
         }
+    }
+
+    #[test]
+    fn run_dispatches_perf() {
+        let linux = tools::HostOs::current().unwrap() == tools::HostOs::Linux;
+        let mut out = Vec::new();
+        let code = run(&args(&["perf"]), &mut FakeSystem::default(), &mut out);
+        assert_eq!(code, ExitCode::FAILURE);
+        // One line, because one of the two never runs on a system.
+        let expected = [
+            "error: perf: runs on Linux only (V-26)",
+            "[FAILED] ffmpeg: cannot read xtask/ffmpeg.toml",
+        ][usize::from(linux)];
+        let printed = String::from_utf8(out).unwrap();
+        assert!(printed.starts_with(expected), "{printed}");
     }
 
     #[test]

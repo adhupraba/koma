@@ -237,14 +237,21 @@ mod tests {
             "window\tx\t900\t1",
             "window\t1440\tx\t1",
             "memory\tx",
-            "present\t0\tx\t6000",
-            "present\t0\t500\tx",
             "present\tx\t500\t6000",
             "discard\tx",
             "speed\t1",
         ] {
             let text = GOOD.replacen(FIRST_FRAME, wrong, 1);
             assert_eq!(parse(&text), Err(format!("line 5: {wrong}")), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_time_of_a_present_is_named() {
+        // After the frames, so that the frame it names is known.
+        for wrong in ["present\t0\tx\t6000", "present\t0\t500\tx"] {
+            let text = GOOD.replacen("present\t0\t500\t6000", wrong, 1);
+            assert_eq!(parse(&text), Err(format!("line 7: {wrong}")), "{wrong}");
         }
     }
 

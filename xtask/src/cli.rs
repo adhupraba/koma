@@ -40,6 +40,11 @@ pub enum Command {
         /// Only this shard of the mutants, such as `1/6` (counted from 0), when given.
         shard: Option<String>,
     },
+    /// Measures the frame times of the real window.
+    Perf {
+        /// The machine class whose baseline the table is saved as, when given.
+        save: Option<String>,
+    },
     /// Builds and checks the installable packages for this OS.
     Package,
     /// Checks that a release tag matches the workspace version and is on `origin/main`.
@@ -103,6 +108,9 @@ commands:
   windows [--base <rev>]
                      run clippy, tests under Wine, doc tests and mutants for Windows
   macos              run clippy for macOS
+  perf [--save <class>]
+                     play scenes in the real window three times and print the frame times; --save
+                     writes them to docs/testing/perf/<class>.md (Linux only)
   package            build and check the installable packages for this OS
   release-check --tag <tag>  check the tag names the workspace version and is on origin/main
   sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set
@@ -155,6 +163,10 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             base: (*base).to_owned(),
         }),
         ["macos"] => Ok(Command::Macos),
+        ["perf"] => Ok(Command::Perf { save: None }),
+        ["perf", "--save", class] => Ok(Command::Perf {
+            save: Some((*class).to_owned()),
+        }),
         ["package"] => Ok(Command::Package),
         ["release-check", "--tag", tag] => Ok(Command::ReleaseCheck {
             tag: (*tag).to_owned(),
@@ -510,6 +522,25 @@ mod tests {
     #[test]
     fn parses_check_os_files() {
         assert_eq!(parse(&args(&["check-os-files"])), Ok(Command::CheckOsFiles));
+    }
+
+    #[test]
+    fn perf_is_parsed() {
+        assert_eq!(parse(&args(&["perf"])), Ok(Command::Perf { save: None }));
+        assert_eq!(
+            parse(&args(&["perf", "--save", "linux-laptop-amd"])),
+            Ok(Command::Perf {
+                save: Some("linux-laptop-amd".to_owned())
+            })
+        );
+        for bad in [
+            &["perf", "--save"][..],
+            &["perf", "x"],
+            &["perf", "--save", "a", "b"],
+        ] {
+            assert_eq!(parse(&args(bad)), Err(USAGE.to_owned()), "{bad:?}");
+        }
+        assert!(USAGE.contains("\n  perf [--save <class>]\n"));
     }
 
     #[test]
