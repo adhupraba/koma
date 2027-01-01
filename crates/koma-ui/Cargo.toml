@@ -40,6 +40,8 @@ koma-features = { path = "../koma-features" }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The gallery follows the desktop's button order and reduced motion.
 koma-platform = { path = "../koma-platform" }
+# The processor time of the interface's thread, which the gallery's `--measure` reads after each frame.
+rustix = { version = "1.1", features = ["time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # As in koma-viewer: libfontconfig is loaded at run time.

@@ -127,3 +127,7 @@ koma-features = { path = "../koma-features" }
 # Adds triggers in tests to make writes fail at once, without waiting for the busy timeout.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The processor time of the interface's thread, which the `perf` example reads after each frame.
+rustix = { version = "1.1", features = ["time"] }

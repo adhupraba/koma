@@ -289,12 +289,21 @@ fn menu(bridge: &Bridge, count: u32) {
     });
 }
 
-/// The processor time that this thread has used, zero where the system does not say it.
+/// The processor time that this thread has used.
+#[cfg(target_os = "linux")]
 fn thread_time() -> Duration {
-    std::fs::read_to_string("/proc/thread-self/schedstat")
-        .ok()
-        .and_then(|text| text.split(' ').next()?.parse().ok())
-        .map_or(Duration::ZERO, Duration::from_nanos)
+    // Not `/proc/thread-self/schedstat`: it is brought up to date only at the scheduler's tick, each millisecond.
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    Duration::new(
+        u64::try_from(time.tv_sec).unwrap_or(0),
+        u32::try_from(time.tv_nsec).unwrap_or(0),
+    )
+}
+
+/// Zero where the system does not say it.
+#[cfg(not(target_os = "linux"))]
+fn thread_time() -> Duration {
+    Duration::ZERO
 }
 
 fn report(name: &str, wheel: bool, record: &Record) {

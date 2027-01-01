@@ -260,3 +260,14 @@ source-to-picture lifecycle with real files, databases, watchers, caches and a f
 Films page model against the jobs, `koma-store` and the artwork service; `cargo run -p koma-app -- --check-runtime`
 checks the loaded FFmpeg, libass and audio backend. To try a run without touching your own data, set `XDG_DATA_HOME`,
 `XDG_CACHE_HOME` and `XDG_STATE_HOME` to empty folders (Linux). Packages: `cargo xtask package`.
+
+
+## Frame measurement
+`examples/perf` plays scripted scenes over the program's own window (`window.rs` and `gpu.rs`, with an
+[`observe::Observer`](src/observe.rs)) on a made-up library of 5,000 films and 5,000 shows with posters, and writes what
+each frame took to a sample file; `cargo xtask perf` runs it three times and judges the samples. By hand, from the root
+of the repository: `cargo run --release -p koma-app --example perf -- target/perf/<name>.tsv`. It opens a normal window
+and runs for about 70 s: leave the desktop and the pointer alone, and close Koma first, as it takes Koma's activation
+name. The library, the logs and the samples stay below `target/perf/`. Presentation times come from Wayland only
+(`koma_platform::Presentations`); on X11 the sample holds none. A debug build aborts at exit, after the sample is
+written, as Koma's other debug programs on a virtual display do (see [progress](../../docs/progress.md)); use release.
