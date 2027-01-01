@@ -1,8 +1,10 @@
 //! Koma's operating system integration that neither Slint nor winit provides (ADR-0019): desktop settings on Linux
 //! (ADR-0016, ADR-0020), cross-platform OS credential storage with session-only fallback (ADR-0029), a single-instance
 //! process lock and second-launch activation hand-over, the folders of the application, native error dialogs, OS media
-//! keys / now-playing controls (ADR-0013), sleep inhibition, file-manager reveal, and folder dialogs.
-// ADR-0019: `activate::wayland_shim` is the sole module allowed to contain `unsafe` for foreign Wayland handles.
+//! keys / now-playing controls (ADR-0013), sleep inhibition, file-manager reveal, folder dialogs, and the times at which
+//! frames were shown.
+// ADR-0019: only the two `wayland_shim` modules, of `activate` and of `presentation`, may contain `unsafe`, both for
+// foreign Wayland handles.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -17,6 +19,7 @@ pub mod linux;
 mod macos;
 pub mod media;
 pub mod pick_folder;
+pub mod presentation;
 pub mod reveal;
 pub mod sleep;
 #[cfg(target_os = "windows")]
@@ -38,5 +41,7 @@ pub use media::{
     MediaControlsError, NowPlaying, PlaybackStatus,
 };
 pub use pick_folder::{CAN_PICK_FOLDERS, PickError, pick_folder};
+#[cfg(target_os = "linux")]
+pub use presentation::{Presentations, Presented};
 pub use reveal::{RevealError, reveal_in_file_manager};
 pub use sleep::{SleepError, SleepInhibit};
