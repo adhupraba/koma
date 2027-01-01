@@ -329,7 +329,8 @@ grouped rows (title, one-line explanation, control on the right).
   the focus (they change the volume once it is there). A click on the picture plays or pauses, also while the
   controls are hidden. Hidden controls take no click. A held Space or K plays or pauses once and a held arrow goes
   on skipping; a held Esc or Backspace goes back once from the player, not on through the pages below.
-- **Window buttons** (§1) hide and show with the controls. A tooltip of a control goes when the controls hide.
+- **Window buttons** (§1) hide and show with the controls. A tooltip of a control goes when the controls hide,
+  and the focus goes from the back button to play/pause, so that Enter does not close the player unseen.
 - **Skipping:** the first press seeks at once. Each further press within 300 ms of the one before adds 10 s to the
   target and shows the picture near it; 300 ms after the last press the player seeks to the target exactly.
 - **Closing:** the video pauses and its position is saved at once. The last picture slides out with the screen, and

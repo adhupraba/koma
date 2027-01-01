@@ -4,7 +4,7 @@ use super::*;
 use crate::focus::PLAYER;
 use crate::input::PlayerKey;
 use crate::nav::Tab;
-use crate::player::{PLAY_NODE, PlayerView};
+use crate::player::{BACK_NODE, PLAY_NODE, PlayerView};
 
 const TOGGLE: Event = Event::Player(PlayerKey::Toggle);
 
@@ -267,6 +267,21 @@ fn a_tooltip_goes_when_the_controls_hide() {
     stage.pass(1000);
     stage.settle();
     assert!(!tooltip());
+}
+
+#[test]
+fn enter_does_not_close_by_a_back_button_that_hid() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    stage.press(SlintKey::UpArrow);
+    assert_eq!(stage.focused(), BACK_NODE);
+    screen.show(&PlayerView {
+        controls: false,
+        ..view()
+    });
+    assert_eq!(stage.focus(), (PLAYER.0, PLAY_NODE.to_owned()));
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), [TOGGLE]);
 }
 
 #[test]

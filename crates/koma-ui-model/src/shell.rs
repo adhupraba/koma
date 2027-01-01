@@ -11,7 +11,7 @@ use crate::input::{self, Command, Key, Modifiers, PlayerKey, Press};
 use crate::nav::{Route, Tab};
 use crate::overlay::{Item, Menu, Overlays, Phase, Row, Timings};
 use crate::pages::{self, Pages};
-use crate::player::PLAY_NODE;
+use crate::player::{BACK_NODE, PLAY_NODE};
 use std::ops::Range;
 use std::time::Duration;
 
@@ -698,9 +698,15 @@ impl Shell {
     }
 
     /// The controls of the player hid: their tooltip goes with them, also one that is still to show. Slint tells only
-    /// with the next pointer event that the pointer is no longer on them.
+    /// with the next pointer event that the pointer is no longer on them. The focus goes from Back to play/pause, so that
+    /// Enter does not close the player by a button that is not there to see.
     pub fn player_controls_hid(&mut self) {
         self.overlays.hide_tooltip();
+        let focus = self.focus.focus();
+        if focus.is_some_and(|focus| focus.scope == PLAYER && focus.id == BACK_NODE) {
+            self.focus.gained(PLAYER, PLAY_NODE);
+            self.aim();
+        }
     }
 
     /// Whether the player is open.
@@ -1032,7 +1038,6 @@ fn row_of(menu: &Menu, id: &str) -> Option<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::BACK_NODE;
 
     const PAGE: Scope = Scope(2);
     const PLAIN: Modifiers = Modifiers {
@@ -2065,6 +2070,23 @@ mod tests {
         shell.player_controls_hid();
         shell.advance(ms(2000));
         assert_eq!(shell.overlays().tooltip(), None, "it was still to show");
+    }
+
+    #[test]
+    fn hidden_controls_move_the_focus_from_back_to_play() {
+        let mut shell = playing();
+        let play = Some(target(PLAYER, PLAY_NODE));
+        let before = shell.focus_state().serial;
+        shell.player_controls_hid();
+        assert_eq!(shell.focus_state().serial, before, "it was there");
+
+        press(&mut shell, Key::Arrow(Direction::Up));
+        census(&mut shell, &SCREEN);
+        assert_eq!(shell.focus_state().target, Some(target(PLAYER, BACK_NODE)));
+        let before = shell.focus_state().serial;
+        shell.player_controls_hid();
+        assert_eq!(shell.focus_state().target, play);
+        assert_eq!(shell.focus_state().serial, before + 1);
     }
 
     #[test]

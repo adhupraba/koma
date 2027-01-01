@@ -1064,7 +1064,7 @@ function playNext() { const nx = player.nextEp; if (!nx) return; player.ep = nx;
 // Wake the controls; hide them after 3 s without input while playing.
 function wake() {
   PEL.classList.remove('idle'); document.body.classList.remove('player-idle'); clearTimeout(player.idleT);
-  if (!Q.has('shot')) player.idleT = setTimeout(() => { if (player.open && !V.paused && !menu && !sheets.length && !$('#drawer').classList.contains('in')) { PEL.classList.add('idle'); document.body.classList.add('player-idle'); } }, 3000);
+  if (!Q.has('shot')) player.idleT = setTimeout(() => { if (player.open && !V.paused && !menu && !sheets.length && !$('#drawer').classList.contains('in')) { PEL.classList.add('idle'); document.body.classList.add('player-idle'); if (PEL.classList.contains('basic') && PEL.contains(document.activeElement)) $('#pp').focus({preventScroll: true}); } }, 3000);
 }
 PEL.addEventListener('pointermove', wake);
 // Ambient light: a 48 x 24 copy of the current frame, scaled up smoothly behind the letterbox.
