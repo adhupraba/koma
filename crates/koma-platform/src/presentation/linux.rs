@@ -56,9 +56,13 @@ mod tests {
 
     #[test]
     fn a_time_past_the_range_stays_at_its_end() {
-        let Presented::Shown { time_ns, .. } = shown(0, u32::MAX, 0, 0, 0) else {
-            panic!("shown");
-        };
-        assert_eq!(time_ns, u64::MAX);
+        assert_eq!(
+            shown(0, u32::MAX, 0, 0, 0),
+            Presented::Shown {
+                frame: 0,
+                time_ns: u64::MAX,
+                refresh_ns: 0,
+            }
+        );
     }
 }
