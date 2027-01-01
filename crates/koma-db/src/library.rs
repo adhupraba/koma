@@ -1299,6 +1299,23 @@ pub(crate) fn stored_path(source: i64, path: String) -> Result<VPath, DbError> {
     VPath::new(SourceId(source), path).map_err(|_| DbError::UnknownValue(FILE))
 }
 
+/// The columns `id, source, path, size, modified, gone IS NOT NULL, hash IS NOT NULL` of `files`.
+pub(crate) type FileRow = (i64, i64, String, i64, i64, bool, bool);
+
+pub(crate) fn library_file(row: FileRow) -> Result<LibraryFile, DbError> {
+    let (id, source, path, size, modified, gone, fingerprinted) = row;
+    stored_path(source, path).map(|path| LibraryFile {
+        id: FileId(id),
+        path,
+        stat: FileStat {
+            size: size.cast_unsigned(),
+            modified: from_nanos(modified),
+        },
+        gone,
+        fingerprinted,
+    })
+}
+
 /// Size and time as they are stored. The bits of the size stay, so no size is refused.
 pub(crate) fn stored(stat: FileStat) -> (i64, i64) {
     (stat.size.cast_signed(), nanos(stat.modified))

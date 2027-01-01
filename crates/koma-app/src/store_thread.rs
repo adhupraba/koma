@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use koma_core::{Card, CardKind, ItemId, ItemKey, Source, SourceId, VPath};
+use koma_core::{Card, CardKind, FileId, ItemId, ItemKey, MediaTime, Source, SourceId, VPath};
 use koma_db::{Databases, DbError};
 use koma_library::watch::ListWish;
 use koma_ui::data::{
@@ -61,6 +61,15 @@ pub enum Change {
     NoticeSeen,
     /// Turns Offline mode on or off.
     OfflineMode(bool),
+    /// Saves where playing goes on.
+    SavePosition {
+        /// Of the item that plays.
+        key: ItemKey,
+        /// The zero position takes the item out of those in progress.
+        position: MediaTime,
+    },
+    /// A video was watched: the last file of what was played.
+    Finish(FileId),
     /// Starts or ends playback; the key goes to the caller (pull request 10).
     Play {
         /// What plays, `None` when playback ends.
@@ -505,6 +514,13 @@ impl Store {
             }
             Change::OfflineMode(offline) => user.set_offline_mode(offline).map(|()| {
                 self.settings_due = true;
+                None
+            }),
+            Change::SavePosition { key, position } => user
+                .set_position(&key, position, SystemTime::now())
+                .map(|()| None),
+            Change::Finish(file) => self.databases.finish(file, SystemTime::now()).map(|_| {
+                self.put(|updates| updates.library_changed = true);
                 None
             }),
             Change::Play { item, answer } => self.databases.set_playing(item).map(|key| {

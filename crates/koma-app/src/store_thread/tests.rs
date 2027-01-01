@@ -6,7 +6,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use koma_core::{
-    FileStat, ItemKind, ItemMetadata, RootLook, SourceFolder, SourceState, TitleKind, TitleOrder,
+    FileId, FileStat, ItemId, ItemKey, ItemKind, ItemMetadata, MediaTime, RootLook, SourceFolder,
+    SourceState, TitleKind, TitleOrder,
 };
 use koma_db::{DbFile, LibraryBatch};
 use koma_library::scan_queue::ScanTask;
@@ -1688,4 +1689,76 @@ fn a_titles_answer_that_is_read_again_is_dropped_by_the_page() {
     let again = fixture.take().titles_list.unwrap();
     assert_eq!(again, list);
     assert!(!page.list(again));
+}
+
+/// A film with a key, made from the fingerprint `[7; 32]`.
+fn film_with_key(fixture: &Fixture) -> (ItemId, FileId, ItemKey) {
+    let films = fixture.source("Films", "/films");
+    let (item, file) = fixture
+        .databases
+        .write(SystemTime::now(), |batch| {
+            let item = batch.add_item(ItemKind::Film, "Zebra", None)?;
+            let file = file(batch, films, "a.mkv")?;
+            batch.add_part(item, file, 1)?;
+            let stat = FileStat {
+                size: 1,
+                modified: UNIX_EPOCH,
+            };
+            batch.set_fingerprint(file, stat, &[7; 32])?;
+            Ok((item, file))
+        })
+        .unwrap();
+    (item, file, ItemKey::file(1, &[7; 32]))
+}
+
+fn position_of(fixture: &Fixture, key: &ItemKey) -> MediaTime {
+    fixture.databases.user().item_state(key).unwrap().position
+}
+
+#[test]
+fn a_position_is_saved() {
+    let mut fixture = Fixture::new();
+    let (_, _, key) = film_with_key(&fixture);
+    fixture.inbox().change(Change::SavePosition {
+        key: key.clone(),
+        position: MediaTime::from_millis(90_000).unwrap(),
+    });
+    fixture.run();
+    assert_eq!(
+        position_of(&fixture, &key),
+        MediaTime::from_millis(90_000).unwrap()
+    );
+    let updates = fixture.take();
+    assert!(!updates.library_changed);
+    assert_eq!(updates.messages, []);
+}
+
+#[test]
+fn finish_marks_watched_and_shows_it() {
+    let mut fixture = Fixture::new();
+    let (_, file, key) = film_with_key(&fixture);
+    fixture.run();
+    fixture.take();
+    fixture.inbox().change(Change::Finish(file));
+    fixture.run();
+    assert!(fixture.databases.user().item_state(&key).unwrap().watched);
+    let updates = fixture.take();
+    assert!(updates.library_changed);
+    assert_eq!(updates.messages, []);
+}
+
+#[test]
+fn a_position_waiting_at_the_end_is_still_saved() {
+    let fixture = Fixture::new();
+    let (_, _, key) = film_with_key(&fixture);
+    let guard = fixture.start();
+    fixture.inbox().change(Change::SavePosition {
+        key: key.clone(),
+        position: MediaTime::from_millis(5_000).unwrap(),
+    });
+    drop(guard);
+    assert_eq!(
+        position_of(&fixture, &key),
+        MediaTime::from_millis(5_000).unwrap()
+    );
 }

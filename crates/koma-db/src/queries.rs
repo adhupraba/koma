@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
     Card, CardKind, Credit, CreditRole, FileId, Genre, ItemDetails, ItemFile, ItemId, ItemKey,
-    ItemMetadata, ItemState, LibraryCounts, MediaTime, Progress, SearchHits, SourceFolder,
-    SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
+    ItemMetadata, ItemState, LibraryCounts, LibraryFile, MediaTime, Progress, SearchHits,
+    SourceFolder, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{
@@ -23,7 +23,7 @@ use rusqlite::{
 
 use crate::Databases;
 use crate::error::{DbError, DbFile};
-use crate::library::{stored_path, unpack_rgb};
+use crate::library::{FileRow, library_file, stored_path, unpack_rgb};
 use crate::sqlite;
 use crate::title::{clean, sort_title};
 use crate::user::{Marked, MarkedItem};
@@ -648,6 +648,28 @@ impl Databases {
             .collect()
     }
 
+    /// The file at this path that is not gone, also one in a folder that is left out.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn file_at(&self, path: &VPath) -> Result<Option<LibraryFile>, DbError> {
+        let sql = "SELECT id, source, path, size, modified, gone IS NOT NULL, hash IS NOT NULL
+            FROM files WHERE source = ?1 AND path = ?2 AND gone IS NULL";
+        let rows = self.read(sql, (path.source().0, path.path()), |row| {
+            FileRow::try_from(row)
+        })?;
+        rows.into_iter().next().map(library_file).transpose()
+    }
+
+    /// The items that hold this file, by id.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn items_of_file(&self, file: FileId) -> Result<Vec<ItemId>, DbError> {
+        let sql = "SELECT DISTINCT item FROM item_files WHERE file = ?1 ORDER BY item";
+        self.read(sql, [file.0], id)
+    }
+
     /// The files that lie directly in a folder, or in the root of the source, by path, each with its item, for an episode its
     /// show. An item comes once for each of its files there, so a show or a film in parts comes several times: draw one
     /// poster. A file with several items comes once for each.
@@ -1056,7 +1078,8 @@ impl Databases {
     }
 
     /// The end of a video: every item of this file is watched, at position zero, played at `now`. Call it with the last file
-    /// of what was played, and save no position for this playback afterwards. Tells whether there was a key to mark.
+    /// of what was played. A position is saved again for this playback only when the viewer goes back before the mark at
+    /// which the video counts as watched. Tells whether there was a key to mark.
     ///
     /// # Errors
     /// See [`UserDb`](crate::UserDb).
