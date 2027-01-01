@@ -361,7 +361,7 @@ impl Demo {
                 width: place.width,
                 height: place.height,
             },
-            at_right: false,
+            at_right: true,
         };
         let menu = self
             .bridge

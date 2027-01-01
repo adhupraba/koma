@@ -449,7 +449,7 @@ fn caption_style(style: ui::CaptionStyle) -> CaptionStyle {
 
 fn advance(bridge: &Weak<Inner>) {
     if let Some(inner) = bridge.upgrade() {
-        Bridge(inner).update(Shell::advance);
+        Bridge(inner).change(Shell::advance);
     }
 }
 

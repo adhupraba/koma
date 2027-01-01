@@ -150,7 +150,6 @@ Open owner rows of the [verify register](verify-register.md):
 Step 11, pull request 8b-1 (`feat/titles-folder-step11`, 2027-01-01):
 - The poster cards of a folder page have no pictures yet: they show the dark colour of the title. `koma-app` asks for the pictures and raises the jobs of the visible titles in the next pull request (8b-2).
 - Choosing a card does nothing until the detail pages exist (pull request 13).
-- For 8b-2: `TitlesPage::needs_cards` asks again for a title that has left the library, because the answer does not hold it and nothing remembers that. Only a span report asks today; once `koma-app` asks again after each answer it is a loop of reads until a new list drops the title. Remember the ids that an accepted answer left out, and forget them on a new list, visit or refresh.
 
 Step 11, pull request 8a (`feat/titles-ui-step11`, 2026-12-31):
 - Card and row activation does nothing until detail pages exist in pull request 13; `Event::ItemMenu` stays ignored until later pull requests.

@@ -268,7 +268,7 @@ fn the_back_button_closes_the_page_wherever_the_pointer_is() {
         // Once only: at the first page the owner would get Back.
         assert_eq!(
             (stage.used(), stage.events()),
-            (vec![], vec![Event::PageChanged]),
+            (vec![], vec![Event::PageChanged, Event::PageGone]),
             "{name}"
         );
     }
@@ -299,7 +299,10 @@ fn the_back_button_counts_while_a_page_still_leaves() {
     stage.pass(300);
     stage.settle();
     assert_eq!(stage.page_count(), 1);
-    assert_eq!(stage.events(), [Event::PageChanged, Event::PageChanged]);
+    assert_eq!(
+        stage.events(),
+        [Event::PageChanged, Event::PageChanged, Event::PageGone]
+    );
 }
 
 #[test]

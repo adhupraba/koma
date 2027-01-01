@@ -1366,6 +1366,11 @@ fn visible_clamps_requests_missing_only_and_supersedes() {
     assert!(covered.changed);
     assert_eq!(covered.cards, None);
     assert_eq!(covered.items, vec![ItemId(10)]);
+    // The first answer lacked 30 and 20, which only a new list, visit or refresh asks for again.
+    assert_eq!(page.visible(0, 3).cards, None);
+    assert_eq!(page.visible(1, 2).cards, None);
+    assert!(page.apply(TitlesChoice::Order(TitleOrder::Title)));
+    assert!(take_list(&mut page, &[30, 10, 20]));
     let partial = page.visible(0, 3);
     assert!(partial.changed);
     assert_eq!(
@@ -1558,6 +1563,103 @@ fn refresh_marks_cached_cards_stale_and_rereads_changes() {
     assert!(view.cells[1].loaded);
     assert_eq!(page.wanted()[0].key, "poster-new");
     assert!(page.needs_cards().is_none());
+}
+
+#[test]
+fn a_title_the_cards_answer_left_out_is_not_asked_for_again() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[30, 10, 20]));
+    let request = page.visible(0, 3).cards.expect("cards are due");
+    // Title 10 left the library between the list and this read.
+    let answer = vec![
+        title_data(rich_film(20, "Beta", None), None),
+        title_data(rich_film(30, "Zed", None), None),
+    ];
+    assert!(page.cards(cards_data(request.request, TitleKind::Film, answer)));
+    assert_eq!(page.needs_cards(), None);
+    assert_eq!(page.visible(1, 2).cards, None);
+    assert_eq!(page.visible(0, 3).cards, None);
+}
+
+/// A page with the list [30, 10, 20] whose cards answer held 20 and 30 only.
+fn page_without_a_card_of_10() -> TitlesPage {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[30, 10, 20]));
+    let request = page.visible(0, 3).cards.expect("cards are due");
+    let answer = vec![
+        title_data(rich_film(20, "Beta", None), None),
+        title_data(rich_film(30, "Zed", None), None),
+    ];
+    assert!(page.cards(cards_data(request.request, TitleKind::Film, answer)));
+    page
+}
+
+fn asked_ids(page: &mut TitlesPage) -> Vec<ItemId> {
+    page.needs_cards().map_or_else(Vec::new, |cards| cards.ids)
+}
+
+#[test]
+fn a_new_list_visit_or_refresh_asks_for_a_left_out_title_again() {
+    let mut page = page_without_a_card_of_10();
+    assert!(page.apply(TitlesChoice::Order(TitleOrder::Title)));
+    assert_eq!(asked_ids(&mut page), Vec::new(), "no new list yet");
+    assert!(take_list(&mut page, &[30, 10, 20]));
+    assert_eq!(asked_ids(&mut page), vec![ItemId(10)]);
+
+    let mut page = page_without_a_card_of_10();
+    page.visit(2);
+    assert_eq!(
+        asked_ids(&mut page),
+        vec![ItemId(30), ItemId(10), ItemId(20)]
+    );
+
+    let mut page = page_without_a_card_of_10();
+    page.refresh();
+    assert_eq!(
+        asked_ids(&mut page),
+        vec![ItemId(30), ItemId(10), ItemId(20)]
+    );
+}
+
+#[test]
+fn a_stale_card_the_answer_left_out_is_not_asked_for_again() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[30, 10]));
+    let first = page.visible(0, 2).cards.expect("cards are due");
+    let answer = vec![
+        title_data(rich_film(30, "Zed", None), None),
+        title_data(rich_film(10, "Alpha", None), None),
+    ];
+    assert!(page.cards(cards_data(first.request, TitleKind::Film, answer)));
+    page.refresh();
+    let again = page.needs_cards().expect("stale cards are due");
+    let answer = vec![title_data(rich_film(30, "Zed", None), None)];
+    assert!(page.cards(cards_data(again.request, TitleKind::Film, answer)));
+    assert_eq!(page.needs_cards(), None);
+}
+
+#[test]
+fn a_new_view_starts_the_span_again_and_the_shown_view_does_not() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[30, 10, 20]));
+    assert!(page.visible(0, 3).cards.is_some());
+    assert!(
+        !page.set_view(TitlesMode::Grid),
+        "the grid is already shown"
+    );
+    assert_eq!(
+        page.visible_items(),
+        vec![ItemId(30), ItemId(10), ItemId(20)]
+    );
+    assert!(page.set_view(TitlesMode::List));
+    assert_eq!(page.visible_items(), Vec::new());
+    assert!(page.show(&Strings::english(), None).0.cells.is_empty());
+    let reported = page.visible(0, 3);
+    assert!(reported.changed);
+    assert!(!page.set_view(TitlesMode::List));
+    assert_eq!(page.visible_items().len(), 3);
+    assert!(page.set_view(TitlesMode::Grid));
+    assert!(page.visible_items().is_empty());
 }
 
 #[test]
@@ -1821,7 +1923,9 @@ fn wanted_keeps_order_and_shared_picture_keys() {
             },
         ]
     );
-    page.set_view(TitlesMode::List);
+    assert!(page.set_view(TitlesMode::List));
+    assert!(page.wanted().is_empty(), "the rows report their span");
+    assert_eq!(page.visible(0, 3).cards, None);
     assert_eq!(
         page.wanted(),
         vec![
@@ -1908,7 +2012,8 @@ fn cells_show_loaded_fields_and_unloaded_defaults() {
         "TitleCell { index: 2, loaded: false, state: Unwatched, .. }"
     );
 
-    page.set_view(TitlesMode::List);
+    assert!(page.set_view(TitlesMode::List));
+    let _ = page.visible(1, 3);
     let (view, _) = page.show(&strings, None);
     assert!(!view.grid);
     let loaded = &view.cells[0];

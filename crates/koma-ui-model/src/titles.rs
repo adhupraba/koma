@@ -596,6 +596,9 @@ pub struct TitlesPage {
     cards_serial: u64,
     cards_in_flight: Option<u64>,
     cards_requested: Vec<ItemId>,
+    /// Titles an accepted cards answer left out, which have left the library. They are not asked for again until a new
+    /// list, visit or refresh.
+    cards_gone: HashSet<ItemId>,
     span: (usize, usize),
     visible_ids: Vec<ItemId>,
     shown: Vec<String>,
@@ -644,6 +647,7 @@ impl TitlesPage {
             cards_serial: 0,
             cards_in_flight: None,
             cards_requested: Vec::new(),
+            cards_gone: HashSet::new(),
             span: (0, 0),
             visible_ids: Vec::new(),
             shown: Vec::new(),
@@ -684,6 +688,7 @@ impl TitlesPage {
     }
 
     fn stale_cards(&mut self) {
+        self.cards_gone.clear();
         self.cards_stale.extend(self.cards.keys().copied());
         self.cards_serial += 1;
         self.cards_in_flight = None;
@@ -767,6 +772,7 @@ impl TitlesPage {
             .iter()
             .copied()
             .filter(|id| self.cards_stale.contains(id) || !self.cards.contains_key(id))
+            .filter(|id| !self.cards_gone.contains(id))
             .collect()
     }
 
@@ -783,6 +789,7 @@ impl TitlesPage {
             }
         };
         self.prune_cards(&data.ids);
+        self.cards_gone.clear();
         self.listed = Some(Listed {
             ids: Rc::new(data.ids),
             show: sent.show,
@@ -829,7 +836,8 @@ impl TitlesPage {
             return false;
         }
         self.cards_in_flight = None;
-        self.cards_requested.clear();
+        // What was asked for and does not come back is gone; `insert_card` takes out what did.
+        self.cards_gone.extend(self.cards_requested.drain(..));
         let protect = self.visible_items();
         for card in data.cards {
             self.insert_card(card, &protect);
@@ -841,6 +849,7 @@ impl TitlesPage {
         let id = data.card.id;
         self.cards.insert(id, data);
         self.cards_stale.remove(&id);
+        self.cards_gone.remove(&id);
         self.touch_card(id);
         while self.cards.len() > CARD_CACHE {
             let Some(position) = self.cards_order.iter().position(|id| !protect.contains(id))
@@ -900,9 +909,16 @@ impl TitlesPage {
         }
     }
 
-    /// Shows the titles as a grid or a list.
-    pub fn set_view(&mut self, mode: TitlesMode) {
+    /// Shows the titles as a grid or a list, and returns whether that is another view than before. A new view starts
+    /// with no title near the visible part: its elements are new and report their own span.
+    pub fn set_view(&mut self, mode: TitlesMode) -> bool {
+        if mode == self.mode {
+            return false;
+        }
         self.mode = mode;
+        self.span = (0, 0);
+        self.visible_ids.clear();
+        true
     }
 
     /// Clears the Show and Genre filters without changing the order, and needs a new list.
