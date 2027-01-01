@@ -12,6 +12,7 @@ pub mod gates;
 pub mod identity;
 pub mod os_files;
 pub mod package;
+pub mod perf;
 pub mod real_system;
 pub mod release;
 pub mod runner;
