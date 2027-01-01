@@ -2,7 +2,8 @@
 //!
 //! `cargo run -p koma-ui --example gallery`
 //!
-//! With `--measure` it plays scenes by itself and prints their frame times: run it with `--release`.
+//! With `--measure` it plays scenes by itself and prints their frame times: run it with `--release`. With
+//! `--player PICTURE` it opens the player screen over that picture.
 
 // `cargo test --all-targets` builds examples as tests too. Then `bind.rs` would bring its own tests along, which need
 // another window. Clippy still checks this file.
@@ -17,13 +18,15 @@ mod bind;
 mod demo;
 #[path = "gallery/measure.rs"]
 mod measure;
+#[path = "gallery/player.rs"]
+mod player_demo;
 #[path = "gallery/titles.rs"]
 mod titles_demo;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
 use koma_ui::{
     add_files, chrome, confirm, data, files, focus, input, library, nav, notice, overlay, pages,
-    restore, scroll, settings, shell, strings, titles,
+    player, restore, scroll, settings, shell, strings, titles,
 };
 
 use bind::{Bridge, show_confirm, show_strings, show_window_buttons};
@@ -65,7 +68,9 @@ fn main() -> Result<(), slint::PlatformError> {
         .renderer_name("skia-wgpu".into())
         .select()?;
     let measured = std::env::args().any(|argument| argument == "--measure");
-    let (window, bridge) = open(!measured)?;
+    let mut arguments = std::env::args_os().skip_while(|argument| argument != "--player");
+    let picture = arguments.nth(1);
+    let (window, bridge) = open(!measured && picture.is_none(), picture.as_deref())?;
     #[cfg(target_os = "linux")]
     follow_desktop(&window);
     if measured {
@@ -97,13 +102,18 @@ fn tell_first_frame(window: &ui::AppWindow) {
 }
 
 /// The window with its shell at the first page.
-fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
+fn open(
+    splash: bool,
+    picture: Option<&std::ffi::OsStr>,
+) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     let window = ui::AppWindow::new()?;
     let start = Instant::now();
     let shared = Rc::new(OnceCell::<Bridge>::new());
     let events = shared.clone();
     let titles = Rc::new(OnceCell::<titles_demo::Demo>::new());
     let titles_events = titles.clone();
+    let playing = Rc::new(player_demo::Demo::default());
+    let playing_events = playing.clone();
     // No notice is due until its button asks for one.
     let sheets = Rc::new(RefCell::new((Confirm::default(), Notice::new(true))));
     let closed = sheets.clone();
@@ -123,6 +133,7 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
             }
         }
         if let Some(bridge) = events.get() {
+            playing_events.follow(bridge, &event);
             follow(bridge, event);
         }
     };
@@ -138,6 +149,9 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     let _ = titles.set(titles_demo::connect(&window, &bridge));
     ui::PageBridge::get(&window).set_splash(splash);
     bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
+    if let Some(picture) = picture {
+        playing.open(&bridge, std::path::Path::new(picture));
+    }
     Ok((window, bridge))
 }
 
@@ -167,7 +181,13 @@ fn follow(bridge: &Bridge, event: Event) {
     };
     let toast = |text: &str| bridge.update(|shell, now| shell.show_toast(text, None, now));
     match event {
-        Event::Back | Event::SheetClosed(_) | Event::PageChanged | Event::PageGone => {}
+        // The player's own events are followed in `player_demo`.
+        Event::Back
+        | Event::SheetClosed(_)
+        | Event::PageChanged
+        | Event::PageGone
+        | Event::Player(_)
+        | Event::ClosePlayer => {}
         Event::Search => page(Route::Search),
         Event::Settings | Event::Shortcuts => page(Route::Settings),
         Event::Library => page(Route::Library),

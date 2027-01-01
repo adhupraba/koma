@@ -84,6 +84,32 @@ pub fn command(key: Key, modifiers: Modifiers, editing: bool) -> Option<Command>
     }
 }
 
+/// What a key asks of the player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerKey {
+    /// Play or pause.
+    Toggle,
+    /// Go back 10 s.
+    Back10,
+    /// Go on 10 s.
+    Forward10,
+}
+
+/// The player's meaning of a key, or `None` when the key has its usual one. Space and K count with Shift too, which
+/// Caps Lock can look like; the arrows do not.
+#[must_use]
+pub fn player_key(key: Key, modifiers: Modifiers) -> Option<PlayerKey> {
+    if modifiers.control || modifiers.other {
+        return None;
+    }
+    match (key, modifiers.shift) {
+        (Key::Character(' ' | 'k' | 'K'), _) => Some(PlayerKey::Toggle),
+        (Key::Arrow(Direction::Left), false) => Some(PlayerKey::Back10),
+        (Key::Arrow(Direction::Right), false) => Some(PlayerKey::Forward10),
+        _ => None,
+    }
+}
+
 /// A gamepad button that the shell uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -338,6 +364,36 @@ mod tests {
         for modifiers in [OTHER, shifted, controlled, both] {
             let expected = [(Key::Escape, Command::Back)];
             assert_eq!(commands(modifiers, false), expected, "{modifiers:?}");
+        }
+    }
+
+    #[test]
+    fn space_and_k_toggle_and_arrows_skip() {
+        let players = |modifiers| {
+            let keys = KEYS
+                .into_iter()
+                .chain([Key::Character('k'), Key::Character('K')]);
+            let player = |key| Some((key, player_key(key, modifiers)?));
+            keys.filter_map(player).collect::<Vec<_>>()
+        };
+        let toggle = |key| (Key::Character(key), PlayerKey::Toggle);
+        let expected = [
+            (Key::Arrow(Left), PlayerKey::Back10),
+            (Key::Arrow(Right), PlayerKey::Forward10),
+            toggle(' '),
+            toggle('k'),
+            toggle('K'),
+        ];
+        assert_eq!(players(NONE), expected);
+        assert_eq!(players(SHIFT), [toggle(' '), toggle('k'), toggle('K')]);
+    }
+
+    #[test]
+    fn keys_with_control_are_not_the_players() {
+        for modifiers in [CONTROL, OTHER] {
+            for key in KEYS.into_iter().chain([Key::Character('k')]) {
+                assert_eq!(player_key(key, modifiers), None, "{key:?} {modifiers:?}");
+            }
         }
     }
 

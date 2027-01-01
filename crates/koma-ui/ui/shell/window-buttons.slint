@@ -24,7 +24,7 @@ component WindowButton inherits Control {
     // As with a window that the system decorates, the page keeps the focus.
     takes-focus: false;
     // Hidden then, and a focused button must not act.
-    enabled: !WindowBridge.full-screen;
+    enabled: !WindowBridge.full-screen && !WindowBridge.buttons-hidden;
     width: root.flat ? Size.caption-button-width : Size.caption-round;
     height: root.flat ? Size.caption-button-height : Size.caption-round;
     border-radius: root.flat ? 0px : Radius.pill(root.height);
@@ -63,6 +63,8 @@ export component WindowButtons inherits Rectangle {
     callback closed();
 
     visible: WindowBridge.style != CaptionStyle.system && !WindowBridge.full-screen;
+    opacity: WindowBridge.buttons-hidden ? 0 : 1;
+    animate opacity { duration: Motion.hud; easing: Easing.standard; }
     row := HorizontalLayout {
         x: root.width - self.width;
         y: 0px;

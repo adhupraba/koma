@@ -11,6 +11,8 @@ use std::cell::Cell;
 
 #[path = "tests/files.rs"]
 mod files;
+#[path = "tests/player.rs"]
+mod player;
 #[path = "tests/pointer.rs"]
 mod pointer;
 #[path = "tests/sheets.rs"]
@@ -542,7 +544,7 @@ fn the_keys_of_slint_have_their_names() {
 fn a_key_event_without_text_is_left_alone() {
     let stage = Stage::new();
     let focus = ui::FocusBridge::get(&stage.window);
-    assert!(!focus.invoke_key(SharedString::new(), false, false, false));
+    assert!(!focus.invoke_key(SharedString::new(), false, false, false, false));
 }
 
 #[test]

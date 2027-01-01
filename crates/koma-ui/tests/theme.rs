@@ -93,6 +93,7 @@ fn palette_holds_the_marquee_colours() {
     for (name, actual, rgb, percent) in [
         ("house", palette.get_house(), 0x1A_0F14, 100.0),
         ("room", palette.get_room(), 0x1A_0F14, 100.0),
+        ("video-black", palette.get_video_black(), 0x00_0000, 100.0),
         ("velvet", palette.get_velvet(), 0x2A_1820, 100.0),
         (
             "velvet-raised",
@@ -649,6 +650,9 @@ fn spaces_and_radii_match_the_design() {
         ("grid-row-gap", space.get_grid_row_gap(), 30.0),
         ("grid-column-gap", space.get_grid_column_gap(), 24.0),
         ("player-inset", space.get_player_inset(), 40.0),
+        ("player-top", space.get_player_top(), 26.0),
+        ("player-bottom", space.get_player_bottom(), 30.0),
+        ("player-gap", space.get_player_gap(), 16.0),
         ("caption-round-gap", space.get_caption_round_gap(), 10.0),
         ("caption-round-inset", space.get_caption_round_inset(), 16.0),
         ("caption-clear-flat", space.get_caption_clear_flat(), 14.0),
@@ -742,6 +746,7 @@ fn sizes_match_the_design() {
         ("round-button", size.get_round_button(), 48.0),
         ("icon-button", size.get_icon_button(), 40.0),
         ("play-button", size.get_play_button(), 64.0),
+        ("play-icon", size.get_play_icon(), 28.0),
         (
             "chapters-panel-width",
             size.get_chapters_panel_width(),
@@ -1108,6 +1113,8 @@ fn every_icon_has_a_size() {
         ("list", icons.get_list()),
         ("funnel", icons.get_funnel()),
         ("tag", icons.get_tag()),
+        ("play-fill", icons.get_play_fill()),
+        ("pause-fill", icons.get_pause_fill()),
     ] {
         assert!(icon.size().width > 0, "{name}");
     }

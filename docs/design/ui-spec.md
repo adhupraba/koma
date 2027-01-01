@@ -192,8 +192,7 @@ Koma finds the films and shows in it and brings their artwork and details here."
     arrive while the focus is still where the page put it take it to their first entry **[Call]**.
   - The cards of **Films and shows** are those of §2.2: they lift on hover, ring their artwork on focus, and show the
     corner bulb or the progress bulbs. Choosing one does nothing until the detail pages exist **[Call]**.
-  - Rows of other videos take the focus, but do not light up under the pointer until choosing one does something
-    **[Call]**.
+  - Choosing a row of another video plays the video (§2.9); the rows light up under the pointer **[Call]**.
   - The rows of **Other videos** show no picture size yet (roadmap, phase 1) **[Call]**.
   - Names of sources, folders and files are shown as they are, on one line: a control character or a line break becomes
     a space.
@@ -323,6 +322,24 @@ grouped rows (title, one-line explanation, control on the right).
 - **Picture in picture:** the video moves to a small separate OS window; the main window shows "Playing in a
   separate window" and **Return to this window**.
 
+**Until pull request 11** the player shows only what already works (mock-up: Player, phase 1) **[Call]**:
+- **Controls:** the back button, the title and subtitle line, and play/pause, in the places given above. Everything
+  else of this section stays hidden. Play/pause has the focus when the player opens.
+- **Input:** Space or K plays or pauses, ← and → skip 10 s, Esc or Backspace closes the player, and ↑ and ↓ move
+  the focus (they change the volume once it is there). A click on the picture plays or pauses, also while the
+  controls are hidden. Hidden controls take no click. A held Space or K plays or pauses once and a held arrow goes
+  on skipping; a held Esc or Backspace goes back once from the player, not on through the pages below.
+- **Window buttons** (§1) hide and show with the controls. A tooltip of a control goes when the controls hide,
+  and the focus goes from the back button to play/pause, so that Enter does not close the player unseen.
+- **Skipping:** the first press seeks at once. Each further press within 300 ms of the one before adds 10 s to the
+  target and shows the picture near it; 300 ms after the last press the player seeks to the target exactly.
+- **Closing:** the video pauses and its position is saved at once. The last picture slides out with the screen, and
+  playback stops when the slide has ended (`motion-player`; at once with reduced motion).
+- **Loading:** while a film opens, the screen is black and shows the back button and the title. After 500 ms of
+  opening, or of waiting for data or a seek, the bulb spinner takes the place of play/pause. No spinner before that.
+- **Error:** when a video cannot be opened or played, the player closes and the toast says "This video cannot be
+  played".
+
 ## 3. Sheets
 All sheets: scrim `scrim-modal`, panel `velvet` (glass over the player), radius 18, title in `type-sheet-title`
 with a round close button, fade + scale from 0.92 (`motion-sheet`), and the same animation in reverse when closing.
@@ -429,7 +446,8 @@ whose items all fit in one row counts as a row; → from a control outside a row
 its first item and ← to its last one; Enter activates; Esc or Backspace goes back or closes the top layer; `/` opens Search; Ctrl+, (⌘, on macOS) opens Settings; Shift+F10 or the Menu key
 opens the focused card's menu. The mouse's back button does what Esc does, wherever the pointer is: it goes back one page or
 one level of a menu, or closes the top layer. Its forward button does nothing. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,
-I playback stats. Gamepad: stick or D-pad moves focus, A selects, B goes back.
+I playback stats. In the player Space plays or pauses whatever has the focus, and Enter activates the focused
+button. Gamepad: stick or D-pad moves focus, A selects, B goes back.
 
 **Rows with the pointer:** a sideways swipe on a trackpad, the wheel with Shift held, and the row buttons (§5) scroll a
 row. The wheel without Shift, or a swipe that goes more up or down than sideways, scrolls the page, also over a row and

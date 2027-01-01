@@ -28,6 +28,8 @@ use std::time::Duration;
 mod files;
 #[path = "bind/pages.rs"]
 mod pages_bind;
+#[path = "bind/player.rs"]
+mod player;
 #[path = "bind/titles.rs"]
 mod titles;
 pub use pages_bind::{show_add_files, show_library, show_settings};
@@ -92,6 +94,7 @@ impl Bridge {
         bridge.connect_pages(window);
         bridge.connect_overlays(window);
         bridge.connect_files(window);
+        bridge.connect_player(window);
         bridge
     }
 
@@ -186,7 +189,7 @@ impl Bridge {
             });
         });
         let bridge = self.clone();
-        focus.on_key(move |text, control, shift, other| {
+        focus.on_key(move |text, control, shift, other, repeat| {
             let Some(key) = key(&text) else {
                 return false;
             };
@@ -195,12 +198,17 @@ impl Bridge {
                 shift,
                 other,
             };
-            let mut used = false;
+            let (mut used, mut wakes) = (false, false);
             bridge.change(|shell, now| {
-                let (taken, event) = shell.key(key, modifiers, now);
+                let (taken, event) = shell.key(key, modifiers, repeat, now);
                 used = taken;
+                // The owner of the player hears of its own keys; any other key wakes it too.
+                wakes = shell.player_open() && !matches!(event, Some(Event::Player(_)));
                 event
             });
+            if wakes && let Some(window) = bridge.0.window.upgrade() {
+                ui::PlayerBridge::get(&window).invoke_moved();
+            }
             used
         });
     }
@@ -900,6 +908,7 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_settings_metadata(text("settings-metadata"));
     global.set_settings_offline(text("settings-offline"));
     global.set_settings_offline_body(text("settings-offline-body"));
+    player::show_strings(&global, &text);
     show_titles_strings(&global, &text);
     show_toast_strings(&global, &text);
 }

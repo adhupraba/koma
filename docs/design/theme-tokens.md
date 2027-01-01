@@ -14,6 +14,7 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 |---|---|---|---|
 | `house` | #1A0F14 | `--house` | window and page background (Koma's own colour) |
 | `room` | runtime, see §2 | `--room` | page colour taken from artwork; equals `house` when "App colour" is chosen |
+| `video-black` | #000000 | — | background of the player, around the video |
 | `velvet` | #2A1820 | `--velvet` | sheets, tiles, artwork placeholders |
 | `velvet-raised` | #3A2230 | `--velvet-2` | top of tile gradients, raised surfaces |
 | `velvet-high` | #4A2C3C | `--velvet-3` | cast placeholder faces |
@@ -182,7 +183,9 @@ at every fixed size (computed; measured for page titles).
 | `round-button` | 48 | detail actions |
 | `icon-button` | 40 | top bar, player top bar and the buttons of a row |
 | `player-inset` | 40 | player margins |
+| `player-top`, `player-bottom`, `player-gap` | 26, 30, 16 | player: above the top row, below the controls, between back and title |
 | `play-button` | 64 | player play/pause |
+| `play-icon` | 28 | the icon of play/pause |
 | `chapters-panel` | 380 wide | player chapters |
 | `scrub-preview` | 256 × 128 | scrub thumbnail |
 | `menu-width` | 240–340 | popups |

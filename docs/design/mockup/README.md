@@ -28,7 +28,8 @@ people, files and artwork are fictional.
 - **Player:** controls that hide after 3 s, chapter bulbs on the scrub bar, scrub preview thumbnails,
   subtitles, subtitle and audio menus, gear menu with submenus, Options sheet (video, audio, subtitles),
   chapters panel with thumbnails, playback stats, volume and skip feedback, pause card, Up next with a bulb
-  countdown (shows), picture in picture, full screen, ambient light around letterboxed video.
+  countdown (shows), picture in picture, full screen, ambient light around letterboxed video. "Player, phase 1"
+  (playing, loading, error) is the player as it is until pull request 11 (UI spec 2.9).
 
 ## Page colour
 By default the top of each Home and detail page takes its colour from the featured or opened title's

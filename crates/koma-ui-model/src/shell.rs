@@ -4,11 +4,14 @@
 //! since any fixed moment.
 #![forbid(unsafe_code)]
 
-use crate::focus::{Direction, FocusEngine, List, Node, Point, Rect, Scope, Target, WINDOW, list};
-use crate::input::{self, Command, Key, Modifiers, Press};
+use crate::focus::{
+    Direction, FocusEngine, List, Node, PLAYER, Point, Rect, Scope, Target, WINDOW, list,
+};
+use crate::input::{self, Command, Key, Modifiers, PlayerKey, Press};
 use crate::nav::{Route, Tab};
 use crate::overlay::{Item, Menu, Overlays, Phase, Row, Timings};
 use crate::pages::{self, Pages};
+use crate::player::{BACK_NODE, PLAY_NODE};
 use std::ops::Range;
 use std::time::Duration;
 
@@ -32,6 +35,10 @@ pub enum KeyUse {
 pub enum Event {
     /// Back, with no layer open and no page to close.
     Back,
+    /// A key of the player, while it is open and nothing lies over it.
+    Player(PlayerKey),
+    /// Back on the player: the owner closes it, with [`Shell::close_player`].
+    ClosePlayer,
     /// Open Search.
     Search,
     /// Open Settings.
@@ -157,7 +164,7 @@ struct OpenSelect {
 #[derive(Debug)]
 struct ClickRun {
     last: Press,
-    /// What was open when the first of them began: the level of the menu, and the page.
+    /// What was open when the first of them began: the level of the menu, and the page or the player.
     level: Option<MenuLevel>,
     page: Option<Scope>,
     /// Whether the first of them was on a control for the pointer only.
@@ -183,6 +190,10 @@ pub struct Shell {
     pages: Option<Pages>,
     /// The scopes below all overlays, the main one last.
     base: Vec<Scope>,
+    /// `Some` while the player is open, with the scopes it took the place of.
+    player: Option<Vec<Scope>>,
+    /// Whether the last key that was pressed, and may still be held, was pressed while the player was open.
+    pressed_on_player: bool,
     scopes: Vec<Scope>,
     state: FocusState,
     keys: KeyUse,
@@ -215,6 +226,8 @@ impl Shell {
             page_timings,
             pages: None,
             base: Vec::new(),
+            player: None,
+            pressed_on_player: false,
             scopes: Vec::new(),
             state: FocusState::default(),
             keys: KeyUse::Plain,
@@ -250,11 +263,22 @@ impl Shell {
 
     // ----- Keys and commands
 
-    /// A key was pressed. Says whether it is used up; if not, it is for the focused element. The event is for the owner.
-    /// Tab is used up only inside a shelf or grid, where it goes to the next item by number.
-    pub fn key(&mut self, key: Key, modifiers: Modifiers, now: Duration) -> (bool, Option<Event>) {
+    /// A key was pressed, or, with `repeat`, is held down and the system presses it again. Says whether it is used up; if
+    /// not, it is for the focused element. The event is for the owner. Tab is used up only inside a shelf or grid, where
+    /// it goes to the next item by number. A held key plays or pauses once, and a held Back goes back once from the
+    /// player, not on through the pages below.
+    pub fn key(
+        &mut self,
+        key: Key,
+        modifiers: Modifiers,
+        repeat: bool,
+        now: Duration,
+    ) -> (bool, Option<Event>) {
         self.focus.key_pressed();
         self.tabbed = None;
+        if !repeat {
+            self.pressed_on_player = self.player_open();
+        }
         let sideways = matches!(key, Key::Arrow(Direction::Left | Direction::Right));
         if sideways && self.keys == KeyUse::Sideways {
             return (false, None);
@@ -266,7 +290,19 @@ impl Shell {
                 _ => {}
             }
         }
+        if self.player_open()
+            && !self.overlays.is_modal()
+            && let Some(key) = input::player_key(key, modifiers)
+        {
+            // The skips go on while their key is held.
+            let acts = !repeat || key != PlayerKey::Toggle;
+            return (true, acts.then_some(Event::Player(key)));
+        }
         let command = input::command(key, modifiers, self.keys == KeyUse::Text);
+        let from_player = self.player_open() || self.pressed_on_player;
+        if repeat && from_player && command == Some(Command::Back) {
+            return (true, None);
+        }
         command.map_or((false, None), |command| self.command(command, now))
     }
 
@@ -290,14 +326,16 @@ impl Shell {
                     self.update_scopes();
                     self.follow_menu();
                     top_sheet.and_then(|scope| self.sheet_name(scope).map(Event::SheetClosed))
+                } else if self.player_open() {
+                    Some(Event::ClosePlayer)
                 } else if self.pop_page(now) {
                     Some(Event::PageChanged)
                 } else {
                     Some(Event::Back)
                 }
             }
-            // A sheet or menu keeps what is below it as it is.
-            _ if self.overlays.is_modal() => None,
+            // A sheet, a menu or the player keeps what is below it as it is.
+            _ if self.overlays.is_modal() || self.player_open() => None,
             Command::Search => Some(Event::Search),
             Command::Settings => Some(Event::Settings),
             Command::ItemMenu => self.focus.focus().cloned().map(Event::ItemMenu),
@@ -497,8 +535,10 @@ impl Shell {
         !is_stray && !is_on_new_page && !is_below_aid && !self.overlays.is_leaving(scope)
     }
 
+    /// The screen that is on top: the player, else the current page.
     fn current_page(&self) -> Option<Scope> {
-        self.pages.as_ref().map(Pages::current)
+        let page = || self.pages.as_ref().map(Pages::current);
+        self.player_open().then_some(PLAYER).or_else(page)
     }
 
     fn menu_level(&self) -> Option<MenuLevel> {
@@ -622,11 +662,57 @@ impl Shell {
         self.pages.as_ref()
     }
 
-    /// The window buttons, the bar and the current page take the keys.
+    /// The window buttons, the bar and the current page take the keys, or the window buttons and the player.
     fn follow_pages(&mut self) {
-        if let Some(pages) = &self.pages {
+        if self.player_open() {
+            self.set_base(&[WINDOW, PLAYER]);
+        } else if let Some(pages) = &self.pages {
             self.set_base(&[WINDOW, BAR, pages.current()]);
         }
+    }
+
+    // ----- The player
+
+    /// Opens the player over the bar and the pages. Play/pause gets the focus.
+    pub fn open_player(&mut self) {
+        if self.player_open() {
+            return;
+        }
+        self.player = Some(self.base.clone());
+        self.follow_pages();
+        self.focus.prefer(PLAYER, PLAY_NODE);
+    }
+
+    /// Closes the player; the focus goes back to where it was on the page. False when it was not open.
+    pub fn close_player(&mut self) -> bool {
+        let Some(below) = self.player.take() else {
+            return false;
+        };
+        if self.pages.is_some() {
+            self.follow_pages();
+        } else {
+            self.set_base(&below);
+        }
+        self.focus.forget(PLAYER);
+        true
+    }
+
+    /// The controls of the player hid: their tooltip goes with them, also one that is still to show. Slint tells only
+    /// with the next pointer event that the pointer is no longer on them. The focus goes from Back to play/pause, so that
+    /// Enter does not close the player by a button that is not there to see.
+    pub fn player_controls_hid(&mut self) {
+        self.overlays.hide_tooltip();
+        let focus = self.focus.focus();
+        if focus.is_some_and(|focus| focus.scope == PLAYER && focus.id == BACK_NODE) {
+            self.focus.gained(PLAYER, PLAY_NODE);
+            self.aim();
+        }
+    }
+
+    /// Whether the player is open.
+    #[must_use]
+    pub fn player_open(&self) -> bool {
+        self.player.is_some()
     }
 
     // ----- Overlays
@@ -1037,7 +1123,12 @@ mod tests {
     }
 
     fn press(shell: &mut Shell, key: Key) -> (bool, Option<Event>) {
-        shell.key(key, PLAIN, ms(0))
+        shell.key(key, PLAIN, false, ms(0))
+    }
+
+    /// The system presses a key again while it is held.
+    fn held(shell: &mut Shell, key: Key) -> (bool, Option<Event>) {
+        shell.key(key, PLAIN, true, ms(0))
     }
 
     fn selected(shell: &Shell) -> Option<Row> {
@@ -1780,6 +1871,239 @@ mod tests {
         assert!(!shell.pop_page(ms(0)));
     }
 
+    // ----- The player
+
+    /// Home with the player over it: its back button and play/pause have reported.
+    fn playing() -> Shell {
+        let mut shell = home();
+        shell.open_player();
+        shell.inserted(PLAYER, ms(0));
+        census(&mut shell, &SCREEN);
+        shell
+    }
+
+    const SCREEN: [(Scope, &str, f32, f32); 2] = [
+        (PLAYER, BACK_NODE, 0.0, 0.0),
+        (PLAYER, PLAY_NODE, 0.0, 100.0),
+    ];
+
+    #[test]
+    fn player_keys_come_before_the_page() {
+        let mut shell = playing();
+        assert!(shell.player_open());
+        assert_eq!(shell.focus_state().target, Some(target(PLAYER, PLAY_NODE)));
+        let toggle = (true, Some(Event::Player(PlayerKey::Toggle)));
+        assert_eq!(press(&mut shell, Key::Character(' ')), toggle);
+        assert_eq!(press(&mut shell, Key::Character('k')), toggle);
+        let back = (true, Some(Event::Player(PlayerKey::Back10)));
+        assert_eq!(press(&mut shell, Key::Arrow(Direction::Left)), back);
+        let forward = (true, Some(Event::Player(PlayerKey::Forward10)));
+        assert_eq!(press(&mut shell, Key::Arrow(Direction::Right)), forward);
+        assert_eq!(press(&mut shell, Key::Enter), (false, None), "the button's");
+        // Up and down move the focus.
+        assert_eq!(press(&mut shell, Key::Arrow(Direction::Up)), (true, None));
+        census(&mut shell, &SCREEN);
+        assert_eq!(shell.focus_state().target, Some(target(PLAYER, BACK_NODE)));
+        shell.close_player();
+        assert_eq!(press(&mut shell, Key::Character(' ')), (false, None));
+    }
+
+    #[test]
+    fn back_closes_a_sheet_before_the_player() {
+        let mut shell = playing();
+        shell.open_sheet("s", ms(0));
+        assert_eq!(
+            press(&mut shell, Key::Character(' ')),
+            (false, None),
+            "the sheet has the keys"
+        );
+        assert_eq!(
+            press(&mut shell, Key::Escape),
+            (true, Some(Event::SheetClosed("s".to_owned())))
+        );
+        assert!(shell.player_open() && shell.is_active(PLAYER));
+        assert_eq!(
+            press(&mut shell, Key::Escape),
+            (true, Some(Event::ClosePlayer))
+        );
+    }
+
+    #[test]
+    fn back_closes_the_player_before_a_page() {
+        let mut shell = home();
+        shell.open_page(film("a"), ms(0));
+        shell.open_player();
+        for key in [Key::Escape, Key::Backspace] {
+            assert_eq!(press(&mut shell, key), (true, Some(Event::ClosePlayer)));
+        }
+        // The owner closes it; the page is still there.
+        assert_eq!(shell.pages().unwrap().current(), Scope(11));
+        assert!(shell.close_player());
+        assert_eq!(
+            press(&mut shell, Key::Escape),
+            (true, Some(Event::PageChanged))
+        );
+    }
+
+    #[test]
+    fn no_search_or_settings_over_the_player() {
+        let mut shell = playing();
+        for command in [Command::Search, Command::Settings, Command::ItemMenu] {
+            assert_eq!(shell.command(command, ms(0)), (true, None), "{command:?}");
+        }
+        shell.close_player();
+        let search = (true, Some(Event::Search));
+        assert_eq!(shell.command(Command::Search, ms(0)), search);
+    }
+
+    #[test]
+    fn the_bar_and_the_page_take_no_focus_under_the_player() {
+        let mut shell = playing();
+        assert!(shell.is_active(PLAYER) && shell.is_active(crate::focus::WINDOW));
+        assert!(!shell.is_active(BAR) && !shell.is_active(Scope(10)));
+        shell.gained(Scope(10), "a", KeyUse::Plain);
+        assert_eq!(shell.focus_state().target, Some(target(PLAYER, PLAY_NODE)));
+    }
+
+    #[test]
+    fn closing_gives_the_focus_back() {
+        let mut shell = home();
+        census(
+            &mut shell,
+            &[(Scope(10), "a", 0.0, 50.0), (Scope(10), "b", 0.0, 100.0)],
+        );
+        shell.gained(Scope(10), "b", KeyUse::Plain);
+        shell.open_player();
+        shell.inserted(PLAYER, ms(0));
+        census(&mut shell, &SCREEN);
+        shell.gained(PLAYER, BACK_NODE, KeyUse::Plain);
+        assert!(shell.close_player());
+        assert!(!shell.player_open() && shell.is_active(Scope(10)));
+        census(
+            &mut shell,
+            &[(Scope(10), "a", 0.0, 50.0), (Scope(10), "b", 0.0, 100.0)],
+        );
+        assert_eq!(shell.focus_state().target, Some(target(Scope(10), "b")));
+        // The next time the player opens, play/pause has the focus again.
+        shell.open_player();
+        shell.inserted(PLAYER, ms(0));
+        census(&mut shell, &SCREEN);
+        assert_eq!(shell.focus_state().target, Some(target(PLAYER, PLAY_NODE)));
+    }
+
+    #[test]
+    fn a_window_without_pages_gets_its_scopes_back() {
+        let mut shell = shell();
+        shell.open_player();
+        assert!(!shell.is_active(PAGE));
+        shell.open_player();
+        assert!(shell.close_player());
+        assert!(shell.is_active(PAGE) && shell.is_active(BAR));
+        assert!(!shell.is_active(PLAYER));
+    }
+
+    #[test]
+    fn a_page_opened_under_the_player_keeps_it_on_top() {
+        let mut shell = playing();
+        shell.open_page(film("a"), ms(0));
+        assert!(shell.is_active(PLAYER) && !shell.is_active(Scope(11)));
+        shell.open_tab(Tab::Films, ms(300));
+        assert!(shell.is_active(PLAYER));
+        shell.close_player();
+        assert!(shell.is_active(shell.pages().unwrap().current()));
+    }
+
+    #[test]
+    fn close_player_twice_says_false() {
+        let mut shell = home();
+        assert!(!shell.close_player());
+        shell.open_player();
+        assert!(shell.close_player());
+        assert!(!shell.close_player());
+    }
+
+    #[test]
+    fn a_held_key_toggles_once_but_moves_and_skips_again() {
+        let mut shell = playing();
+        assert_eq!(held(&mut shell, Key::Character(' ')), (true, None));
+        assert_eq!(held(&mut shell, Key::Character('k')), (true, None));
+        let forward = (true, Some(Event::Player(PlayerKey::Forward10)));
+        assert_eq!(held(&mut shell, Key::Arrow(Direction::Right)), forward);
+        held(&mut shell, Key::Arrow(Direction::Up));
+        census(&mut shell, &SCREEN);
+        assert_eq!(shell.focus_state().target, Some(target(PLAYER, BACK_NODE)));
+    }
+
+    #[test]
+    fn a_held_back_goes_back_once_from_the_player() {
+        let mut shell = home();
+        shell.open_page(film("a"), ms(0));
+        shell.inserted(Scope(11), ms(0));
+        press(&mut shell, Key::Character('x'));
+        shell.open_player();
+        assert_eq!(held(&mut shell, Key::Escape), (true, None), "it is open");
+
+        let close = (true, Some(Event::ClosePlayer));
+        assert_eq!(press(&mut shell, Key::Escape), close);
+        shell.close_player();
+        assert_eq!(held(&mut shell, Key::Escape), (true, None));
+        assert_eq!(held(&mut shell, Key::Backspace), (true, None));
+
+        let popped = (true, Some(Event::PageChanged));
+        assert_eq!(press(&mut shell, Key::Escape), popped);
+        // Away from the player a held Back goes on as before.
+        let back = (true, Some(Event::Back));
+        assert_eq!(held(&mut shell, Key::Escape), back);
+    }
+
+    #[test]
+    fn hidden_controls_take_their_tooltip_with_them() {
+        let mut shell = playing();
+        let play = target(PLAYER, PLAY_NODE);
+        shell.hover(play.clone(), "Pause", rect(0.0, 0.0), ms(0));
+        shell.advance(ms(600));
+        assert!(shell.overlays().tooltip().is_some());
+        shell.player_controls_hid();
+        assert_eq!(shell.overlays().tooltip(), None);
+
+        shell.hover(play, "Pause", rect(0.0, 0.0), ms(1000));
+        shell.player_controls_hid();
+        shell.advance(ms(2000));
+        assert_eq!(shell.overlays().tooltip(), None, "it was still to show");
+    }
+
+    #[test]
+    fn hidden_controls_move_the_focus_from_back_to_play() {
+        let mut shell = playing();
+        let play = Some(target(PLAYER, PLAY_NODE));
+        let before = shell.focus_state().serial;
+        shell.player_controls_hid();
+        assert_eq!(shell.focus_state().serial, before, "it was there");
+
+        press(&mut shell, Key::Arrow(Direction::Up));
+        census(&mut shell, &SCREEN);
+        assert_eq!(shell.focus_state().target, Some(target(PLAYER, BACK_NODE)));
+        let before = shell.focus_state().serial;
+        shell.player_controls_hid();
+        assert_eq!(shell.focus_state().target, play);
+        assert_eq!(shell.focus_state().serial, before + 1);
+    }
+
+    #[test]
+    fn a_double_click_does_not_reach_through_the_player() {
+        let mut shell = home();
+        let place = Point { x: 5.0, y: 5.0 };
+        shell.click_begins(place, false, ms(1000));
+        shell.open_player();
+        shell.click_begins(place, false, ms(1100));
+        assert!(!shell.takes_click(PLAYER, false), "it opened the player");
+        shell.click_begins(place, false, ms(2000));
+        assert!(shell.takes_click(PLAYER, false));
+        shell.close_player();
+        shell.click_begins(place, false, ms(2100));
+        assert!(!shell.takes_click(Scope(10), false), "it closed the player");
+    }
+
     #[test]
     fn a_tab_replaces_the_pages() {
         let mut shell = home();
@@ -1958,7 +2282,7 @@ mod tests {
             shift: true,
             other: false,
         };
-        assert_eq!(shell.key(Key::Tab, shift, ms(0)), (true, None));
+        assert_eq!(shell.key(Key::Tab, shift, false, ms(0)), (true, None));
         assert_eq!(shell.focus_state().target, Some(target(page, "films/2")));
         // Other shortcuts are not for the list.
         for (control, other) in [(true, false), (false, true)] {
@@ -1967,7 +2291,7 @@ mod tests {
                 shift: false,
                 other,
             };
-            assert_eq!(shell.key(Key::Tab, modifiers, ms(0)), (false, None));
+            assert_eq!(shell.key(Key::Tab, modifiers, false, ms(0)), (false, None));
         }
     }
 

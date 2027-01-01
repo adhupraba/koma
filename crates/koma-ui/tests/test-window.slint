@@ -28,8 +28,10 @@ import { Screen } from "../ui/pages/screen.slint";
 import { TitleStateUi, TitlesState } from "../ui/pages/bridge.slint";
 import { TitlesScreen } from "../ui/pages/titles.slint";
 import { TopBar } from "../ui/shell/top-bar.slint";
+import { Player } from "../ui/player.slint";
 import { Icons, Palette, Radius, Size, Space, Type } from "../ui/theme/theme.slint";
 export { FocusBridge, KeyUse } from "../ui/focus.slint";
+export { PlayerBridge } from "../ui/player.slint";
 export { Motion, Palette, Radius, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
@@ -466,13 +468,18 @@ export component AppWindow inherits ShellWindow {
         select-options: root.select-options;
         used(name) => { root.used(name); }
     }
-    for page in PageBridge.pages: TestPage {
-        page: page;
-        count: root.count;
-        titles-screen: root.titles-screen;
-        used(name) => { root.used(name); }
+    // As in app.slint: not drawn while the player hides all of it.
+    Rectangle {
+        visible: !player.covers;
+        for page in PageBridge.pages: TestPage {
+            page: page;
+            count: root.count;
+            titles-screen: root.titles-screen;
+            used(name) => { root.used(name); }
+        }
+        if PageBridge.pages.length > 0: TopBar { }
     }
-    if PageBridge.pages.length > 0: TopBar { }
+    player := Player { }
     for sheet in OverlayBridge.sheets: Rectangle {
         width: 100%;
         height: 100%;

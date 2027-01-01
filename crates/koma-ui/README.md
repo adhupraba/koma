@@ -28,13 +28,19 @@ With Slint types:
   existing rows by identity. `apply_pictures` puts arrived pictures into rows matching a `PictureRequest` by `(key, size)`
   so titles sharing a poster key all receive it, leaving other fields and unmatched rows alone; `clear_titles` resets a
   tab to its default "Looking…" state and `clear_pictures(scope, titles)` drops a folder page's model by scope or, when
-  `titles` is `Some(kind)`, clears that tab.
+  `titles` is `Some(kind)`, clears that tab. `show_player` opens the player screen with a `PlayerView` (it also opens
+  the shell's player layer) and `None` closes it; `show_video` gives or takes its picture. Back of the player goes
+  through the shell (`Event::ClosePlayer`), a click on the picture and play/pause give `Event::Player(Toggle)`, and
+  `PlayerBridge.moved` is the owner's to connect: the pointer moved, or a key that is not the player's own was used.
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
 - `ui/app.slint` — `ShellWindow`, a window without a frame (except on macOS) that routes keys and draws the window buttons
   and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set; `AppWindow` adds the `TopBar`, `Page` host, database recovery `Sheet` (`Size.sheet-dialog-width`), and
   `Dialogs`, which shows the confirm sheet or the first start notice for its name.
+- `ui/player.slint` — `PlayerBridge` and `Player`, the player screen (UI spec §2.9): over the pages and the top bar,
+  below sheets, toasts and the window buttons, which hide with its controls. Its play/pause button stays while the spinner
+  is drawn in it, because no key reaches a window whose focused element is invisible.
 - `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `PressArea` for
   what only keeps presses from what is below it, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
@@ -92,7 +98,8 @@ Title cards and lists add `Space.card-bulbs-gap`, `Space.bulb-corner-inset`, `Sp
 `assets/` holds the files with their licences ([ADR-0017](../../docs/adr/0017-fonts-and-icons.md),
 [notices](../../THIRD_PARTY_NOTICES.md)); `ui/theme/theme.slint` imports the fonts. The nine
 icons of the Files and folder pages were fetched on 2026-12-30, `squares-four.svg`, `list.svg`,
-`funnel.svg` and `tag.svg` for the Films and Shows pages on 2026-12-31, the rest on 2026-12-23.
+`funnel.svg` and `tag.svg` for the Films and Shows pages on 2026-12-31, `play-fill.svg` and `pause-fill.svg` for the
+player on 2027-01-02, the rest on 2026-12-23.
 
 | File | Source | SHA-256 |
 |---|---|---|
@@ -104,7 +111,8 @@ icons of the Files and folder pages were fetched on 2026-12-30, `squares-four.sv
 - The icons are from the npm package `@phosphor-icons/core` 2.1.1 (MIT), whose archive has the SHA-256
   `313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd`. Only those in use are copied, with LF line ends.
   On 2026-12-31 that hash and the four new files (`squares-four.svg`, `list.svg`, `funnel.svg`, `tag.svg`) were checked
-  against the archive, from its `assets/regular/` folder.
+  against the archive, from its `assets/regular/` folder. On 2027-01-02 the same was done for `play-fill.svg` and
+  `pause-fill.svg`, from `assets/fill/`.
 
 ## Invariants
 - Each message of `koma-ui-model`'s `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order
@@ -284,5 +292,6 @@ matches) with a live sort menu, and its Shows page has all controls and the swit
 pseudo-locale and the flat window buttons of Windows. On Linux it
 follows the desktop's button order and reduced motion. It includes `src/bind.rs` as a module of its own,
 because its window is another Slint component than the interface's. It was compared with the mock-up on Linux on 2026-12-23, at
-960 × 600, 1440 × 900 and 1920 × 1080. With `-- --measure` it plays scrolling, pages, sheets and menus and prints how long the
+960 × 600, 1440 × 900 and 1920 × 1080. With `-- --player PICTURE` it opens the player over that still picture, which was compared
+with the mock-up's `player-basic` on 2027-01-02 (a private X server with lavapipe, 1440 × 900). With `-- --measure` it plays scrolling, pages, sheets and menus and prints how long the
 frames take ([results](../../docs/testing/performance.md#step-7-the-interfaces-frames-2026-12-23)); use `--release` for that.
