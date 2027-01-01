@@ -53,10 +53,10 @@ jobs:
           # Both jobs of an OS share the key; the gate's target folder holds more (clippy, coverage, doc tests).
           # Only main saves: pull request copies fill the repository's cache quota and evict main's.
           save-if: ${{ matrix.job == 'gate' && github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.2 (checked 2026-12-19)
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12 (checked 2027-01-01)
         with:
           tool: cargo-llvm-cov@0.8.7,cargo-deny@0.19.4
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.2 (checked 2026-12-19)
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12 (checked 2027-01-01)
         if: ${{ !endsWith(matrix.label, '-arm64') }}
         with:
           tool: cargo-mutants@27.1.0
