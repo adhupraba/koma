@@ -1,7 +1,8 @@
 //! What the worker threads of Koma share, and who starts and ends them.
 //!
 //! `koma-store` does what the user changed and reads the pages. Once the first frame is drawn it starts `koma-scan`,
-//! which scans the sources, and one `koma-watch-<n>` for each source, which looks at its folder, watches and lists it.
+//! which scans the sources, `koma-jobs`, `koma-open`, which prepares films to be played, and one `koma-watch-<n>` for
+//! each source, which looks at its folder, watches and lists it.
 #![forbid(unsafe_code)]
 
 use std::io;
@@ -20,9 +21,11 @@ use koma_platform::PickError;
 
 use crate::crash::catch_non_fatal;
 use crate::damage::mark_damaged;
+use crate::film::PlayTarget;
 use crate::job_thread::{self, JobInbox, JobParts};
 use crate::new_source;
 use crate::online::Online;
+use crate::open_thread::{self, OpenInbox};
 use crate::outbox::{Message, Outbox, PickedFolder};
 use crate::scan_thread::{self, ScanInbox};
 use crate::source_root::{SourceMaker, SourceRoot};
@@ -71,6 +74,7 @@ pub struct Workers {
     store: StoreInbox,
     pub(crate) scans: ScanInbox,
     pub(crate) jobs: JobInbox,
+    pub(crate) opens: OpenInbox,
     pub(crate) parts: JobParts,
     pub(crate) states: Mutex<SourceStates>,
     state: Mutex<State>,
@@ -141,6 +145,7 @@ struct State {
     store: Option<JoinHandle<()>>,
     scanning: Start,
     jobs: Start,
+    opening: Start,
     /// The threads that write to the databases, besides `koma-store`.
     writers: Option<ThreadGroup>,
     /// The threads of the sources. They write nothing.
@@ -174,6 +179,7 @@ impl Workers {
             store: StoreInbox::new(online),
             scans: ScanInbox::default(),
             jobs: JobInbox::default(),
+            opens: OpenInbox::default(),
             parts,
             states: Mutex::default(),
             state: Mutex::default(),
@@ -230,7 +236,7 @@ impl Workers {
         self.store.nudge();
     }
 
-    /// Starts `koma-scan` and a watch thread for each source that has none, once the first frame was drawn and until
+    /// Starts `koma-scan`, `koma-jobs`, `koma-open` and a watch thread for each source that has none, once the first frame was drawn and until
     /// Koma ends. `koma-store` calls it in each step, so that a thread the system refused is tried again.
     pub(crate) fn start_threads(self: &Arc<Self>, databases: &Arc<Databases>) {
         let mut refused = Vec::new();
@@ -242,6 +248,7 @@ impl Workers {
         let State {
             scanning,
             jobs,
+            opening,
             writers,
             watchers,
             watched,
@@ -261,6 +268,14 @@ impl Workers {
                 writers,
                 "koma-jobs".to_owned(),
                 Box::new(move || job_thread::run(databases, workers)),
+            ));
+        }
+        if *opening != Start::Started {
+            let (databases, workers) = (Arc::clone(databases), Arc::clone(self));
+            refused.extend(opening.begin(
+                writers,
+                "koma-open".to_owned(),
+                Box::new(move || open_thread::run(databases, workers)),
             ));
         }
         for one in watched.iter_mut().filter(|one| one.start != Start::Started) {
@@ -421,7 +436,18 @@ impl Workers {
         self.jobs.refresh();
     }
 
-    /// Ends the watch threads, `koma-scan` and `koma-jobs` and lets none begin. `koma-store` goes on until
+    /// Asks `koma-open` to prepare a film. The answer comes in [`Updates::opened`](crate::outbox::Updates) with this
+    /// `number`. A wish that waits or is being prepared is over.
+    pub fn open_film(&self, number: u64, target: PlayTarget) {
+        self.opens.ask(number, target);
+    }
+
+    /// No film is wanted any more.
+    pub fn cancel_open(&self) {
+        self.opens.cancel();
+    }
+
+    /// Ends the watch threads, `koma-scan`, `koma-jobs` and `koma-open` and lets none begin. `koma-store` goes on until
     /// [`Workers::finish_store`].
     pub fn stop(&self) {
         let watched = {
@@ -434,6 +460,7 @@ impl Workers {
         }
         self.scans.stop();
         self.jobs.stop();
+        self.opens.stop();
     }
 
     /// Waits until `koma-store` has done every change that waits, and ends it. No view is read any more. Without a

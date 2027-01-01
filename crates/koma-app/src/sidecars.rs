@@ -1,7 +1,5 @@
 //! Finds the subtitle files that lie next to a film, in any folder of a source.
 #![forbid(unsafe_code)]
-// Used by `koma-open`, which comes next.
-#![allow(dead_code)]
 
 use koma_core::{Entry, EntryKind, Interrupt, RandomAccess, SourceId, VPath};
 use koma_player::Sidecar;
@@ -89,11 +87,14 @@ impl FilmFolder<'_> {
 
     /// The entries of the folder, or of the one `below` it.
     fn list(&self, below: Option<&str>) -> Option<Vec<Entry>> {
-        let path = match (below, self.folder) {
-            (Some(below), _) => Some(self.path(below)?),
-            (None, Some(folder)) => Some(VPath::new(self.source, folder).ok()?),
-            (None, None) => None,
-        };
+        // Both are parts of paths that are good, so neither gives `None` for a folder that there is.
+        let path = below.map_or_else(
+            || {
+                self.folder
+                    .and_then(|folder| VPath::new(self.source, folder).ok())
+            },
+            |below| self.path(below),
+        );
         if self.interrupt.is_triggered() {
             return None;
         }

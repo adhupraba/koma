@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::film::{OpenError, OpenedFilm};
 use koma_core::{ItemId, SourceId, SourcesNow};
 use koma_ui::data::{
     FilesData, FolderData, FolderListing, LibraryData, ScanSummary, SettingsData, TitlesCardsData,
@@ -124,6 +125,9 @@ pub struct Updates {
     pub library_changed: bool,
     /// Result of the folder picker dialog.
     pub picked: Option<PickedFolder>,
+    /// The film that was asked for, or why there is none, with the number of the wish: one answer, which a newer one
+    /// replaces.
+    pub opened: Option<Result<Box<OpenedFilm>, (u64, OpenError)>>,
     /// Titles whose pictures can be tried again: a set, so at most one entry for each title of the library.
     pub retry: BTreeSet<ItemId>,
     /// Toasts, the newest last. After each [`Outbox::put`] at most one of each kind for each source waits, and at most

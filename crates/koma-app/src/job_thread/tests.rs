@@ -918,7 +918,7 @@ fn a_refused_job_thread_is_started_by_the_next_step() {
     workers.start_threads(&databases);
     workers.start_threads(&databases);
     let names: Vec<String> = seen.try_iter().collect();
-    assert_eq!(names, ["koma-scan", "koma-jobs", "koma-jobs"]);
+    assert_eq!(names, ["koma-scan", "koma-jobs", "koma-open", "koma-jobs"]);
     workers.stop();
     assert!(workers.join_writers(LIMIT));
 }

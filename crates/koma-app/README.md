@@ -80,15 +80,19 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   it), returns the canonical stored path, and derives its default display name.
 - `workers::{Workers, Times}` — what the worker threads share, and how often a watch thread looks (30 s), settles
   changed folders (`Times::settle`), and scans (6 h, or 1 h for a source that cannot be watched). `databases_open`
-  starts `koma-store`, unless `stop` was called or the thread is there; `koma-store` starts `koma-scan`, `koma-jobs`
-  and the watch threads after `first_frame_drawn`; `scan`, `look_again`, `list`, `picture_missing(item)`,
+  starts `koma-store`, unless `stop` was called or the thread is there; `koma-store` starts `koma-scan`, `koma-jobs`,
+  `koma-open` and the watch threads after `first_frame_drawn`; `open_film(number, target)` and `cancel_open` ask
+  `koma-open` for a film; `scan`, `look_again`, `list`, `picture_missing(item)`,
   `visible(items)` (the titles on screen), `refresh_details()` and detached `pick_folder(title, pick)` forward UI requests (after damage, `scan` and
   `refresh_details` send `Message::Damaged`); `set_playing`/`is_playing` pause timed scans and watcher renewals during
-  playback; `stop` ends the watch threads, the scans and the jobs; `finish_store` returns when every waiting change is
+  playback; `stop` ends the watch threads, the scans, the jobs and `koma-open`; `finish_store` returns when every waiting change is
   done, and drops them, logging how many, when no thread ever ran. Call it from one thread only. `damaged`, from any
   worker thread, notes a damaged database for the next start and tells the user once; `first_frame_drawn(sound)` calls
   it when the check after the first frame found damage, and lets the threads that read the folders start.
 - `threads::ThreadGroup` — starts and joins a group of named worker threads under one shared limit.
+- `film::{PlayTarget, OpenedFilm, OpenError, FilmSources}` — what is asked of `koma-open` (a video of the library, or a
+  file by its path), what it answers, and the one opener of the player, which reads from the sources of the open film
+  only.
 - `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
 - `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
@@ -192,6 +196,21 @@ A listing of a folder, for the folder page, is sent with the number of its visit
 or is wished for a source that is away sends nothing: the page shows "No answer from the disk" by itself after 10 s
 without one, and a late listing takes its place. Nothing is sent for a removed source.
 
+## Preparing a film
+`koma-open` prepares one film at a time. Only the newest wish waits: a newer one, `cancel_open` and the end of the
+program trigger the interrupt of the one before, which then gets no answer. The answer is put into
+`Updates::opened` with the number of the wish.
+
+- A video of the library is looked up by the path of its row. A file without a fingerprint gets one first
+  (`fingerprint_now`); when that fails, it plays all the same and has no key.
+- The item of the row plays when it still holds the file, else the first one that does, in the version that holds the
+  file, all its parts. A file that no item shows, as one in a folder that is left out, plays alone.
+- A file that Koma was asked to open plays like its row when a source holds it and the library knows it. Else its
+  folder is its source (`SourceId(-1)`), and it has no key.
+- Subtitle files beside a film of one file are added, from its folder and its `Subs` folder.
+- Then the item is noted as playing through `koma-store`, which gives its key, and the saved position is read. A wish
+  that ends after that notes that nothing plays again.
+
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is met in four places: the check of both files after the first frame, and any call of `koma-store`, `koma-scan` or
 `koma-jobs` that fails with `Damaged`, whichever file the error names. All of them call `Workers::damaged`, which writes
@@ -233,7 +252,7 @@ set aside, written or removed is logged and does not stop the start.
 - `user.db` is never set aside or replaced without the user's answer.
 - A late artwork worker is logged by name and keeps nothing open: the databases close and the session marker goes
   (ADR-0072). A late `koma-startup` still keeps them (ADR-0066).
-- Only the result of the start, `koma-store`, `koma-scan` and `koma-jobs` hold the databases; a watch
+- Only the result of the start, `koma-store`, `koma-scan`, `koma-jobs` and `koma-open` hold the databases; a watch
   thread never does. At the end they are taken back from their `Arc`: a clone that is left keeps the databases open, with the
   session marker and the lock
   ([ADR-0074](../../docs/adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)).
