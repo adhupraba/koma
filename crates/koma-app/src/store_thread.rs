@@ -12,12 +12,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use koma_core::{Card, CardKind, ItemId, ItemKey, Source, SourceId, VPath};
+use koma_core::{Card, CardKind, ItemId, ItemKey, Source, SourceId, TitleKind, VPath};
 use koma_db::{Databases, DbError};
 use koma_library::watch::ListWish;
 use koma_ui::data::{
-    FilesData, FolderData, LibraryData, SettingsData, SourceKind, SourceTile, TitleData, VideoRow,
+    FilesData, FolderData, LibraryData, SettingsData, SourceKind, SourceTile, TitleData,
+    TitlesCardsData, TitlesGenresData, TitlesListData, VideoRow,
 };
+use koma_ui::titles::{CardsRequest, GenresRequest, ListRequest};
 
 use crate::crash::catch_non_fatal;
 use crate::online::Online;
@@ -68,7 +70,8 @@ pub enum Change {
     },
 }
 
-/// A page that can be on the screen. It has no `Debug`, because it holds a path.
+/// A page that can be on the screen, or a part of one that is read on its own. It has no `Debug`, because it holds a
+/// path or a genre.
 #[derive(Clone)]
 pub enum View {
     /// The Files page.
@@ -84,6 +87,13 @@ pub enum View {
     Library,
     /// The Settings page and the first start notice.
     Settings,
+    /// The list of the Films or the Shows page. Each of the three reads of these pages has one slot for both, as only
+    /// one of them is on the screen.
+    TitlesList(ListRequest),
+    /// The genres of the sort menu of the Films or the Shows page.
+    TitlesGenres(GenresRequest),
+    /// The cards of the visible part of the Films or the Shows page.
+    TitlesCards(CardsRequest),
 }
 
 /// Where the interface leaves what `koma-store` has to do. Nobody waits for the disk here: the lock is only held to put
@@ -529,6 +539,16 @@ impl Store {
             View::Library => self
                 .library(visit)
                 .map(|library| self.put(|updates| updates.library = Some(library))),
+            // Their answers carry the visit and the serial of the request, so that the page can tell a late one.
+            View::TitlesList(request) => self
+                .titles_list(&request)
+                .map(|list| self.put(|updates| updates.titles_list = Some(list))),
+            View::TitlesGenres(request) => self
+                .titles_genres(request)
+                .map(|genres| self.put(|updates| updates.titles_genres = Some(genres))),
+            View::TitlesCards(request) => self
+                .titles_cards(request.request, request.kind, &request.ids)
+                .map(|cards| self.put(|updates| updates.titles_cards = Some(cards))),
         };
         if let Err(error) = read {
             self.log(&error);
@@ -617,6 +637,41 @@ impl Store {
                         })
                 })
             })
+    }
+
+    fn titles_list(&self, request: &ListRequest) -> Result<TitlesListData, DbError> {
+        self.databases
+            .titles(&request.query)
+            .map(|ids| TitlesListData {
+                visit: request.visit,
+                request: request.request,
+                kind: request.kind,
+                ids,
+            })
+    }
+
+    fn titles_genres(&self, request: GenresRequest) -> Result<TitlesGenresData, DbError> {
+        self.databases
+            .genres(request.kind)
+            .map(|genres| TitlesGenresData {
+                visit: request.visit,
+                request: request.request,
+                kind: request.kind,
+                names: genres.into_iter().map(|genre| genre.name).collect(),
+            })
+    }
+
+    fn titles_cards(
+        &self,
+        request: u64,
+        kind: TitleKind,
+        ids: &[ItemId],
+    ) -> Result<TitlesCardsData, DbError> {
+        self.databases.cards(ids).map(|cards| TitlesCardsData {
+            request,
+            kind,
+            cards: cards.into_iter().map(title_data).collect(),
+        })
     }
 
     fn library(&self, visit: u64) -> Result<LibraryData, DbError> {

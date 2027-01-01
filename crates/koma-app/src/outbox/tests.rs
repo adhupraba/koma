@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use koma_core::{
     Card, CardKind, ItemId, ItemState, Progress, ScanNow, SourceId, SourceNow, SourceState,
-    SourcesNow, VPath,
+    SourcesNow, TitleKind, VPath,
 };
 use koma_ui::data::{
     FilesData, FolderData, FolderListing, LibraryData, ScanSummary, SettingsData, SourceKind,
-    SourceTile, TitleData, VideoRow,
+    SourceTile, TitleData, TitlesCardsData, TitlesGenresData, TitlesListData, VideoRow,
 };
 
 use super::*;
@@ -116,6 +116,32 @@ fn settings(offline: bool) -> SettingsData {
     SettingsData {
         offline,
         notice_seen: true,
+    }
+}
+
+fn titles_list(request: u64) -> TitlesListData {
+    TitlesListData {
+        visit: 4,
+        request,
+        kind: TitleKind::Film,
+        ids: vec![ItemId(7), ItemId(3)],
+    }
+}
+
+fn titles_genres(request: u64) -> TitlesGenresData {
+    TitlesGenresData {
+        visit: 4,
+        request,
+        kind: TitleKind::Show,
+        names: vec!["Secret genre".to_owned()],
+    }
+}
+
+fn titles_cards(request: u64) -> TitlesCardsData {
+    TitlesCardsData {
+        request,
+        kind: TitleKind::Film,
+        cards: folder(4).titles,
     }
 }
 
@@ -500,4 +526,41 @@ fn a_change_that_panics_leaves_the_outbox_usable() {
     outbox.put(|u| u.library_changed = true);
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
     assert!(outbox.take().library_changed);
+}
+
+#[test]
+fn each_titles_read_has_a_slot_of_its_own_and_the_latest_wins() {
+    let (outbox, wakes) = counting();
+    for request in [1, 2] {
+        outbox.put(|u| u.titles_list = Some(titles_list(request)));
+        outbox.put(|u| u.titles_genres = Some(titles_genres(request)));
+        outbox.put(|u| u.titles_cards = Some(titles_cards(request)));
+    }
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    let expected = Updates {
+        titles_list: Some(titles_list(2)),
+        titles_genres: Some(titles_genres(2)),
+        titles_cards: Some(titles_cards(2)),
+        ..Updates::default()
+    };
+    assert_eq!(outbox.take(), expected);
+    assert_eq!(outbox.take(), Updates::default());
+    outbox.put(|u| u.titles_list = Some(titles_list(3)));
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn what_waits_for_a_titles_page_is_not_shown_for_debugging() {
+    let updates = Updates {
+        titles_list: Some(titles_list(1)),
+        titles_genres: Some(titles_genres(1)),
+        titles_cards: Some(titles_cards(1)),
+        ..Updates::default()
+    };
+    let shown = format!("{updates:?}");
+    assert!(
+        !shown.contains("Secret") && !shown.contains("Glass"),
+        "{shown}"
+    );
+    assert!(shown.contains("TitlesCardsData"), "{shown}");
 }
