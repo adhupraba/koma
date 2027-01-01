@@ -254,6 +254,9 @@ fn a_tooltip_goes_when_the_controls_hide() {
     stage.pass(700);
     stage.settle();
     assert!(tooltip());
+    stage.bridge.show_player(Some(&view()));
+    stage.settle();
+    assert!(tooltip(), "another view with controls leaves it");
     stage.bridge.show_player(Some(&hidden));
     stage.settle();
     assert!(!tooltip(), "the pointer rests, the controls are gone");
