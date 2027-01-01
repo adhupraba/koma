@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use koma_core::{Interrupt, RootLook, SourceState, VPath};
+use koma_core::{Interrupt, ItemId, RootLook, SourceState, VPath};
 use koma_library::scan_queue::ScanTask;
 use koma_library::watch::WatchAction;
 use koma_library::watch_plan::SETTLE;
@@ -92,6 +92,13 @@ fn finish(workers: &Arc<Workers>) {
 
 fn stopped(inbox: &WatchInbox) -> bool {
     inbox.wait(Instant::now()).stop
+}
+
+#[test]
+fn the_titles_on_screen_reach_koma_jobs() {
+    let workers = workers();
+    workers.visible(&[ItemId(8), ItemId(3)]);
+    assert_eq!(workers.jobs.take().visible, [ItemId(8), ItemId(3)]);
 }
 
 #[test]

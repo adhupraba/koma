@@ -458,11 +458,17 @@ fn a_wish_and_stop_wake_the_thread_that_waits() {
     let _ = inbox.take();
 
     let over = sleeper(&inbox);
+    inbox.visible(&[koma_core::ItemId(5)]);
+    assert!(over.recv_timeout(LIMIT).unwrap());
+    let _ = inbox.take();
+
+    let over = sleeper(&inbox);
     inbox.stop();
     assert!(!over.recv_timeout(LIMIT).unwrap());
     // Wishes after stop do nothing.
     inbox.missing(koma_core::ItemId(3));
     inbox.refresh();
+    inbox.visible(&[koma_core::ItemId(3)]);
     inbox.wake();
     assert!(!inbox.wait(LIMIT));
     assert_eq!(inbox.take(), Asked::default());
@@ -1561,6 +1567,94 @@ fn upkeep_waits_for_playback() {
         assert!(take_clean_up(&env));
         env.workers.scans.done();
     });
+}
+
+fn enrich_priority(env: &TestEnv, item: ItemId) -> Option<i32> {
+    let conn = rusqlite::Connection::open(env.folder.path().join("library.db")).unwrap();
+    let mut statement = conn
+        .prepare("SELECT priority FROM jobs WHERE kind = 'enrich' AND target = ?1")
+        .unwrap();
+    let mut rows = statement.query_map([item.0], |row| row.get(0)).unwrap();
+    rows.next().map(Result::unwrap)
+}
+
+/// Two matched films whose details wait, "Alpha" queued before "Bravo".
+fn two_films_with_waiting_details(env: &TestEnv) -> (ItemId, ItemId) {
+    env.scan_files(
+        env.ids[0],
+        &[
+            ("Alpha (2020).mkv", b"alpha"),
+            ("Bravo (2020).mkv", b"bravo"),
+        ],
+    );
+    finish_fp_and_probe(env, 2);
+    let (alpha, bravo) = (match_item_id(env, "Alpha"), match_item_id(env, "Bravo"));
+    set_item_matched(env, alpha, 99);
+    set_item_matched(env, bravo, 42);
+    (alpha, bravo)
+}
+
+#[test]
+fn titles_on_screen_are_enriched_first() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    env.online.notice_closed();
+    env.online.stored(false);
+    let (_, bravo) = two_films_with_waiting_details(&env);
+
+    env.workers.visible(&[bravo]);
+    env.http
+        .push_ok("https://api.themoviedb.org/3/movie/42", MOVIE_42);
+    assert_eq!(env.run_steps(1), [Duration::ZERO]);
+    let requests = env.http.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].url.contains("/movie/42"));
+}
+
+#[test]
+fn a_wish_for_titles_on_screen_queues_no_job() {
+    // The notice is open, so no details are fetched and the priorities can be read.
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let (alpha, bravo) = two_films_with_waiting_details(&env);
+    delete_enrich_job(&env, bravo);
+
+    env.in_session(&mut |jobs| {
+        env.workers.visible(&[alpha, bravo]);
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(jobs.visible.is_empty());
+    });
+    assert_eq!(enrich_priority(&env, alpha), Some(job_priority::VISIBLE));
+    assert_eq!(enrich_priority(&env, bravo), None);
+}
+
+#[test]
+fn a_wish_that_cannot_be_saved_is_tried_again() {
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    let (alpha, bravo) = two_films_with_waiting_details(&env);
+
+    env.in_session(&mut |jobs| {
+        with_jobs_triggers(env.folder.path(), true);
+        env.workers.visible(&[alpha]);
+        assert_eq!(jobs.step_caught(), Duration::from_secs(5));
+        assert_eq!(enrich_priority(&env, alpha), Some(job_priority::DETAILS));
+
+        with_jobs_triggers(env.folder.path(), false);
+        env.advance(Duration::from_secs(5));
+        assert_eq!(jobs.step_caught(), REST);
+    });
+    assert_eq!(enrich_priority(&env, alpha), Some(job_priority::VISIBLE));
+    assert_eq!(enrich_priority(&env, bravo), Some(job_priority::DETAILS));
+}
+
+#[test]
+fn only_the_newest_wish_for_titles_on_screen_waits() {
+    let inbox = JobInbox::default();
+    inbox.visible(&[ItemId(4), ItemId(9)]);
+    inbox.visible(&[ItemId(2)]);
+    assert_eq!(inbox.take().visible, [ItemId(2)]);
+    assert!(inbox.take().visible.is_empty());
+    inbox.visible(&[ItemId(4)]);
+    inbox.visible(&[]);
+    assert!(inbox.take().visible.is_empty());
 }
 
 #[test]
