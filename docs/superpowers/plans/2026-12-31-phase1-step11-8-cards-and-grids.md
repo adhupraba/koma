@@ -10,9 +10,9 @@
 
 **Spec:** [step 11 design](../specs/2026-12-28-step11-app-integration-design.md) sections 4.1 to 4.4 and 6 (row 8: cards, grids, Films and Shows with sort and filters; needs pull requests 3 and 6; at most 300 mutants); [UI spec](../../design/ui-spec.md) sections 1, 2.2, 2.3, 4, 5, 6, 7 and 8; [theme tokens](../../design/theme-tokens.md); [Slint mapping](../../design/slint-mapping.md); [mock-up](../../design/mockup/README.md); [step 11 plan 3](2026-12-28-phase1-step11-3-db-reads.md), [plan 6](2026-12-29-phase1-step11-6-artwork-service.md), [plan 7](2026-12-29-phase1-step11-7-sources-and-scans.md); [ADR-0007](../../adr/0007-centralised-theme-tokens.md), [ADR-0013](../../adr/0013-input-model-and-focus.md), [ADR-0016](../../adr/0016-motion-system.md), [ADR-0024](../../adr/0024-marquee-visual-design.md), [ADR-0025](../../adr/0025-video-and-ui-composition.md), [ADR-0028](../../adr/0028-diagnostics-without-telemetry.md), [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md), [ADR-0060](../../adr/0060-grids-create-their-own-cells.md), [ADR-0066](../../adr/0066-named-threads-instead-of-tokio.md), [ADR-0075](../../adr/0075-interface-logic-without-slint.md), [ADR-0077](../../adr/0077-linux-and-windows-arm64-support.md).
 
-**Branches:** **8a** on `feat/titles-ui-step11` from `main` (the branch this plan is written on; `main` is at `b242234` on 2026-12-31). **8b** on `feat/titles-wiring-step11` from `main` after 8a is merged (a stacked pull request). One plan, two pull requests, each independently reviewed and merged before the next.
+**Branches:** **8a** on `feat/titles-ui-step11` from `main` (the branch this plan is written on; `main` is at `b242234` on 2026-12-31). **8b** on `feat/titles-wiring-step11` from `main` after 8a is merged (a stacked pull request). Update 2027-01-01: 8b is split into 8b-1 (Tasks 10–11, folder posters) and 8b-2 (Tasks 12–16). Each pull request is independently reviewed and merged before the next.
 
-**Written:** 2026-12-31, after the arm64 pull request #188 merged. Implemented in draft pull request #189 (`feat/titles-ui-step11`); not yet reviewed.
+**Written:** 2026-12-31, after the arm64 pull request #188 merged. 8a was merged as pull request #189 on 2027-01-01.
 
 ## Pull Requests and Their Order
 

@@ -53,9 +53,9 @@ Slint:
 - `ui/pages/` — `Screen`, the content of a page by its kind, with `FilesScreen`, `FolderScreen`, `LibraryScreen`, `SettingsScreen`, `TitlesScreen`,
   `FilesBridge`, `LibraryBridge`, `SettingsBridge` and `TitlesBridge`; `TitlesBridge` carries `TitlesState`, `TitleCardCell`,
   `TitleKindUi`, `TitleStateUi` and the `open-sort`, `chosen` and `visible` callbacks. `TitlesScreen` renders the films
-  or shows header, note states, `Grid` of `PosterCard`s or `Rows` of `TitleListRow`s; the `TitlesGrid`/`TitlesRows`
-  subclasses report their first span after a 0 ms timer and then on each change, and cells outside the model use an
-  explicit `empty-cell` fallback (loading state, velvet placeholder).
+  or shows header, note states, a `PosterGrid` (shared with the folder pages) or `Rows` of `TitleListRow`s; `PosterGrid` and
+  `TitlesRows` report their first span after a 0 ms timer and then on each change, and cells outside the model use
+  the explicit `EmptyTitle.cell` fallback (loading state, velvet placeholder).
 - `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`,
   `Rows` and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
   `ListBridge` and `WindowBridge` (order and style of the window buttons, the window's state, and the space that a row at the
@@ -109,7 +109,7 @@ icons of the Files and folder pages were fetched on 2026-12-30, `squares-four.sv
 ## Invariants
 - Each message of `koma-ui-model`'s `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order
   (tested there).
-- `TitlesGrid` and `TitlesRows` report their first visible span only after a 0 ms `Timer`, so the pre-layout span is
+- `PosterGrid` and `TitlesRows` report their first visible span only after a 0 ms `Timer`, so the pre-layout span is
   not sent; later changes report from the `changed` handler. A cell index past the end of `state.cells` uses
   `TitlesScreen.empty-cell` (loading state, velvet placeholder), never an uninitialised row.
 - `TitlesBridge` defaults both tabs to the loading state ("Looking…"); before Rust sets them the Films and Shows pages
