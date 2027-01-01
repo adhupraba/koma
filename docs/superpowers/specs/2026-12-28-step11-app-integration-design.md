@@ -236,9 +236,12 @@ Each has its own plan, written when its turn comes, and its own review. The muta
 > ([plan](../plans/2026-12-31-phase1-step11-8-cards-and-grids.md)). 8a puts the states in the UI spec and
 > mock-up first, then adds the `koma-ui-model` data types, formatting, strings and `TitlesPage`, the theme
 > tokens and icons, the components (`PosterCard`, list row, link button, sort button), `TitlesScreen`,
-> `TitlesBridge`, `Screen` and the bind adapters (at most 200 mutants). 8b wires it into `koma-app`:
-> `raise_enrich`, the folder poster grid, store reads, actions, pictures, jobs and `window.rs` (at most 150
-> mutants).
+> `TitlesBridge`, `Screen` and the bind adapters (planned at most 200 mutants). 8b wires it into `koma-app`:
+> `raise_enrich`, the folder poster grid, store reads, actions, pictures, jobs and `window.rs` (planned at
+> most 150 mutants).
+>
+> **Note, 2026-12-31:** 8a came to 219 mutants in `cargo mutants --list --in-diff`, accepted over its 200.
+> 8b therefore has at most 81 of row 8's 300 and is split if its list would pass that.
 
 Playback (10) comes before Home and the detail pages: it carries the largest risk, gives their buttons something to do, and ends the second program early.
 Pull request 9 is early for the same reason: if real cards miss the frame budget, the later screens are built with the fix.
