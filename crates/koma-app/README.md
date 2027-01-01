@@ -273,6 +273,10 @@ name. The library, the logs and the samples stay below `target/perf/`. Presentat
 (`koma_platform::Presentations`); on X11 the sample holds none. A debug build aborts at exit, after the sample is
 written, as Koma's other debug programs on a virtual display do (see [progress](../../docs/progress.md)); use release.
 
+With `KOMA_PERF_FULLSCREEN` set, also through `cargo xtask perf`, the window is full screen on the screen it opens on, in
+that screen's mode, and a run in which it did not go full screen fails. Save such a table under a class of its own (for
+example `linux-laptop-amd-fullscreen`).
+
 `-- --check target/perf/<name>.log` does not measure. It scrolls a folder page, opens a folder of 4,800 films over it,
 changes the window's scale, scrolls until twice the texture cache was shown at the new size, fails unless every texture
 of the first size was retired, goes back, sets the first scale again, opens and closes the sort menu, the main menu and
