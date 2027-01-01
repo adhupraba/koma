@@ -2124,6 +2124,92 @@ fn a_refresh_resets_waits_and_misses_and_keeps_the_details() {
     assert_eq!(details.saved, Saved::Provider(day(2)));
 }
 
+/// Every job, as `(kind, target, priority, attempts, not_before, misses)`, by kind and target.
+fn every_job(lib: &Library) -> Vec<(String, i64, i64, i64, i64, i64)> {
+    let library = lib.databases.library.lock();
+    let sql = "SELECT kind, target, priority, attempts, not_before, misses FROM jobs
+        ORDER BY kind, target";
+    all(&library, sql, [], |row| {
+        <(String, i64, i64, i64, i64, i64)>::try_from(row)
+    })
+    .unwrap()
+}
+
+#[test]
+fn raise_enrich_raises_only_the_waiting_details_of_the_named_items() {
+    let lib = Library::new();
+    let film = |name| lib.add_film(name, stat(10, day(1))).1;
+    let [low, normal, higher, other, idle] = [
+        "low.mkv",
+        "normal.mkv",
+        "higher.mkv",
+        "other.mkv",
+        "idle.mkv",
+    ]
+    .map(film);
+    forget_jobs(&lib);
+    // A job that waits after a failure keeps its wait when it is raised.
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Enrich(normal), job_priority::NORMAL)
+    });
+    let job = lib
+        .databases
+        .next_job(day(1), &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    lib.write(day(1), |batch| {
+        batch.count_miss(job.id)?;
+        batch.fail_job(job.id, 0, day(2))?;
+        batch.enqueue_job(JobTarget::Enrich(other), job_priority::DETAILS)?;
+        batch.enqueue_job(JobTarget::Enrich(higher), 200)?;
+        batch.enqueue_job(JobTarget::Enrich(low), job_priority::DETAILS)?;
+        batch.enqueue_job(JobTarget::Match(low), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Probe(FileId(normal.0)), job_priority::NORMAL)
+    });
+    let mut expected = every_job(&lib);
+    for row in &mut expected {
+        if row.0 == "enrich" && [low.0, normal.0].contains(&row.1) {
+            row.2 = i64::from(job_priority::VISIBLE);
+        }
+    }
+
+    let named = [normal, ItemId(999), idle, higher, low];
+    assert_eq!(lib.databases.raise_enrich(&named), Ok(()));
+
+    assert_eq!(every_job(&lib), expected);
+}
+
+#[test]
+fn raise_enrich_takes_no_item_and_more_items_than_a_statement_has_parameters() {
+    let lib = Library::new();
+    let (_, item) = lib.add_film("a.mkv", stat(10, day(1)));
+    forget_jobs(&lib);
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Enrich(item), job_priority::DETAILS)
+    });
+
+    assert_eq!(lib.databases.raise_enrich(&[]), Ok(()));
+    let details = i64::from(job_priority::DETAILS);
+    assert_eq!(detail_jobs(&lib), [(item.0, details, 0, 0)]);
+
+    let many: Vec<_> = (1..=40_000).rev().map(ItemId).collect();
+    assert_eq!(lib.databases.raise_enrich(&many), Ok(()));
+    let visible = i64::from(job_priority::VISIBLE);
+    assert_eq!(detail_jobs(&lib), [(item.0, visible, 0, 0)]);
+}
+
+#[test]
+fn raise_enrich_reports_a_queue_that_cannot_be_written() {
+    let lib = Library::new();
+    let left = Arc::new(AtomicUsize::new(0));
+    fail_first(&lib.databases, &left);
+    left.store(1, Ordering::SeqCst);
+    assert!(matches!(
+        lib.databases.raise_enrich(&[ItemId(1)]),
+        Err(DbError::Sqlite { .. })
+    ));
+}
+
 fn shared(lib: &Library, item: ItemId, folder: Option<&str>) -> bool {
     let folder = folder.map(|folder| lib.path(folder));
     lib.databases

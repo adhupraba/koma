@@ -273,6 +273,21 @@ impl Databases {
         FILE.sqlite(library.connection.execute(sql, [job_priority::DETAILS]))
     }
 
+    /// Raises the enrichment jobs of these items to [`job_priority::VISIBLE`], for titles that are on screen. It never
+    /// queues a job, so a title whose details are saved is not fetched again. A higher priority stays, and so do the
+    /// wait and the counts of a job.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be written.
+    pub fn raise_enrich(&self, items: &[ItemId]) -> Result<(), DbError> {
+        let sql = "UPDATE jobs SET priority = max(priority, ?1)
+            WHERE kind = 'enrich' AND target IN (SELECT value FROM json_each(?2))";
+        let ids: Vec<_> = items.iter().map(|item| item.0).collect();
+        let params = (job_priority::VISIBLE, format!("{ids:?}"));
+        let library = self.library.lock();
+        FILE.sqlite(library.connection.execute(sql, params).map(drop))
+    }
+
     /// Returns `(episode_id, season, episode)` for episodes of `show` with a known season whose match state is
     /// `none` or `review` and that have no live non-empty un-fingerprinted file, ordered by season, episode and id.
     ///
