@@ -19,6 +19,7 @@ use koma_app::lifecycle::{
 use koma_app::notifier::{Notifier, RenderPhase};
 use koma_app::online::Online;
 use koma_app::outbox::Outbox;
+use koma_app::pictures::Wants;
 use koma_app::run::{Ended, SessionContext};
 use koma_app::session::Session;
 use koma_app::shutdown::{SHUTDOWN_LIMIT, Shutdown, Stage, start_watchdog};
@@ -34,13 +35,15 @@ use koma_ui::bind::{
     show_window_buttons,
 };
 use koma_ui::chrome;
-use koma_ui::focus::Scope;
+use koma_ui::data::PictureRequest;
+use koma_ui::focus::{Rect, Scope};
 use koma_ui::nav::Tab;
 use koma_ui::restore::{
     RESTORE_SHEET, RestoreCause, RestoreChoice, RestorePrompt, format_restored_toast,
 };
 use koma_ui::shell::Event;
 use koma_ui::strings::Strings;
+use koma_ui::titles::TitleKind;
 use koma_ui::ui;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{CloseRequestResponse, ComponentHandle, Global, RenderingState, Timer, TimerMode};
@@ -76,6 +79,8 @@ struct Env {
     outbox: Arc<Outbox>,
     workers: Arc<Workers>,
     pictures: SharedPictures,
+    /// What each page wants, at the scale of the window.
+    wants: Rc<RefCell<Wants>>,
     window: slint::Weak<ui::AppWindow>,
 }
 
@@ -128,16 +133,27 @@ fn execute_actions(env: &Env, actions: Vec<Action>) {
             Action::RenderFolder(scope) => {
                 with_ui(|ui| {
                     if let Some(page) = ui.app.folder_page_mut(scope) {
-                        // No picture is loaded for a folder page yet.
-                        ui.bridge.show_folder(scope, page, &ui.strings, |_| None);
+                        ui.bridge
+                            .show_folder(scope, page, &ui.strings, |request| loaded(env, request));
                     }
                 });
             }
-            // The Films and Shows pages, the pictures and the raised jobs are not wired to the window yet.
-            Action::RenderTitles { .. }
-            | Action::Want { .. }
-            | Action::RaiseVisible(_)
-            | Action::ForgetPictures { .. } => {}
+            Action::RenderTitles { scope, kind } => {
+                with_ui(|ui| {
+                    let page = ui.app.titles_page_mut(kind);
+                    ui.bridge
+                        .show_titles(scope, kind, page, &ui.strings, |request| {
+                            loaded(env, request)
+                        });
+                });
+            }
+            Action::Want { scope, requests } => want(env, scope, &requests),
+            Action::RaiseVisible(items) => env.workers.visible(&items),
+            Action::ForgetPictures { scope, titles } => {
+                // The models let go of the pictures before nothing wants them.
+                with_ui(|ui| ui.bridge.clear_pictures(scope, titles));
+                want(env, scope, &[]);
+            }
             Action::RenderLibrary => {
                 if let Some(window) = env.window.upgrade() {
                     let view = with_ui(|ui| ui.app.render_library(&ui.strings, None));
@@ -184,6 +200,22 @@ fn execute_actions(env: &Env, actions: Vec<Action>) {
         }
     }
     reschedule_timer(env);
+}
+
+/// The picture of a request, if the artwork service has it. The borrows end here.
+fn loaded(env: &Env, request: &PictureRequest) -> Option<slint::Image> {
+    let id = env.wants.borrow().id(request);
+    let pictures = env.pictures.borrow();
+    let (image, _) = pictures.as_ref()?.picture(&id)?;
+    Some(image.clone())
+}
+
+/// Tells the artwork service what the page of `scope` wants now.
+fn want(env: &Env, scope: Scope, requests: &[PictureRequest]) {
+    let (page, wanted) = env.wants.borrow_mut().set(scope, requests);
+    if let Some(pictures) = env.pictures.borrow_mut().as_mut() {
+        pictures.want(page, wanted);
+    }
 }
 
 fn reschedule_timer(env: &Env) {
@@ -261,6 +293,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         outbox,
         workers: Arc::clone(&workers),
         pictures: Rc::clone(&pictures),
+        wants: Rc::default(),
         window: window.as_weak(),
     };
     *env_cell.borrow_mut() = Some(env.clone());
@@ -293,7 +326,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         Rc::clone(&activation_cell),
         Rc::clone(&driver_cell),
         Rc::clone(&joined_outcome),
-        Rc::clone(&pictures),
+        pictures,
         workers,
     );
     install_notifier(
@@ -301,7 +334,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         &driver_cell,
         gpu.device.clone(),
         Rc::clone(&pictures_done),
-        upload_pictures(pictures, gpu.device.clone(), gpu.queue),
+        upload_pictures(&env, bridge.clone(), gpu.device.clone(), gpu.queue),
     );
 
     let close_early = run_early_shutdown.clone();
@@ -400,6 +433,8 @@ fn wire_pages(window: &ui::AppWindow, env: &Env) {
         });
     });
 
+    wire_titles(window, env);
+
     let lib_env = env.clone();
     ui::LibraryBridge::get(window).on_chosen(move |_scope, node| {
         run_step(&lib_env, |app, bridge, now, strings| {
@@ -465,6 +500,53 @@ fn wire_pages(window: &ui::AppWindow, env: &Env) {
             out
         });
     });
+}
+
+fn wire_titles(window: &ui::AppWindow, env: &Env) {
+    let bridge = ui::TitlesBridge::get(window);
+
+    let sort_env = env.clone();
+    bridge.on_open_sort(move |scope, kind, place| {
+        let anchor = Rect {
+            x: place.x,
+            y: place.y,
+            width: place.width,
+            height: place.height,
+        };
+        run_step(&sort_env, |app, bridge, now, strings| {
+            bridge.update(|shell, _| {
+                let kind = title_kind(kind);
+                app.on_titles_open_sort(Scope(scope), kind, anchor, shell, now, strings);
+            });
+            Vec::new()
+        });
+    });
+
+    let chosen_env = env.clone();
+    bridge.on_chosen(move |scope, kind, node| {
+        run_step(&chosen_env, |app, bridge, now, _| {
+            let mut out = Vec::new();
+            bridge.update(|shell, _| {
+                out = app.on_titles_chosen(Scope(scope), title_kind(kind), &node, shell, now);
+            });
+            out
+        });
+    });
+
+    let visible_env = env.clone();
+    bridge.on_visible(move |scope, kind, first, end| {
+        let place = |place: i32| usize::try_from(place).unwrap_or(0);
+        run_step(&visible_env, |app, _, _, _| {
+            app.on_titles_visible(Scope(scope), title_kind(kind), place(first), place(end))
+        });
+    });
+}
+
+fn title_kind(kind: ui::TitleKindUi) -> TitleKind {
+    match kind {
+        ui::TitleKindUi::Films => TitleKind::Film,
+        ui::TitleKindUi::Shows => TitleKind::Show,
+    }
 }
 
 fn wire_restore(
@@ -651,17 +733,26 @@ fn start_pictures(
     .ok()
 }
 
-/// The hook of the renderer that hands pictures to the frame. The service is borrowed while it runs, so what it calls
-/// must not borrow it again: a model that is changed with the arrived pictures must not call back into the service.
+/// The hook of the renderer that hands pictures to the frame and then to the rows that show them. A frame can be drawn
+/// at any time, so it does not borrow `UI_STATE`: it has the bridge for itself, and the models are changed after the
+/// service is let go.
 fn upload_pictures(
-    pictures: SharedPictures,
+    env: &Env,
+    bridge: Bridge,
     device: wgpu::Device,
     queue: wgpu::Queue,
 ) -> impl FnMut(RenderPhase) + 'static {
+    // Not the whole of `env`: the hook lasts as long as the window, and needs no worker.
+    let (pictures, wants) = (Rc::clone(&env.pictures), Rc::clone(&env.wants));
+    let window = env.window.clone();
     move |phase| {
+        if phase == RenderPhase::BeforeRendering {
+            follow_scale(&window, &wants);
+        }
+        let mut arrived = Vec::new();
         if let Some(pictures) = pictures.borrow_mut().as_mut() {
             let bin = pictures.bin();
-            pictures.on_phase(
+            arrived = pictures.on_phase(
                 phase,
                 |staged| upload(&device, &queue, bin.clone(), staged),
                 |retired| {
@@ -671,6 +762,37 @@ fn upload_pictures(
                 },
             );
         }
+        if arrived.is_empty() {
+            return;
+        }
+        let shown: Vec<(PictureRequest, slint::Image)> = {
+            let pictures = pictures.borrow();
+            let wanted = wants.borrow().arrived(&arrived);
+            wanted
+                .into_iter()
+                .filter_map(|(id, request)| {
+                    let (image, _) = pictures.as_ref()?.picture(&id)?;
+                    Some((request, image.clone()))
+                })
+                .collect()
+        };
+        bridge.apply_pictures(&shown);
+    }
+}
+
+/// When the window has another scale, every page is drawn again and wants its pictures at the new size, after this
+/// frame.
+fn follow_scale(weak: &slint::Weak<ui::AppWindow>, wants: &RefCell<Wants>) {
+    let Some(window) = weak.upgrade() else {
+        return;
+    };
+    if wants.borrow_mut().rescale(window.window().scale_factor()) {
+        let _ = weak.upgrade_in_event_loop(|_| {
+            let env = UI_ENV.with(|slot| slot.borrow().clone());
+            if let Some(env) = env {
+                run_step(&env, |app, _, _, _| app.on_scale_changed());
+            }
+        });
     }
 }
 
