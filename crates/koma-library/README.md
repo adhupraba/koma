@@ -42,7 +42,7 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   NFO file.
 - `jobs::fingerprint_now`: gives one file its fingerprint at once, outside the queue, for a video that is about to play.
   It writes nothing while something plays or when the file changed since it was listed; the queued job stays and
-  completes itself later.
+  completes itself later. The file and its items can have other ids afterwards, so the caller reads them again.
 - With them a match reads the NFO file first: its ids, then its title, then the file name. The enrichment of an item
   ([step 11 design](../../docs/superpowers/specs/2026-12-28-step11-app-integration-design.md), §4.4) takes the NFO
   file and the pictures beside the video, asks the provider for the details of its match, and saves details and pictures

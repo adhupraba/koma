@@ -223,7 +223,11 @@ pub fn run_ready_jobs(
     Ok(report)
 }
 
-/// Gives `file` its fingerprint now, outside the queue. True when it has one afterwards. Its items can be others then.
+/// Gives `file` its fingerprint now, outside the queue. True when it has one afterwards.
+///
+/// The id of the file and those of its items can be others then: a renamed or moved file takes the row it had before
+/// ([`JobWrite::set_fingerprint`], ADR-0062). Read the file again by its path.
+///
 /// Nothing is written while something plays, or when the file changed since it was listed. A queued job for the file
 /// stays and completes itself later, because the file then needs none.
 ///
