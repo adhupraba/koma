@@ -35,7 +35,7 @@ fn main() -> ExitCode {
                 subscribe: &koma_app::logging::subscribe,
                 activation_token: &koma_platform::launch_activation_token,
                 notify_running: &koma_platform::notify_running,
-                run_session: &window::run,
+                run_session: &|context| window::run(context, None),
                 expired: || std::process::abort(),
             };
             run::finish(run::run(launch, version, &host), version, out)

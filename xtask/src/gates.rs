@@ -178,7 +178,7 @@ pub fn mutants_full(
 }
 
 /// Checks the FFmpeg build and gives every child process its environment; says whether the gates may run.
-fn prepare(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> bool {
+pub(crate) fn prepare(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> bool {
     if let Err(reason) = env::ready(sys) {
         let _ = writeln!(out, "[FAILED] ffmpeg: {reason}");
         return false;

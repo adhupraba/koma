@@ -2798,6 +2798,7 @@ dependencies = [
  "koma-ui",
  "raw-window-handle",
  "rusqlite",
+ "rustix 1.1.7",
  "slint",
  "tempfile",
  "thiserror 2.0.27",
@@ -3063,6 +3064,7 @@ dependencies = [
  "koma-features",
  "koma-platform",
  "koma-ui-model",
+ "rustix 1.1.7",
  "slint",
  "slint-build",
 ]

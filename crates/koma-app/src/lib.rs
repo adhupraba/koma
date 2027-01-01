@@ -15,6 +15,7 @@ pub mod logfile;
 pub mod logging;
 pub mod new_source;
 pub mod notifier;
+pub mod observe;
 pub mod online;
 pub mod outbox;
 pub mod pictures;

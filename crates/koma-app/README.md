@@ -113,6 +113,9 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   `NetClient`.
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
   teardown, and future video/artwork hooks.
+- `observe::{Observer, TextureChange, PhaseHook, TextureHook, ReadyHook}` — what the `perf` example is told by the window:
+  hooks before and after the picture hook, each texture handed to Slint or let go of with its width, and the wired
+  window just before the event loop. The program passes none, and then nothing is registered or measured.
 - `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT,
   join_workers, end_workers, outcome_of, settle, close_databases, ended_with}` — missing-GPU dialog text, restore-question request/reply bridge, async
   `koma-startup` worker thread with post-first-frame gate and bounded join, the one limit that it and the artwork
@@ -163,8 +166,10 @@ before nothing wants them. A page that another of the same kind replaces is no l
 same models. In the notifier the window also compares its scale factor: a new one draws every page of cards again and
 asks for the pictures at the new size (**[Verify]** V-139).
 
-A run with Vulkan's validation layer on 2027-01-01 (debug build, private X server, software GPU) reported nothing about
-pictures (V-124 stays open), and one message when a menu opens (**[Verify]** V-140).
+With Vulkan's validation layer (2027-01-02, `perf --check` below, on a Radeon 780M and on lavapipe) freeing the
+pictures of a covered page while the scale changed gave no message about them (V-124). The one message,
+`VUID-vkCmdPipelineBarrier-pImageMemoryBarriers-02819` when a menu opens, comes from a barrier of Skia that names host
+writes for a source stage without host access; the queue submission covers host writes, so it does no harm (V-140).
 
 ## Scanning and watching
 `koma-scan` takes one request at a time from a queue with at most one for each source: the clean-up after a removed
@@ -257,3 +262,21 @@ source-to-picture lifecycle with real files, databases, watchers, caches and a f
 Films page model against the jobs, `koma-store` and the artwork service; `cargo run -p koma-app -- --check-runtime`
 checks the loaded FFmpeg, libass and audio backend. To try a run without touching your own data, set `XDG_DATA_HOME`,
 `XDG_CACHE_HOME` and `XDG_STATE_HOME` to empty folders (Linux). Packages: `cargo xtask package`.
+
+## Frame measurement
+`examples/perf` plays scripted scenes over the program's own window (`window.rs` and `gpu.rs`, with an
+[`observe::Observer`](src/observe.rs)) on a made-up library of 5,000 films and 5,000 shows with posters, and writes what
+each frame took to a sample file; `cargo xtask perf` runs it three times and judges the samples. By hand, from the root
+of the repository: `cargo run --release -p koma-app --example perf -- target/perf/<name>.tsv`. It opens a normal window
+and runs for about 70 s: leave the desktop and the pointer alone, and close Koma first, as it takes Koma's activation
+name. The library, the logs and the samples stay below `target/perf/`. Presentation times come from Wayland only
+(`koma_platform::Presentations`); on X11 the sample holds none. A debug build aborts at exit, after the sample is
+written, as Koma's other debug programs on a virtual display do (see [progress](../../docs/progress.md)); use release.
+
+`-- --check target/perf/<name>.log` does not measure. It scrolls a folder page, opens a folder of 4,800 films over it,
+changes the window's scale, scrolls until twice the texture cache was shown at the new size, fails unless every texture
+of the first size was retired, goes back, sets the first scale again, opens and closes the sort menu, the main menu and
+a sheet, and closes the window. Every step and texture change goes to the log. Run it with Vulkan's validation layer:
+`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, and a file named by `VK_LAYER_SETTINGS_PATH` that sets
+`khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG` and a `khronos_validation.log_filename`; read both
+logs. `VK_LOADER_DEBUG=layer` shows that the layer was loaded.

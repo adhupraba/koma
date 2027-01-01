@@ -159,10 +159,10 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   (`wgpu_30_surface.rs`, `wgpu_30_surface/vulkan.rs`, `lib.rs`) for the
   [plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-6-artwork-service.md), D13. `koma-app` does this in the
   hook of its artwork service.
-- **[Verify]** An element that keeps an old source and is never drawn again does no harm when its texture is gone: Skia's
-  image stays in Slint's cache. A run with Vulkan's validation layer in step 11, pull request 8b-2, reported nothing but
-  did not force this case; pull request 9 finishes the check (V-124 in the
-  [verify register](../../docs/verify-register.md)).
+- An element that keeps an old source and is never drawn again does no harm when its texture is gone, although Skia's
+  image stays in Slint's cache (V-124, confirmed 2027-01-02 on a Radeon 780M and on lavapipe with Vulkan's validation
+  layer: `perf --check` of `koma-app` retired every texture of a covered page, went back to it and drew it again, and
+  the layer reported nothing about destroyed or freed images; not run on an NVIDIA card).
 - Freeing is what costs the UI thread in an upload: each picture has a texture, a view and a buffer of its own, and
   `Queue::submit` frees what nothing else holds. So a caller keeps the upload buffers that `record` gives back and the
   textures that are retired, and lets `Queue::on_submitted_work_done` send both to another thread, which drops them.
@@ -176,7 +176,9 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   thread. Measured on 2026-12-29, with the freeing on another thread
   ([performance](../../docs/testing/performance.md#freeing-on-another-thread)):
   met on an idle Radeon 780M (posters, list rows and a 1920 x 1080 backdrop, 0.37 to 0.42 ms), not with 4K copies in the
-  same frame and not on an RTX 4060. Open until real frames are measured (V-125).
+  same frame and not on an RTX 4060. Real frames of the program took 0.17 to 0.37 ms at p99 on the 780M (2027-01-01,
+  [performance](../../docs/testing/performance.md#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01)), with
+  far fewer pictures than a full frame. Open until full frames and an NVIDIA card are measured (V-125).
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
   high: matrix BT.2020 with BT.2020 primaries, else BT.709 in high definition and BT.601 below it; primaries BT.709 in high
   definition, else BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; transfer BT.1886; range
