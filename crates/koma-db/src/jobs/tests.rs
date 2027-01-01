@@ -18,7 +18,7 @@ use crate::sqlite;
 struct Library {
     // Drop databases before temp dir (Windows cannot delete open files).
     databases: Databases,
-    _folder: TempDir,
+    folder: TempDir,
     source: SourceId,
 }
 
@@ -48,7 +48,7 @@ impl Library {
         let source = databases.user().add_source("Films", "/films").unwrap();
         Library {
             databases,
-            _folder: folder,
+            folder,
             source,
         }
     }
@@ -2173,6 +2173,17 @@ fn raise_enrich_raises_only_the_waiting_details_of_the_named_items() {
         }
     }
 
+    let waiting = (
+        "enrich".to_owned(),
+        normal.0,
+        i64::from(job_priority::NORMAL),
+    );
+    let backoff = every_job(&lib)
+        .into_iter()
+        .find(|row| (row.0.clone(), row.1, row.2) == waiting)
+        .map(|row| (row.3, row.4, row.5));
+    assert_eq!(backoff, Some((1, millis(day(2)), 1)));
+
     let named = [normal, ItemId(999), idle, higher, low];
     assert_eq!(lib.databases.raise_enrich(&named), Ok(()));
 
@@ -2196,6 +2207,32 @@ fn raise_enrich_takes_no_item_and_more_items_than_a_statement_has_parameters() {
     assert_eq!(lib.databases.raise_enrich(&many), Ok(()));
     let visible = i64::from(job_priority::VISIBLE);
     assert_eq!(detail_jobs(&lib), [(item.0, visible, 0, 0)]);
+}
+
+#[test]
+fn a_repeated_raise_writes_nothing() {
+    let lib = Library::new();
+    let (_, item) = lib.add_film("a.mkv", stat(10, day(1)));
+    forget_jobs(&lib);
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Enrich(item), job_priority::DETAILS)
+    });
+    let path = lib.folder.path().join("library.db");
+    let reader = rusqlite::Connection::open(path).unwrap();
+    // Changes when another connection commits a write.
+    let version = || {
+        reader
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let before = version();
+    assert_eq!(lib.databases.raise_enrich(&[item]), Ok(()));
+    let raised = version();
+    assert_ne!(raised, before);
+
+    assert_eq!(lib.databases.raise_enrich(&[item]), Ok(()));
+
+    assert_eq!(version(), raised);
 }
 
 #[test]

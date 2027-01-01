@@ -280,8 +280,8 @@ impl Databases {
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be written.
     pub fn raise_enrich(&self, items: &[ItemId]) -> Result<(), DbError> {
-        let sql = "UPDATE jobs SET priority = max(priority, ?1)
-            WHERE kind = 'enrich' AND target IN (SELECT value FROM json_each(?2))";
+        let sql = "UPDATE jobs SET priority = ?1
+            WHERE kind = 'enrich' AND priority < ?1 AND target IN (SELECT value FROM json_each(?2))";
         let ids: Vec<_> = items.iter().map(|item| item.0).collect();
         let params = (job_priority::VISIBLE, format!("{ids:?}"));
         let library = self.library.lock();
