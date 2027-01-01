@@ -10,5 +10,5 @@ pub mod ui;
 
 pub use koma_ui_model::{
     add_files, chrome, confirm, data, files, focus, input, library, names, nav, notice, overlay,
-    pages, restore, scroll, settings, shell, strings,
+    pages, restore, scroll, settings, shell, strings, titles,
 };

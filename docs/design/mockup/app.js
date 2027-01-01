@@ -8,7 +8,7 @@ const Q = new URLSearchParams(location.search);
 const prefs = {
   bg: Q.get('bg') === 'art' ? 'art' : (Q.get('bg') === 'app' ? 'app' : 'art'),
   reduced: Q.has('reduced') || matchMedia('(prefers-reduced-motion: reduce)').matches,
-  rotate: true, empty: Q.has('empty'), subSize: 'Medium', subColour: 'White', subBox: false, skip: 10,
+  rotate: true, empty: Q.has('empty'), looking: false, subSize: 'Medium', subColour: 'White', subBox: false, skip: 10,
 };
 const ms = v => prefs.reduced ? 0 : v;
 // Window buttons follow the platform: ?os=windows|linux|macos, otherwise the browser's platform.
@@ -104,13 +104,30 @@ function hydrateArt(root) {
     setTimeout(() => img.classList.add('in'), Q.has('shot') ? 0 : 30 + (i % 8) * 30);
   });
 }
-const bulbs = (n, lit, cls = '') => '<span class="bulbs ' + cls + '">' + Array.from({length: n}, (_, i) => '<i' + (i < lit ? ' class="lit"' : '') + '></i>').join('') + '</span>';
+const bulbs = (n, lit, cls = '', attrs = '') => '<span class="bulbs ' + cls + '"' + attrs + '>' + Array.from({length: n}, (_, i) => '<i' + (i < lit ? ' class="lit"' : '') + '></i>').join('') + '</span>';
 // A rectangle of bulbs drawn as a dashed path with round caps (Slint: Path + stroke-dash-array).
 function bulbFrame(w, h, inset = 9, gap = 15) {
   const r = 'x="' + inset + '" y="' + inset + '" width="' + (w - inset * 2) + '" height="' + (h - inset * 2) + '" rx="3" fill="none"';
   return '<svg class="bulb-frame" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '"><rect class="halo" ' + r + ' stroke-width="11" stroke-linecap="round" stroke-dasharray="0 ' + gap + '"/><rect class="dots" ' + r + ' stroke-width="5" stroke-linecap="round" stroke-dasharray="0 ' + gap + '"/></svg>';
 }
-const fmtLen = x => x.kind === 'show' ? x.seasons + (x.seasons > 1 ? ' seasons' : ' season') : Math.floor(x.mins / 60) + 'h ' + String(x.mins % 60).padStart(2, '0') + 'm';
+// UI spec §2.2: a show's subtitle is its seasons, or its episodes when it has no regular seasons (specials only).
+const epCount = x => Object.values(x.eps || {}).reduce((n, eps) => n + eps.length, 0);
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+const fmtLen = x => {
+  if (x.kind === 'show') {
+    if (x.seasons > 0) return plural(x.seasons, 'season', 'seasons');
+    return plural(epCount(x), 'episode', 'episodes');
+  }
+  if (x.mins == null) return '';
+  const m = Math.round(x.mins);
+  return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm';
+};
+// D5: 12 bulbs, clamp(round(12 * fraction), 1..=12); a missing or zero denominator lights 1.
+// A card's fraction is position/length (films) or watched/episodes (shows); the mock-up stores it as progress.
+function litBulbs(fraction) {
+  if (!(fraction > 0)) return 1;
+  return Math.max(1, Math.min(12, Math.round(12 * fraction)));
+}
 const minsLeft = x => Math.round(x.mins * (1 - x.progress));
 const inProgress = x => x.progress > 0 && x.progress < 1;
 const fmtT = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); };
@@ -122,10 +139,12 @@ function stillCard(x) {
     bulbs(18, Math.max(1, Math.round(18 * x.progress))) + '<span class="card-t">' + esc(x.title) + '</span><span class="card-s">' + sub + '</span></button>';
 }
 function posterCard(x, big) {
-  const sub = x.kind === 'show' ? fmtLen(x) : x.year;
-  return '<button class="poster-card' + (big ? ' big' : '') + '" data-open="' + x.kind + ':' + x.id + '" data-ctx="' + x.id + '">' +
-    artBox(x, big ? 168 : 150, big ? 252 : 225, {k:'pc'}, '', x.progress === 0 ? '<span class="new-bulb" aria-label="Unwatched"></span>' : '') +
-    '<span class="card-t">' + esc(x.title) + '</span><span class="card-s">' + sub + '</span>' + (big && inProgress(x) ? bulbs(12, Math.max(1, Math.round(12 * x.progress)), 'sm card-bulbs') : '') + '</button>';
+  const sub = x.kind === 'show' ? fmtLen(x) : (x.year ?? '');
+  const state = x.progress === 0 ? 'Unwatched' : x.progress === 1 ? 'Watched' : 'In progress';
+  const desc = [sub, state].filter(Boolean).join(', ');
+  return '<button class="poster-card' + (big ? ' big' : '') + '" data-open="' + x.kind + ':' + x.id + '" data-ctx="' + x.id + '" aria-label="' + esc(x.title) + '" aria-description="' + esc(desc) + '">' +
+    artBox(x, big ? 168 : 150, big ? 252 : 225, {k:'pc'}, '', x.progress === 0 ? '<span class="new-bulb" aria-hidden="true"></span>' : '') +
+    '<span class="card-t">' + esc(x.title) + '</span><span class="card-s">' + esc(sub) + '</span>' + (big && inProgress(x) ? bulbs(12, litBulbs(x.progress), 'sm card-bulbs', ' aria-hidden="true"') : '') + '</button>';
 }
 const tileCard = (icon, label, open, cls = 'shelf') => '<button class="' + cls + '" data-open="' + open + '"><span class="tile"><i class="ph ' + icon + '"></i></span><span class="card-t">' + esc(label) + '</span></button>';
 const genreTile = (g, id) => '<button class="genre" data-open="films:genre=' + g + '">' + artBox(byId(id), 330, 130, {k:'g'}) + '<span class="wash"></span>' + bulbFrame(330, 130) + '<span>' + g + '</span></button>';
@@ -207,6 +226,7 @@ function syncTopbar() {
 let menu = null;
 function openMenu(anchor, items, opts = {}) {
   closeMenu(true);
+  if (anchor.setAttribute && anchor.hasAttribute('aria-expanded')) anchor.setAttribute('aria-expanded', 'true');
   const el = document.createElement('div');
   el.className = 'menu glass';
   el.setAttribute('role', 'menu');
@@ -238,6 +258,8 @@ function openMenu(anchor, items, opts = {}) {
     // The focus goes to the item that kept the menu open or whose submenu closed, else to the ticked choice, else to the first item.
     const chosen = at ?? list.findIndex(i => i.tick && !i.toggle);
     const first = $('[data-mi="' + chosen + '"]', lvl) || $('.mi:not(.head)', lvl); if (first && !Q.has('shot')) first.focus({preventScroll: true});
+    const op = opener();
+    if (op && op.setAttribute && op.hasAttribute('aria-expanded')) op.setAttribute('aria-expanded', 'true');
     place();
   };
   const place = () => {
@@ -260,6 +282,7 @@ function closeMenu(instant) {
   const m = menu; menu = null;
   m.el.classList.remove('in');
   setTimeout(() => m.el.remove(), instant ? 0 : ms(110));
+  if (m.anchor && m.anchor.setAttribute && m.anchor.hasAttribute('aria-expanded')) m.anchor.setAttribute('aria-expanded', 'false');
   if (m.anchor && m.anchor.focus && !instant) m.anchor.focus({preventScroll: true});
 }
 document.addEventListener('pointerdown', e => { if (menu && !menu.el.contains(e.target) && !(menu.anchor && menu.anchor.contains && menu.anchor.contains(e.target))) closeMenu(); }, true);
@@ -436,16 +459,38 @@ ROUTES.home = pg => {
 };
 
 // ----- Films / Shows -----
+// Sort, filter and view mode live per tab in memory for the session (D7); default order is Recently added.
 const libState = {films: {sort:'added', show:'all', genre:'', view:'grid', seg:'all'}, shows: {sort:'added', show:'all', genre:'', view:'grid', seg:'all'}};
 const SORTS = {added:'Recently added', title:'Title', year:'Year', rating:'Rating', length:'Length'};
+const byTitle = (a, b) => a.title.replace(/^The /, '').localeCompare(b.title.replace(/^The /, ''));
+const ratingOf = x => x.rating && x.rating.tmdb != null ? x.rating.tmdb : null;
+// Rating: highest first, then title; missing last (UI spec §2.2, plan 3 D5).
+const byRating = (a, b) => {
+  const ra = ratingOf(a), rb = ratingOf(b);
+  if (ra === null || rb === null) return ra === rb ? byTitle(a, b) : ra === null ? 1 : -1;
+  return rb - ra || byTitle(a, b);
+};
+// Length: longest first; shows by seasons then episodes, most first; missing last (plan 3 D4).
+const byLength = (a, b) => {
+  if (a.kind === 'show' || b.kind === 'show') {
+    const sa = a.seasons || 0, sb = b.seasons || 0;
+    if (sa !== sb) return sb - sa;
+    const ea = epCount(a), eb = epCount(b);
+    return ea !== eb ? eb - ea : byTitle(a, b);
+  }
+  const la = a.mins ?? null, lb = b.mins ?? null;
+  if (la === null || lb === null) return la === lb ? byTitle(a, b) : la === null ? 1 : -1;
+  return lb - la || byTitle(a, b);
+};
 function libItems(kind) {
   const s = libState[kind];
+  if (prefs.empty) return [];
   let list = (kind === 'films' ? FILMS : SHOWS).slice();
   if (s.seg === 'synced') return [];
   if (s.show === 'unwatched') list = list.filter(x => x.progress === 0);
   if (s.show === 'progress') list = list.filter(inProgress);
-  if (s.genre) list = list.filter(x => x.genres.includes(s.genre));
-  const by = {added: (a, b) => a.added - b.added, title: (a, b) => a.title.replace(/^The /, '').localeCompare(b.title.replace(/^The /, '')), year: (a, b) => b.year - a.year, rating: (a, b) => b.rating.tmdb - a.rating.tmdb, length: (a, b) => b.mins - a.mins};
+  if (s.genre) list = list.filter(x => (x.genres || []).includes(s.genre));
+  const by = {added: (a, b) => a.added - b.added, title: byTitle, year: (a, b) => b.year - a.year, rating: byRating, length: byLength};
   return list.sort(by[s.sort]);
 }
 function segHtml(id, opts, val) {
@@ -454,20 +499,47 @@ function segHtml(id, opts, val) {
 function placeSegs(root) {
   $$('.seg', root).forEach(s => { const on = $('button.on', s), th = $('.thumb', s); if (!on) return; th.style.width = on.offsetWidth + 'px'; th.style.transform = 'translateX(' + (on.offsetLeft - 3) + 'px)'; th.style.left = '3px'; });
 }
+function titleListRow(x) {
+  const len = fmtLen(x);
+  const score = ratingOf(x) === null ? '' : ratingOf(x) + '%';
+  const state = x.progress === 0 ? 'Unwatched' : x.progress === 1 ? 'Watched' : 'In progress';
+  const desc = [(x.genres || []).join(', '), x.year ?? '', len, score, state].filter(Boolean).join(', ');
+  const status = inProgress(x) ? bulbs(12, litBulbs(x.progress), 'sm', ' aria-hidden="true"')
+    : x.progress === 0 ? '<span class="bulbs sm" aria-hidden="true"><i class="lit"></i><span class="muted" style="margin-left:6px;font-size:13px">Unwatched</span></span>'
+    : '<span class="bulbs sm muted" style="font-size:13px" aria-hidden="true">Watched</span>';
+  return '<button class="list-row" role="listitem" aria-label="' + esc(x.title) + '" aria-description="' + esc(desc) + '" data-open="' + x.kind + ':' + x.id + '" data-ctx="' + x.id + '">' + artBox(x, 48, 72, {k:'l'}) +
+    '<span class="t"><b>' + esc(x.title) + '</b><span>' + esc((x.genres || []).join(', ')) + '</span></span>' +
+    '<span class="c">' + esc(x.year ?? '') + '</span><span class="c">' + esc(len) + '</span>' +
+    '<span class="c r">' + score + '</span>' + status + '</button>';
+}
 function libRoute(kind) {
   return pg => {
-    const s = libState[kind], items = libItems(kind);
+    // UI spec §2.2: "Looking…" only before the first list exists. The mock-up answers reads synchronously,
+    // so a sort, filter or refresh keeps the previous grid and count without a visible loading step.
+    const s = libState[kind], looking = prefs.looking;
+    const items = looking ? [] : libItems(kind);
     pg.room = null;
     const label = kind === 'films' ? 'Films' : 'Shows';
-    const filt = [s.genre, s.show === 'unwatched' ? 'Unwatched' : s.show === 'progress' ? 'In progress' : ''].filter(Boolean).join(', ');
-    pg.scroll.innerHTML = '<div class="lib-head"><h1>' + label + '</h1><span class="count">' + items.length + ' ' + label.toLowerCase() + (filt ? ', ' + filt.toLowerCase() : '') + '</span>' +
+    const showLabel = s.show === 'unwatched' ? 'Unwatched' : s.show === 'progress' ? 'In progress' : '';
+    const filt = [s.genre, showLabel].filter(Boolean).join(', ');
+    const low = label.toLowerCase();
+    const noun = items.length === 1 ? (kind === 'films' ? 'film' : 'show') : low;
+    const sortText = SORTS[s.sort] + (filt ? ', ' + filt : '');
+    const head = '<div class="lib-head"><h1>' + label + '</h1>' + (looking ? '' : '<span class="count">' + items.length + ' ' + noun + (filt ? ', ' + esc(filt.toLowerCase()) : '') + '</span>') +
       '<div class="lib-tools">' + segHtml('seg', [['all','All'],['synced','Synced']], s.seg) +
-      '<button class="select" data-act="sort-menu" data-kind="' + kind + '">' + SORTS[s.sort] + (filt ? ', ' + esc(filt) : '') + '<i class="ph-bold ph-caret-down"></i></button>' +
-      '<button class="round' + (s.view === 'grid' ? ' on' : '') + '" data-act="view" data-v="grid" aria-label="Grid view"><i class="ph ph-squares-four"></i></button>' +
-      '<button class="round' + (s.view === 'list' ? ' on' : '') + '" data-act="view" data-v="list" aria-label="List view"><i class="ph ph-list"></i></button></div></div>' +
-      (items.length === 0 ? '<div class="empty-note"><b>' + (s.seg === 'synced' ? 'Nothing synced yet' : 'No matches') + '</b>' + (s.seg === 'synced' ? label + ' you sync from a media server for offline viewing appear here.' : 'No ' + label.toLowerCase() + ' match these filters. <button class="link" data-act="clear-filters" data-kind="' + kind + '">Clear filters</button>') + '</div>' :
-      s.view === 'grid' ? '<div class="grid">' + items.map(x => posterCard(x, true)).join('') + '</div>' :
-      '<div class="list">' + items.map(x => '<button class="list-row" data-open="' + x.kind + ':' + x.id + '" data-ctx="' + x.id + '">' + artBox(x, 48, 72, {k:'l'}) + '<span class="t"><b>' + esc(x.title) + '</b><span>' + x.genres.join(', ') + '</span></span><span class="c">' + x.year + '</span><span class="c">' + fmtLen(x) + '</span><span class="c r">' + x.rating.tmdb + '%</span>' + (inProgress(x) ? bulbs(12, Math.max(1, Math.round(12 * x.progress)), 'sm') : x.progress === 0 ? '<span class="bulbs sm"><i class="lit"></i><span class="muted" style="margin-left:6px;font-size:13px">Unwatched</span></span>' : '<span class="bulbs sm muted" style="font-size:13px">Watched</span>') + '</button>').join('') + '</div>');
+      '<button class="select" role="combobox" aria-haspopup="listbox" aria-expanded="false" data-act="sort-menu" data-kind="' + kind + '" aria-label="' + esc(sortText) + '" aria-description="Sort and filter">' + esc(sortText) + '<i class="ph-bold ph-caret-down"></i></button>' +
+      '<button class="round' + (s.view === 'grid' ? ' on' : '') + '" data-act="view" data-v="grid" aria-label="Grid view" aria-pressed="' + (s.view === 'grid') + '"><i class="ph ph-squares-four"></i></button>' +
+      '<button class="round' + (s.view === 'list' ? ' on' : '') + '" data-act="view" data-v="list" aria-label="List view" aria-pressed="' + (s.view === 'list') + '"><i class="ph ph-list"></i></button></div></div>';
+    let body;
+    if (looking) body = '<div class="empty-note">Looking…</div>';
+    else if (s.seg === 'synced' && items.length === 0) body = '<div class="empty-note"><b>Nothing synced yet</b>' + label + ' you sync from a media server for offline viewing appear here.</div>';
+    else if (prefs.empty) body = '<div class="empty-note"><b>No ' + low + ' yet</b>Add a folder. Koma finds the films and shows in it and brings their artwork and details here.' +
+      '<div class="cta"><button class="btn primary" data-act="add-share"><i class="ph-bold ph-plus"></i>Add files</button></div></div>';
+    else if (items.length === 0) body = '<div class="empty-note"><b>No matches</b>No ' + low + ' match these filters.' +
+      '<div class="cta"><button class="link" data-act="clear-filters" data-kind="' + kind + '">Clear filters</button></div></div>';
+    else if (s.view === 'grid') body = '<div class="grid">' + items.map(x => posterCard(x, true)).join('') + '</div>';
+    else body = '<div class="list" role="list">' + items.map(titleListRow).join('') + '</div>';
+    pg.scroll.innerHTML = head + body;
     requestAnimationFrame(() => placeSegs(pg.el));
     $('[data-seg]', pg.el).onclick = e => { const b = e.target.closest('button'); if (!b) return; s.seg = b.dataset.v; refresh(); };
   };
@@ -734,7 +806,7 @@ function sortMenu(anchor, kind) {
     ...Object.entries(SORTS).map(([k, l]) => ({label: l, tick: s.sort === k, keep: true, act: () => { s.sort = k; refresh(); }})),
     {sep: true},
     {label: 'Show', icon: 'ph-funnel', sub: () => [['all','All'],['unwatched','Unwatched'],['progress','In progress']].map(([k, l]) => ({label: l, tick: s.show === k, act: () => { s.show = k; refresh(); }}))},
-    {label: 'Genre', icon: 'ph-tag', sub: () => [{label: 'Any genre', tick: !s.genre, act: () => { s.genre = ''; refresh(); }}, ...[...new Set((kind === 'films' ? FILMS : SHOWS).flatMap(x => x.genres))].sort().map(g => ({label: g, tick: s.genre === g, act: () => { s.genre = g; refresh(); }}))]},
+    {label: 'Genre', icon: 'ph-tag', sub: () => [{label: 'Any genre', tick: !s.genre, act: () => { s.genre = ''; refresh(); }}, ...(prefs.empty ? [] : [...new Set((kind === 'films' ? FILMS : SHOWS).flatMap(x => x.genres || []))]).sort().map(g => ({label: g, tick: s.genre === g, act: () => { s.genre = g; refresh(); }}))]},
   ];
   openMenu(anchor, items(), {items, alignRight: true, find: () => $('[data-act=sort-menu]', topPage().el)});
 }
@@ -759,7 +831,13 @@ document.addEventListener('click', e => {
     case 'app-menu': return appMenu(t);
     case 'sort-menu': return sortMenu(t, t.dataset.kind);
     case 'view': libState[topPage().route].view = t.dataset.v; return refresh();
-    case 'clear-filters': libState[t.dataset.kind] = {...libState[t.dataset.kind], show: 'all', genre: '', seg: 'all'}; return refresh();
+    case 'clear-filters': {
+      libState[t.dataset.kind] = {...libState[t.dataset.kind], show: 'all', genre: '', seg: 'all'};
+      refresh();
+      const sortBtn = $('[data-act=sort-menu]', topPage().el);
+      if (sortBtn) sortBtn.focus({preventScroll: true});
+      return;
+    }
     case 'season-menu': return seasonMenu(t, byId(t.dataset.id), +t.dataset.s);
     case 'watched': return setWatched(x, x.progress !== 1);
     case 'fav': x.fav = !x.fav; refresh(); return toast(x.fav ? 'Added to favourites' : 'Removed from favourites');
@@ -1201,7 +1279,7 @@ document.addEventListener('keydown', e => {
 
 // ===================== mock-only panel =====================
 const MOCK = [
-  ['Screens', [['Splash', 'splash'], ['Home', 'home'], ['Home, empty library', 'home-empty'], ['Films (grid)', 'films'], ['Films (list)', 'films-list'], ['Shows', 'shows'], ['Files', 'files'], ['Folder', 'folder:nas'], ['Folder, before posters', 'folder-rows:nas'], ['Folder, checked every hour', 'folder:local'], ['Folder, deep down', 'folder:nas/Films/Noir/Restored/1950s'], ['Folder, not looked at yet', 'folder:new'], ['Folder, no answer from the disk', 'folder:nas/Camera card'], ['Drive not connected', 'folder:travel'], ['No files found', 'folder:films'], ['Empty folder', 'folder:nas/Home video'], ['Files, every status', 'files:states'], ['Files, no source', 'files:none'], ['Library', 'library'], ['Titles that need review', 'review'], ['Search', 'search'], ['Search results', 'search:lan'], ['No results', 'search:zzz'], ['Film detail', 'film:lantern'], ['Show detail', 'show:static'], ['Settings', 'settings:appearance'], ['Settings, subtitles', 'settings:subtitles']]],
+  ['Screens', [['Splash', 'splash'], ['Home', 'home'], ['Home, empty library', 'home-empty'], ['Films (grid)', 'films'], ['Films (list)', 'films-list'], ['Films, looking', 'films-looking'], ['Films, empty library', 'films-empty'], ['Films, no matches', 'films-no-match'], ['Shows', 'shows'], ['Shows, looking', 'shows-looking'], ['Shows, empty library', 'shows-empty'], ['Shows, no matches', 'shows-no-match'], ['Files', 'files'], ['Folder', 'folder:nas'], ['Folder, before posters', 'folder-rows:nas'], ['Folder, checked every hour', 'folder:local'], ['Folder, deep down', 'folder:nas/Films/Noir/Restored/1950s'], ['Folder, not looked at yet', 'folder:new'], ['Folder, no answer from the disk', 'folder:nas/Camera card'], ['Drive not connected', 'folder:travel'], ['No files found', 'folder:films'], ['Empty folder', 'folder:nas/Home video'], ['Files, every status', 'files:states'], ['Files, no source', 'files:none'], ['Library', 'library'], ['Titles that need review', 'review'], ['Search', 'search'], ['Search results', 'search:lan'], ['No results', 'search:zzz'], ['Film detail', 'film:lantern'], ['Show detail', 'show:static'], ['Settings', 'settings:appearance'], ['Settings, subtitles', 'settings:subtitles']]],
   ['Player', [['Player', 'player:lantern'], ['Paused', 'player-paused'], ['Gear menu', 'player-menu'], ['Advanced options', 'player-adv'], ['Chapters', 'player-chapters'], ['Playback stats', 'player-stats'], ['Up next', 'player-upnext'], ['Picture in picture', 'player-pip']]],
   ['Sheets and menus', [['Add files', 'sheet:add-share'], ['Add an SMB share', 'sheet:add-smb'], ['Connecting', 'sheet:add-smb-connecting'], ['Edit Home', 'sheet:edit-home'], ['Search metadata', 'sheet:edit-meta'], ['Confirm', 'sheet:confirm'], ['First start notice', 'sheet:online'], ['Database recovery', 'sheet:restore'], ['About Koma', 'sheet:about'], ['Get more subtitles', 'sheet:subs'], ['App menu', 'menu:app'], ['Sort and filter', 'menu:sort'], ['Card context menu', 'menu:ctx'], ['Season picker', 'menu:season'], ['Toast', 'toast']]],
 ];
@@ -1237,7 +1315,13 @@ function runScreen(s) {
     case 'home-empty': prefs.empty = true; return tab('home');
     case 'films': return tab('films');
     case 'films-list': libState.films.view = 'list'; return tab('films');
+    case 'films-looking': prefs.looking = true; return tab('films');
+    case 'films-empty': prefs.empty = true; return tab('films');
+    case 'films-no-match': libState.films = {...libState.films, show: 'unwatched', genre: 'Western'}; return tab('films');
     case 'shows': return tab('shows');
+    case 'shows-looking': prefs.looking = true; return tab('shows');
+    case 'shows-empty': prefs.empty = true; return tab('shows');
+    case 'shows-no-match': libState.shows = {...libState.shows, show: 'unwatched', genre: 'Mystery'}; return tab('shows');
     case 'files': return tab('files', arg);
     case 'folder': tab('files'); return go('folder', arg);
     case 'folder-rows': prefs.titleRows = true; tab('files'); return go('folder', arg);

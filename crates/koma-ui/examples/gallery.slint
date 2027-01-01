@@ -7,8 +7,6 @@ import { Card } from "../ui/components/card.slint";
 import { CheckBox } from "../ui/components/check-box.slint";
 import { Field } from "../ui/components/field.slint";
 import { Label } from "../ui/components/label.slint";
-import { Segmented } from "../ui/components/segmented.slint";
-import { Select } from "../ui/components/select.slint";
 import { Slider } from "../ui/components/slider.slint";
 import { Switch } from "../ui/components/switch.slint";
 import { OverlayBridge, Place, SheetState } from "../ui/overlays/bridge.slint";
@@ -18,7 +16,7 @@ import { Dialogs } from "../ui/overlays/dialogs.slint";
 import { NoticeBridge } from "../ui/overlays/notice.slint";
 import { RestoreBridge, Sheet, SheetAction } from "../ui/overlays/sheet.slint";
 import { CaptionStyle, PageBridge, PageKind, WindowBridge } from "../ui/shell/bridge.slint";
-import { Grid, Shelf } from "../ui/shell/list.slint";
+import { Shelf } from "../ui/shell/list.slint";
 import { Screen } from "../ui/pages/screen.slint";
 import { Page } from "../ui/shell/page.slint";
 import { TopBar } from "../ui/shell/top-bar.slint";
@@ -29,7 +27,7 @@ export { Motion, Palette, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
 export { AddFilesBridge, ButtonKind, ConfirmBridge, NoticeBridge, RestoreBridge, SheetAction }
-export { CrumbCell, FilesBridge, FilesState, FolderCell, FolderState, LibraryBridge, LibraryFolderCell, LibraryGroupCell, LibraryState, SettingsBridge, SourceCell, TitleCell, VideoCell } from "../ui/pages/bridge.slint";
+export { CrumbCell, FilesBridge, FilesState, FolderCell, FolderState, LibraryBridge, LibraryFolderCell, LibraryGroupCell, LibraryState, SettingsBridge, SourceCell, TitleCardCell, TitleCell, TitleKindUi, TitleStateUi, TitlesBridge, TitlesState, VideoCell } from "../ui/pages/bridge.slint";
 export * from "../ui/overlays/bridge.slint";
 
 // What the pages ask of gallery.rs.
@@ -47,6 +45,10 @@ export global Gallery {
     callback show-notice();
     // The Files page or a folder page in one of its states; gallery/files.rs has the names.
     callback open-demo(name: string);
+    // The Films page in one of the states of the title screen; gallery/titles.rs has the names.
+    callback open-titles(name: string);
+    // The generated sample pictures are ready for the title cards.
+    callback pictures-ready();
     callback toast(undo: bool);
     callback item-menu(anchor: Place);
     callback settings-changed();
@@ -96,6 +98,27 @@ component Line inherits HorizontalLayout {
     @children
 }
 
+// Buttons that open the Films page in each of its title screen states.
+component TitleDemos inherits VerticalLayout {
+    in property <int> scope;
+    spacing: Space.button-gap;
+    for row[r] in [
+        [{ name: "titles-grid", text: "Films grid" }, { name: "titles-list", text: "Films list" }],
+        [{ name: "titles-loading", text: "Films looking" }, { name: "titles-empty", text: "Films empty" }, { name: "titles-no-matches", text: "Films no matches" }],
+    ]: Line {
+        for demo in row: Button {
+            kind: ButtonKind.ghost;
+            small: true;
+            scope: root.scope;
+            node: "title-demo-" + demo.name;
+            text: demo.text;
+            clicked => {
+                Gallery.open-titles(demo.name);
+            }
+        }
+    }
+}
+
 // Buttons that open the Files and folder pages in each of their states.
 component Demos inherits VerticalLayout {
     in property <int> scope;
@@ -125,6 +148,9 @@ component HomePage inherits VerticalLayout {
         text: "Gallery";
     }
     Demos {
+        scope: root.scope;
+    }
+    TitleDemos {
         scope: root.scope;
     }
     Line {
@@ -265,62 +291,6 @@ component HomePage inherits VerticalLayout {
             clicked => {
                 Gallery.show-notice();
             }
-        }
-    }
-}
-
-component FilmsPage inherits VerticalLayout {
-    in property <int> scope;
-    in property <length> viewport;
-    padding-bottom: Space.row-gap;
-    spacing: Space.grid-top;
-    HorizontalLayout {
-        padding-right: Space.page-inset;
-        spacing: Space.button-gap;
-        PageTitle {
-            text: "Films";
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-        }
-        VerticalLayout {
-            alignment: end;
-            HorizontalLayout {
-                spacing: Space.button-gap;
-                Segmented {
-                    scope: root.scope;
-                    node: "synced";
-                    label: "Which films";
-                    options: ["All", "Synced"];
-                }
-                Select {
-                    scope: root.scope;
-                    node: "sort";
-                    label: "Sort by";
-                    options: ["Recently added", "Title", "Year", "Rating", "Length"];
-                }
-            }
-        }
-    }
-    films := Grid {
-        scope: root.scope;
-        node: "films";
-        count: 10000;
-        viewport: root.viewport;
-        cell-width: Size.poster-grid-width;
-        cell-height: Size.poster-grid-height + Size.button-height;
-        for index in films.cells: FilmCard {
-            x: films.cell-x(index);
-            y: films.cell-y(index);
-            width: films.cell-width;
-            height: films.cell-height;
-            art-height: Size.poster-grid-height;
-            lifts: true;
-            scope: root.scope;
-            node: films.id(index);
-            index: index;
-            title: "Film " + (index + 1);
-            line: "2026";
         }
     }
 }
@@ -601,8 +571,8 @@ export component AppWindow inherits ShellWindow {
         if state.kind == PageKind.home: HomePage {
             scope: state.scope;
         }
-        if state.kind == PageKind.films: FilmsPage {
-            scope: state.scope;
+        if state.kind == PageKind.films: Screen {
+            page: state;
             viewport: page.height;
         }
         if state.kind == PageKind.shows: ControlsPage {

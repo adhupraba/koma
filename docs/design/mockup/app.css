@@ -186,10 +186,15 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 .card-t{display:block;font:600 15px var(--ui);margin-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card-s{display:block;font:400 13px var(--ui);color:var(--dust);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .still:focus-visible .art,.poster-card:focus-visible .art,.shelf:focus-visible .tile,.ep-card:focus-visible .art,.tile-card:focus-visible .tile,.person:focus-visible .face{outline:2px solid var(--brass);outline-offset:3px}
-.poster-card{width:150px}
+.poster-card{position:relative;width:150px}
 .poster-card .art{height:225px;border-radius:var(--r-print);transition:transform var(--t-hover) var(--ease-out)}
 .poster-card:hover .art{transform:translateY(-3px)}
-.poster-card.big{width:168px}.poster-card.big .art{height:252px}
+/* A big card's control is 315 px tall (252 poster + 50 texts + 8 bulb gap + 5 bulbs); its -13 px bottom
+   margin keeps every grid row at the 302 px cell pitch while the control overhangs into the 30 px gap. */
+.poster-card.big{width:168px;height:315px;margin-bottom:-13px}
+.poster-card.big .art{height:252px}
+.poster-card.big .card-t{line-height:20px}
+.poster-card.big .card-s{line-height:17px}
 .new-bulb{position:absolute;right:9px;top:9px;width:9px;height:9px;border-radius:50%;background:var(--brass);box-shadow:0 0 0 2px rgba(26,15,20,.55),0 0 10px var(--brass);z-index:2}
 .card-bulbs{margin-top:8px}
 .shelf{width:172px}
@@ -237,8 +242,13 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 .lib-head h1{font:900 96px/1 var(--display);line-height:calc(var(--nlh-d) * .71);text-transform:uppercase}
 .lib-head .count{font:500 15px var(--ui);color:var(--dust);padding-bottom:10px}
 .lib-tools{display:flex;align-items:center;gap:10px;margin-left:auto;padding-bottom:4px}
-.grid{display:flex;flex-wrap:wrap;align-items:flex-start;gap:30px 24px;padding:32px 48px 72px}
+/* UI spec §2.2 (D6): Slint's Grid uses one cell height (252 poster + 50 texts = 302 px) with 30 px row
+   gaps, and the 315 px card control overhangs into that gap so in-progress bulbs sit inside it. Big cards
+   have a fixed 302 px outer height (315 px minus the 13 px bottom margin), so every row has the same
+   uniform 302 px pitch at rest and in progress. */
+.grid{display:flex;flex-wrap:wrap;align-items:flex-start;align-content:flex-start;gap:30px 24px;padding:32px 48px 72px}
 .list{padding:24px 48px 72px}
+/* A poster card rings only its artwork (above); a list row uses the default :focus-visible ring around the whole row. */
 .list-row{width:100%;display:flex;align-items:center;gap:20px;padding:10px 12px;border-radius:var(--r-field);text-align:left;transition:background-color var(--t-hover) var(--ease-out)}
 .list-row:hover{background:rgba(244,233,216,.05)}
 .list-row .art{width:48px;height:72px;border-radius:3px;flex:none}
