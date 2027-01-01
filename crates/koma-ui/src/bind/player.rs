@@ -28,6 +28,9 @@ impl Bridge {
             return;
         };
         let player = ui::PlayerBridge::get(&window);
+        let hidden = view.is_some_and(|view| !view.controls);
+        // Asked before the view is set.
+        let hides = hidden && player.get_controls();
         if let Some(view) = view {
             player.set_title(view.title.as_str().into());
             player.set_line(view.line.as_str().into());
@@ -36,13 +39,15 @@ impl Bridge {
             player.set_busy(view.busy);
         }
         player.set_open(view.is_some());
-        let hidden = view.is_some_and(|view| !view.controls);
         ui::WindowBridge::get(&window).set_buttons_hidden(hidden);
         self.update(|shell, _| {
             if view.is_some() {
                 shell.open_player();
             } else {
                 shell.close_player();
+            }
+            if hides {
+                shell.player_controls_hid();
             }
         });
     }

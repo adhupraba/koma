@@ -697,6 +697,12 @@ impl Shell {
         true
     }
 
+    /// The controls of the player hid: their tooltip goes with them, also one that is still to show. Slint tells only
+    /// with the next pointer event that the pointer is no longer on them.
+    pub fn player_controls_hid(&mut self) {
+        self.overlays.hide_tooltip();
+    }
+
     /// Whether the player is open.
     #[must_use]
     pub fn player_open(&self) -> bool {
@@ -2043,6 +2049,22 @@ mod tests {
         // Away from the player a held Back goes on as before.
         let back = (true, Some(Event::Back));
         assert_eq!(held(&mut shell, Key::Escape), back);
+    }
+
+    #[test]
+    fn hidden_controls_take_their_tooltip_with_them() {
+        let mut shell = playing();
+        let play = target(PLAYER, PLAY_NODE);
+        shell.hover(play.clone(), "Pause", rect(0.0, 0.0), ms(0));
+        shell.advance(ms(600));
+        assert!(shell.overlays().tooltip().is_some());
+        shell.player_controls_hid();
+        assert_eq!(shell.overlays().tooltip(), None);
+
+        shell.hover(play, "Pause", rect(0.0, 0.0), ms(1000));
+        shell.player_controls_hid();
+        shell.advance(ms(2000));
+        assert_eq!(shell.overlays().tooltip(), None, "it was still to show");
     }
 
     #[test]

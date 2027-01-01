@@ -238,6 +238,38 @@ fn a_held_key_acts_once_but_the_skips_go_on() {
 }
 
 #[test]
+fn a_tooltip_goes_when_the_controls_hide() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    let tooltip = || stage.bridge.0.shell.borrow().overlays().tooltip().is_some();
+    let play = Stage::middle(&stage.find("Pause"));
+    let back = Stage::middle(&screen.back_button().unwrap());
+    let hidden = PlayerView {
+        controls: false,
+        ..view()
+    };
+
+    // One that shows.
+    stage.move_pointer(play.0, play.1);
+    stage.pass(700);
+    stage.settle();
+    assert!(tooltip());
+    stage.bridge.show_player(Some(&hidden));
+    stage.settle();
+    assert!(!tooltip(), "the pointer rests, the controls are gone");
+
+    // One that is still waiting.
+    stage.bridge.show_player(Some(&view()));
+    stage.move_pointer(300.0, 250.0);
+    stage.move_pointer(back.0, back.1);
+    stage.pass(100);
+    stage.bridge.show_player(Some(&hidden));
+    stage.pass(1000);
+    stage.settle();
+    assert!(!tooltip());
+}
+
+#[test]
 fn a_moved_pointer_and_other_keys_wake_the_player() {
     let screen = Screen::open();
     let stage = &screen.stage;
