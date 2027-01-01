@@ -19,7 +19,21 @@
 | Pull request | Content | Tasks | Needs |
 |---|---|---|---|
 | **8a** | UI spec and mock-up states; `koma-ui-model::data` and `titles`; theme tokens and icons; Slint cards, link and sort button; `TitlesScreen`, `TitlesBridge`, `Screen`; bind adapters; gallery, fixture and headless tests | 1 to 9 | nothing in code: pull requests 3, 6 and 7 are merged |
-| **8b** | `koma-db::raise_enrich`; folder title poster grid and data; `koma-store` and `Outbox` read slots; `actions` coordination; `pictures` wire and visible job wish; `window.rs` wiring; integration test and documents | 10 to 16 | 8a merged; 8b is a stacked pull request from `main` after 8a |
+| **8b-1** | `koma-db::raise_enrich`; folder title poster grid and data, with the span callback of the grid | 10, 11 | 8a merged (#189); branch from `main` |
+| **8b-2** | `koma-store` and `Outbox` read slots; `actions` coordination; `pictures` wire and visible job wish; `window.rs` wiring; integration test and documents | 12 to 16 | 8b-1 merged; branch from `main` |
+
+Where this plan says 8b it means both; see [Split of 8b](#split-of-8b).
+
+## Split of 8b
+
+Decided 2027-01-01, after 8a. The limit that binds is the 900 s of each of the two shards per x64 OS ([ADR-0050](../../adr/0050-mutation-budget-900-s-and-in-place-ci.md)); `koma-app` mutants take about 10 s each there, and `koma-ui` mutants rebuild the generated Slint code.
+
+| Pull request | Branch | Tasks | Estimate (up to) | Stop and split above |
+|---|---|---|---|---|
+| **8b-1** folder posters | `feat/titles-folder-step11` | 10, 11 | 50 (85) | 90 in total, or 25 in `koma-ui` |
+| **8b-2** Films and Shows wiring | `feat/titles-wiring-step11` | 12 to 16 | 85 (130) | 130 in total, or 110 in `koma-app` |
+
+8b-1 is of use alone: folder pages show poster cards with titles, bulbs and placeholder colours. The cards have no pictures until 8b-2.
 
 **Files both pull requests touch:** 8b starts after 8a, so there is no parallel edit. Within 8a the tasks are sequential: `ui/strings.slint` and `bind.rs` are changed in Task 3 (Ftl parity) and in Task 8 (bridge wiring); `ui/pages/bridge.slint` is changed in Task 7 and again in 8b Task 11 (folder cells). `Cargo.lock` is not expected to change (no new dependency).
 
@@ -51,7 +65,7 @@
 - **Motion:** only `Motion` tokens; reduced motion turns lift, artwork fade, menu slides and scrolling animations off through the existing tokens (ADR-0016). No timer or animation runs while idle.
 - **Privacy and logs (ADR-0028):** no title, genre, picture key, path or source name in a log line, error or `Debug` output. `Card`'s `Debug` shows only its id already (`crates/koma-core/src/library.rs:123-129`); all new data and view types redact titles, genres and keys and have tests for it.
 - **Test data must not agree by accident:** ids, titles, genres and sort keys are not in insertion order; two items share a title or genre only when the test is for that; times and counts are explicit. No test sleeps to order threads; gates are channels; every wait has a timeout. Slint headless tests use the mock clock (`Stage::pass`, `Stage::settle`).
-- **Mutant budget:** pull request 8 as a whole at most **300** mutants (`docs/superpowers/specs/2026-12-28-step11-app-integration-design.md:207`). This plan splits it: 8a targets at most 200 and 8b at most 150 (combined upper estimate 263, see [Mutant Estimate](#mutant-estimate)). 8a came to 219 listed mutants, so 8b has at most **81** (see [Changed while building (8a)](#changed-while-building-8a)). Run `cargo mutants --list --in-diff` after each task; cut the pull request at the task boundary before it passes the target, not at the end. `koma-app` mutants link FFmpeg and are slow: keep `koma-app` mutants per pull request around 100 or fewer so the Windows 900 s shard stays comfortable ([ADR-0050](../../adr/0050-mutation-budget-900-s-and-in-place-ci.md), [progress](../../progress.md)).
+- **Mutant budget:** pull request 8 as a whole at most **300** mutants (`docs/superpowers/specs/2026-12-28-step11-app-integration-design.md:207`). This plan splits it: 8a targets at most 200 and 8b at most 150 (combined upper estimate 263, see [Mutant Estimate](#mutant-estimate)). 8a came to 219 listed mutants. The 300 is a limit to plan with for one pull request, not one pot for 8a and 8b that a check holds: only the 900 s of a shard is a gate. 8b is therefore split in two with limits of their own (2027-01-01, see [Split of 8b](#split-of-8b)), and row 8 as a whole may go over 300. Run `cargo mutants --list --in-diff` after each task; cut the pull request at the task boundary before it passes the target, not at the end. `koma-app` mutants link FFmpeg and are slow: keep `koma-app` mutants per pull request around 100 or fewer so the Windows 900 s shard stays comfortable ([ADR-0050](../../adr/0050-mutation-budget-900-s-and-in-place-ci.md), [progress](../../progress.md)).
 - **Commits:** `AGENTS.md` section 6. Conventional Commits, lowercase imperative subject ≤ 50 characters, at most five bullets of ≤ 72 characters, no personal data, no chat links.
 - **Documents say what was measured** on which machine, with which data and date. PR 8 adds no measurement; pull request 9 measures real card frames.
 - **Verify rows:** V-124 stays open until the 8b validation run; the next free register number is **V-139** (`docs/verify-register.md` has V-132 to V-138 from arm64; V-135 is open). V-46 (arm64 hosted runners and the post-merge release dry run) was closed on 2026-12-31 by release dry run 52988220822 on `main`.
@@ -395,7 +409,7 @@ impl Bridge {
 - Task 7: `TitleListState` is a component-local enum in `title-row.slint` (mapped from `TitleStateUi` in `titles.slint`), not exported from `bridge.slint`; `TitlesGrid` and `TitlesRows` subclass `Grid` and `Rows` and defer the first span report with a 0 ms `Timer`; `TitlesScreen` has an explicit `empty-cell` fallback (loading state, velvet placeholder) for out-of-range cell indices.
 - Task 8: `TitleKind` is re-exported from `koma-ui-model::titles` (and `koma-ui::titles`); `Bridge` stores `RefCell<Titles>`; `show_titles` is a public generic wrapper delegating to the private dyn helper `show_titles_in`; `clear_pictures(scope, Some(kind))` calls `clear_titles(kind)` (resetting the tab to the default "Looking…" state) while `None` drops the folder model by scope; `apply_pictures` matches rows by shared `(key, size)` so titles sharing a poster key all receive the picture; the test window has a `titles-screen` fixture property and `TitlesFallbackProbe`; the gallery demo lives in `examples/gallery/titles.rs` with `titles-grid`, `titles-list`, `titles-loading`, `titles-empty` and `titles-no-matches`.
 - Focus (from the 8a review): `TitlesPage::show` moves the focus of a `titles/N` node with its title when the list changes (else the next title still there, else the one before, else the sort button), from the ids it showed last. The gallery demo follows the pseudo-locale switch.
-- Tests and mutants: `cargo test -p koma-ui-model` 385 passed; `cargo test -p koma-ui` 284 lib + 4 `sheets` + 20 `theme` passed; coverage 100 %. `cargo mutants --list --in-diff` lists 219 mutants (207 in `koma-ui-model`: 202 `titles.rs` and 5 `data.rs`; 12 in `koma-ui` bind). That is 19 over 8a's 200 target, accepted because it is under the 250 split rule of [Mutant Estimate](#mutant-estimate) and the combined 300 budget. 8b has **81** left: its plan counts 51 by hand and up to 128, so measure after each task and split 8b before its list passes 81.
+- Tests and mutants: `cargo test -p koma-ui-model` 385 passed; `cargo test -p koma-ui` 284 lib + 4 `sheets` + 20 `theme` passed; coverage 100 %. `cargo mutants --list --in-diff` lists 219 mutants (207 in `koma-ui-model`: 202 `titles.rs` and 5 `data.rs`; 12 in `koma-ui` bind). That is 19 over 8a's 200 target, accepted because it is under the 250 split rule of [Mutant Estimate](#mutant-estimate). What that leaves for 8b is settled in [Split of 8b](#split-of-8b).
 
 ---
 
@@ -407,16 +421,16 @@ Branch `feat/titles-wiring-step11` from `main` after 8a merges. Every task keeps
 **Files:** `crates/koma-db/src/jobs.rs`, `crates/koma-db/src/jobs/tests.rs`, `crates/koma-db/README.md`
 
 Write tests first:
-- [ ] Add `impl Databases { pub fn raise_enrich(&self, items: &[ItemId]) -> Result<usize, DbError> }` in `jobs.rs` near `enqueue_job` (`jobs.rs:508-514`):
+- [x] Add `impl Databases { pub fn raise_enrich(&self, items: &[ItemId]) -> Result<usize, DbError> }` in `jobs.rs` near `enqueue_job` (`jobs.rs:508-514`):
 ```sql
 UPDATE jobs SET priority = max(priority, ?1)
 WHERE kind = 'enrich' AND target IN (SELECT value FROM json_each(?2))
 ```
   with priority `job_priority::VISIBLE` and JSON array of ids (same `format!("{ids:?}")` + `json_each` pattern as `queries.rs:615-616`; check `rusqlite` JSON feature already used in jobs/queries tests). Empty `items` returns `Ok(0)` without a statement. No new job rows. `Debug`/errors carry no ids in messages.
-- [ ] Tests: rows with `Enrich` at `-10`/`0` raised to `100`; a row at `200` stays 200; `Match`/`Probe` rows untouched; items without a job remain without a job (row count unchanged); mixed known/unknown items; empty slice; `attempts`/`not_before` untouched; return count matches rows updated. Also check no SQL error with many ids.
-- [ ] README: document `raise_enrich` ("raises only existing enrich jobs to VISIBLE; never queues").
-- [ ] **Verify:** `cargo test -p koma-db raise_enrich` and `cargo test -p koma-db jobs`
-- [ ] **Commit:** `feat(db): raise visible enrichment jobs` (39 chars)
+- [x] Tests: rows with `Enrich` at `-10`/`0` raised to `100`; a row at `200` stays 200; `Match`/`Probe` rows untouched; items without a job remain without a job (row count unchanged); mixed known/unknown items; empty slice; `attempts`/`not_before` untouched; return count matches rows updated. Also check no SQL error with many ids.
+- [x] README: document `raise_enrich` ("raises only existing enrich jobs to VISIBLE; never queues").
+- [x] **Verify:** `cargo test -p koma-db raise_enrich` and `cargo test -p koma-db jobs`
+- [x] **Commit:** `feat(db): raise visible enrichment jobs` (39 chars)
   - add Databases::raise_enrich for queued enrich jobs only
   - test priority capping, other job kinds and unknown items
 - **Expected mutants:** 6.
@@ -425,18 +439,27 @@ WHERE kind = 'enrich' AND target IN (SELECT value FROM json_each(?2))
 **Files:** `crates/koma-ui-model/src/data.rs` (`FolderData.titles: Vec<TitleData>`, remove `TitleRow`), `crates/koma-ui-model/src/files.rs` (`FolderView`/`FolderPage`, remove `TitleEntry` or turn it into shared cell view), `crates/koma-ui-model/src/files/tests.rs`; `crates/koma-ui/ui/pages/bridge.slint` (`FolderState.title-cells`, `titles-count`, `FilesBridge.titles-visible`, remove old `TitleCell`), `crates/koma-ui/ui/pages/folder.slint` (poster grid), `crates/koma-ui/src/bind/files.rs`, `bind/tests/files.rs`; `crates/koma-app/src/store_thread.rs` (`Store::folder` builds `TitleData` with placeholder), `store_thread/tests.rs`; minimal `crates/koma-app/src/window.rs` call adaptation if the `show_folder` signature changes
 
 Write tests first.
-- [ ] `data.rs`: `FolderData.titles: Vec<TitleData>`; redacted Debug as Task 2. `store_thread::folder` wraps each `Card` from `databases.cards(&ids)` in `TitleData { placeholder: card.wash.map(koma_artwork::mix_room_rgb), card }` — use the public `mix_room_rgb` (`crates/koma-artwork/src/colour.rs:43`, re-exported `koma-artwork/src/lib.rs:16`); other videos unchanged. Tests: placeholder from wash/none, title debug redaction, titles keep folder path order.
-- [ ] `files.rs`: `FolderPage` computes title cells for the visible span using the shared `titles` helpers (title/line/year/genres, placeholder, `PictureRequest { key: poster, item, size: Grid }`, description, state/bulbs via D4/D5). It keeps the full `Vec<TitleData>` internally (ordering as returned by the store, path order; no new sort) and exposes in `FolderView` `titles_count: usize` and `title_cells: Rc<Vec<TitleCell>>` (reusing Task 4's `TitleCell`, one row per index in the current visible span); `FolderPage::titles_visible(first, end)` sets the span and reports missing cards/visible ids (cards are already read with the folder), and `titles_wanted() -> Vec<PictureRequest>` returns requests for the visible span. With no titles there is no grid. Old `FolderView.titles` full list is replaced.
-- [ ] `pages/bridge.slint`: `FolderState` gets `titles-count: int`, `title-cells: [TitleCardCell]`; `FilesBridge` gets `callback titles-visible(scope: int, first: int, end: int);`; old `TitleCell` removed; `app.slint` export updated (`TitleCell` removed, `TitleCardCell` exported from 8a).
-- [ ] `folder.slint`: replace the `Rows` + `ListRow` "Films and shows" block (`folder.slint:222-251`) with `Grid` using `Size.poster-grid-*`, node `"titles"`, `count: root.folder.titles-count`, `viewport`, wrapper padding top `Space.section-top`/`list-head-gap` per mock-up, same `PosterCard` layout as `TitlesScreen` (cell height 302, card height 315, bulbs in grid gap), `for index[i] in grid.cells: PosterCard { card: root.folder.title-cells[i]; node: grid.id(index); clicked => FilesBridge.chosen(...) }`, local `property <Span> titles-span: titles.span; changed titles-span => FilesBridge.titles-visible(root.scope, ...)`. Focus list node stays `"titles"`; heading `Strings.folder-titles` unchanged.
-- [ ] `bind/files.rs`: the `Folder` model holds `title_cells` and their picture requests; `show_folder` takes an image resolver `image: impl Fn(&PictureRequest) -> Option<slint::Image>` and updates rows with `keep`; `apply_pictures` also updates folder title cells by request; `clear_pictures(scope, None)` clears folder model images; tests cover the folder poster grid. The `window.rs` call passes a resolver (real lookup wired in Task 15).
-- [ ] `bind/tests/files.rs`: update folder expectations from rows to poster cards (accessible labels/descriptions, node `titles/0`, grid columns, focus/Tab through grid, no `ListRow` for titles; "Other videos" rows still `ListRow`), `lit` titles etc.
-- [ ] **Verify:** `cargo test -p koma-ui-model`; `cargo test -p koma-ui`; `cargo test -p koma-app store_thread`; `cargo xtask lint-tokens`.
-- [ ] **Commit:** `feat(ui): show folder titles as poster cards` (45 chars)
+- [x] `data.rs`: `FolderData.titles: Vec<TitleData>`; redacted Debug as Task 2. `store_thread::folder` wraps each `Card` from `databases.cards(&ids)` in `TitleData { placeholder: card.wash.map(koma_artwork::mix_room_rgb), card }` — use the public `mix_room_rgb` (`crates/koma-artwork/src/colour.rs:43`, re-exported `koma-artwork/src/lib.rs:16`); other videos unchanged. Tests: placeholder from wash/none, title debug redaction, titles keep folder path order.
+- [x] `files.rs`: `FolderPage` computes title cells for the visible span using the shared `titles` helpers (title/line/year/genres, placeholder, `PictureRequest { key: poster, item, size: Grid }`, description, state/bulbs via D4/D5). It keeps the full `Vec<TitleData>` internally (ordering as returned by the store, path order; no new sort) and exposes in `FolderView` `titles_count: usize` and `title_cells: Rc<Vec<TitleCell>>` (reusing Task 4's `TitleCell`, one row per index in the current visible span); `FolderPage::titles_visible(first, end)` sets the span and reports missing cards/visible ids (cards are already read with the folder), and `titles_wanted() -> Vec<PictureRequest>` returns requests for the visible span. With no titles there is no grid. Old `FolderView.titles` full list is replaced.
+- [x] `pages/bridge.slint`: `FolderState` gets `titles-count: int`, `title-cells: [TitleCardCell]`; `FilesBridge` gets `callback titles-visible(scope: int, first: int, end: int);`; old `TitleCell` removed; `app.slint` export updated (`TitleCell` removed, `TitleCardCell` exported from 8a).
+- [x] `folder.slint`: replace the `Rows` + `ListRow` "Films and shows" block (`folder.slint:222-251`) with `Grid` using `Size.poster-grid-*`, node `"titles"`, `count: root.folder.titles-count`, `viewport`, wrapper padding top `Space.section-top`/`list-head-gap` per mock-up, same `PosterCard` layout as `TitlesScreen` (cell height 302, card height 315, bulbs in grid gap), `for index[i] in grid.cells: PosterCard { card: root.folder.title-cells[i]; node: grid.id(index); clicked => FilesBridge.chosen(...) }`, local `property <Span> titles-span: titles.span; changed titles-span => FilesBridge.titles-visible(root.scope, ...)`. Focus list node stays `"titles"`; heading `Strings.folder-titles` unchanged.
+- [x] `bind/files.rs`: the `Folder` model holds `title_cells` and their picture requests; `show_folder` takes an image resolver `image: impl Fn(&PictureRequest) -> Option<slint::Image>` and updates rows with `keep`; `apply_pictures` also updates folder title cells by request; `clear_pictures(scope, None)` clears folder model images; tests cover the folder poster grid. The `window.rs` call passes a resolver (real lookup wired in Task 15).
+- [x] `bind/tests/files.rs`: update folder expectations from rows to poster cards (accessible labels/descriptions, node `titles/0`, grid columns, focus/Tab through grid, no `ListRow` for titles; "Other videos" rows still `ListRow`), `lit` titles etc.
+- [x] **Verify:** `cargo test -p koma-ui-model`; `cargo test -p koma-ui`; `cargo test -p koma-app store_thread`; `cargo xtask lint-tokens`.
+- [x] **Commit:** `feat(ui): show folder titles as poster cards` (45 chars)
   - replace folder title rows with a virtualised poster grid
   - carry TitleData and placeholder from the folder card read
   - update folder headless tests for cards and grid focus
 - **Expected mutants:** 10.
+
+### Changed while building (8b-1)
+
+- `raise_enrich` returns `Result<(), DbError>`, not a count, has no early return for an empty slice, and raises only jobs below `VISIBLE` (`priority < ?1`), so that a call with nothing to raise writes nothing.
+- A new `ui/pages/poster-grid.slint` (`PosterGrid`, `EmptyTitle`) serves the folder page and the Films and Shows screen. It says its first span a turn after it is made, without a scroll.
+- `FolderPage` has `titles_visible`, `visible_titles` and `wanted_titles`. The span starts again at nothing when the page shows no grid.
+- `AppState::on_folder_titles_visible` and `FilesBridge.titles-visible` are wired here, not in Task 13 and Task 15: without them the cards would stay empty. `Want` and `RaiseVisible` follow in 8b-2.
+- A folder answer is moved to the one page with its visit instead of being cloned for every folder page.
+- A title with a line break is put on one line on every card, not only on folder pages.
 
 ### Task 12: Store and Outbox Reads for Titles (`koma-app`)
 **Files:** `crates/koma-app/src/outbox.rs`, `outbox/tests.rs`; `crates/koma-app/src/store_thread.rs`, `store_thread/tests.rs`
@@ -661,7 +684,7 @@ Counted by hand from the interfaces and steps above, not with `cargo-mutants`. E
 | | **8b total** | **51** | **128** |
 | **All** | | **104** | **263** |
 
-**Split rules:** if 8a's `cargo mutants --list --in-diff` crosses 250 or the Windows shard risks 900 s, split Task 8's bind/test work from Tasks 1–7 (or Tasks 1–4 model from 5–9 UI) at that boundary; 8b if over 81 (what 8a's 219 leaves of 300; planned as 150) or `koma-app` mutants over ~100, split Task 13 (actions) from Tasks 14–15 (pictures/window) or split Task 11 (folder grid) out; keep each pull request's task list and prefix intact for review.
+**Split rules:** if 8a's `cargo mutants --list --in-diff` crosses 250 or the Windows shard risks 900 s, split Task 8's bind/test work from Tasks 1–7 (or Tasks 1–4 model from 5–9 UI) at that boundary. 8b is split as in [Split of 8b](#split-of-8b). Keep each pull request's task list and prefix intact for review.
 
 ## Risks
 

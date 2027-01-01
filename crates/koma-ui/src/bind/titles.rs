@@ -18,7 +18,7 @@ pub(super) struct Titles {
     pub(super) shows: TitleModel,
 }
 
-/// What the window holds of one Films or Shows page.
+/// The poster cards that the window holds for one page: the Films tab, the Shows tab or a folder.
 #[derive(Default)]
 pub(super) struct TitleModel {
     pub(super) cells: Rc<VecModel<ui::TitleCardCell>>,

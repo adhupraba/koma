@@ -688,7 +688,37 @@ fn pictures_reach_the_cards_of_a_folder_and_go_with_it() {
         .bridge
         .apply_pictures(&[(wanted[0].clone(), picture(5))]);
     assert_eq!(widths(), [5, 3]);
+    // The window keeps nothing of the page. The page here is still shown, and its elements hold the old model; a page
+    // that has gone has no elements any more.
     stage.bridge.clear_pictures(scope, None);
-    let model = ui::FilesBridge::get(&stage.window).invoke_folder(scope.0);
-    assert_eq!(model.row_count(), 0);
+    assert!(!stage.bridge.0.folders.borrow().contains_key(&scope.0));
+}
+
+#[test]
+fn a_grid_that_comes_back_or_grows_has_its_cards_again() {
+    let (stage, _, _) = Stage::files();
+    let mut page = noir(content(&["Ember"], 0), &[]);
+    let scope = stage.folder(&mut page);
+    let titles = || -> Vec<String> {
+        let cells = stage.title_cells(scope);
+        cells.iter().map(|cell| cell.title.to_string()).collect()
+    };
+    assert_eq!(titles(), ["Ember"]);
+    // The grid that is there already says that it has more to show now.
+    page.data(content(&["Ember", "Atlas", "Cove"], 0));
+    stage.show_folder(scope, &mut page);
+    stage.answer_spans(scope, &mut page);
+    assert_eq!(titles(), ["Ember", "Atlas", "Cove"]);
+    // While the drive is away there is no grid.
+    page.states(&state(2, SourceState::Away, false), Duration::ZERO);
+    stage.show_folder(scope, &mut page);
+    assert!(!stage.exists("Ember"));
+    // The new grid says its span without a scroll.
+    page.states(&state(3, SourceState::Connected, false), Duration::ZERO);
+    stage.show_folder(scope, &mut page);
+    stage.pass(400);
+    stage.settle();
+    stage.answer_spans(scope, &mut page);
+    assert_eq!(titles(), ["Ember", "Atlas", "Cove"]);
+    assert!(stage.exists("Ember"));
 }

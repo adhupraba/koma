@@ -241,7 +241,12 @@ Each has its own plan, written when its turn comes, and its own review. The muta
 > most 150 mutants).
 >
 > **Note, 2026-12-31:** 8a came to 219 mutants in `cargo mutants --list --in-diff`, accepted over its 200.
-> 8b therefore has at most 81 of row 8's 300 and is split if its list would pass that.
+>
+> **Note, 2027-01-01:** the 300 of row 8 is a limit to plan with for one pull request, not one pot that a check holds:
+> only the 900 s of a shard is a gate. 8b is split into 8b-1 (the jobs of visible titles and the poster grid of folder
+> pages; split above 90 mutants, or 25 in `koma-ui`) and 8b-2 (the Films and Shows wiring; split above 130, or 110 in
+> `koma-app`). Row 8 as a whole may go over 300
+> ([plan](../plans/2026-12-31-phase1-step11-8-cards-and-grids.md#split-of-8b)).
 
 Playback (10) comes before Home and the detail pages: it carries the largest risk, gives their buttons something to do, and ends the second program early.
 Pull request 9 is early for the same reason: if real cards miss the frame budget, the later screens are built with the fix.
