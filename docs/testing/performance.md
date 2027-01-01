@@ -36,7 +36,7 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
   scripted scenes three times and, with `--save`, writes the table to a committed baseline file per machine class
   (`docs/testing/perf/<class>.md`, for example [`linux-laptop-amd`](perf/linux-laptop-amd.md)), never with personal
   machine names. It opens a normal window and takes about 4 minutes; the desktop and the pointer are left alone, Koma
-  is closed and `DRI_PRIME` picks the GPU. Check the GPU in the table: a wrong one is not the machine class's.
+  is closed and `DRI_PRIME` picks the GPU; `KOMA_PERF_FULLSCREEN` makes the window full screen. Check the GPU in the table: a wrong one is not the machine class's.
 - **CPU-only benchmarks** (parser, scheduler, database queries) run in a scheduled CI job against the stored
   baseline; a regression of more than 15 % **[Call]** fails that job, not the commit gate, because shared runners
   are noisy. GitHub-hosted runners have no GPU, so GPU budgets are measured only on the hardware matrix.
@@ -1411,7 +1411,7 @@ All runs pass the 20 files/s budget by more than 20×.
 
 ## Step 11, pull request 9: frame times with real cards (2027-01-01)
 The first measurement of the program's own window: `cargo xtask perf --save linux-laptop-amd`, whose table is
-[the baseline](perf/linux-laptop-amd.md). The `perf` example of `koma-app` plays nine scenes over a made-up library of
+below (the [baseline](perf/linux-laptop-amd.md) file has been [replaced since](#step-11-after-pull-request-9b-the-built-in-panel-windowed-and-full-screen-2027-01-02)). The `perf` example of `koma-app` plays nine scenes over a made-up library of
 5,000 films and 5,000 shows of one episode with 5,000 different 500 × 750 posters.
 
 **Conditions.** Linux development laptop (AMD Ryzen 7 7840HS / Radeon 780M, RADV), normal Wayland window of 1921 × 1201
@@ -1487,7 +1487,7 @@ battery power, Windows and macOS, video below the interface, shelves of Home and
 
 ## Step 11, pull request 9: the RTX 4060 (2027-01-02)
 The measurement that pull request 9 could not make: `DRI_PRIME=1 cargo xtask perf --save linux-laptop-nvidia`, whose
-table is [the baseline](perf/linux-laptop-nvidia.md), at `c1836ea`.
+table is below (the [baseline](perf/linux-laptop-nvidia.md) file has been [replaced since](#step-11-after-pull-request-9b-the-built-in-panel-windowed-and-full-screen-2027-01-02)), at `c1836ea`.
 
 **Conditions.** The same laptop, restarted, with NVIDIA GeForce RTX 4060 Laptop GPU driver 595.112.13 (kernel module and
 libraries match). Normal Wayland window of 1440 × 900 physical pixels at scale 1.00 on the external 240 Hz screen (1920 ×
@@ -1606,9 +1606,58 @@ change was made, with the same condition in a temporary build (runs in the order
 | Second frame | 6.21 | 5.83 (within noise) |
 | p99 of a scene | 6.18 | 5.68 (within noise) |
 
-No p99 gain is claimed, and the 2 ms budget is not reached. The committed baselines and the tables above were measured
-before the change and were not measured again. Not tried: cards that have progress, scrolling and the Radeon.
+No p99 gain is claimed, and the 2 ms budget is not reached. The tables above were measured before the change; the
+baselines were [measured again after it](#step-11-after-pull-request-9b-the-built-in-panel-windowed-and-full-screen-2027-01-02). Not tried: cards that have progress, scrolling and the Radeon.
 
 **Limits.** One machine and one evening, with a browser and other programs open. One sampling run drew no frame and was
 repeated; the first run of the program saw input and has one stall. The gallery side rests on 2 clean scenes, and its p99
 with 8 grid openings is computed. The p99 of the unchanged program scene moved by 1.15 ms between scenes that day.
+
+## Step 11, after pull request 9b: the built-in panel, windowed and full screen (2027-01-02)
+`cargo xtask perf --save <class>` again on both GPUs, with the cards that create their bulbs only when lit, and for the
+first time in a full-screen window (`KOMA_PERF_FULLSCREEN=1`, [README](../../crates/koma-app/README.md#frame-measurement);
+the owner approved perf runs on 2027-01-02). Four sets of three runs, one GPU at a time, at `52c9fa2`. The tables are
+[Radeon](perf/linux-laptop-amd.md), [RTX 4060](perf/linux-laptop-nvidia.md),
+[Radeon full screen](perf/linux-laptop-amd-fullscreen.md) and
+[RTX 4060 full screen](perf/linux-laptop-nvidia-fullscreen.md).
+
+**Conditions.** The same laptop, with **only the built-in panel** (2560 × 1600 at 165 Hz, scale 1.33, as configured; no
+display setting was changed). The 240 Hz screen was not connected, so the RTX 4060 rendered for a panel that the Radeon
+drives. NVIDIA driver 595.112.13. Mains power, balanced power profile, animations on, release build. Normal window of
+1921 × 1201 physical pixels, full screen of 2560 × 1600. No input during any set (the desktop's idle time grew through
+all four); in full screen the resting pointer was necessarily inside the window. The AI agent that ran the sets was open;
+load average 1.1 to 2.9 at the start of a set. `nvidia-smi` was read about every 5 s in all four sets and listed the
+measuring process in the RTX 4060 sets only; every sample names its adapter. Every answered frame had a refresh of
+6.06 ms, and the kernel log held no GPU message during the sets.
+
+UI thread p99 in ms / missed vsyncs, medians of three runs:
+
+| Scene | Radeon window | RTX 4060 window | Radeon full screen | RTX 4060 full screen |
+|---|---|---|---|---|
+| grid-wheel | 5.12 / 2 | 6.80 / 54 | 6.82 / 11 | 8.82 / 106 |
+| list-wheel | 5.33 / 1 | 6.14 / 39 | 7.17 / 15 | 7.90 / 46 |
+| grid-arrow | 4.94 / 2 | 5.83 / 66 | 6.57 / 23 | 8.15 / 134 |
+| grid-bar | 5.22 / 4 | 6.32 / 55 | 7.07 / 69 | 10.86 / 183 |
+| folder-push | 4.34 / 1 | 4.92 / 36 | 6.25 / 3 | 5.32 / 53 |
+| tabs | 5.55 / 3 | 6.30 / 13 | 6.34 / 4 | 7.40 / 28 |
+| sort-menu | 4.95 / 2 | 7.24 / 30 | 5.56 / 3 | 8.00 / 42 |
+| add-sheet | 3.04 / 1 | 4.54 / 24 | 5.11 / 0 | 4.60 / 30 |
+| idle | no frames | no frames | no frames | no frames |
+| Resident memory (MB) | 202.8 | 330.7 | 204.9 | 371.6 |
+
+- **Budgets.** UI thread p99 ≤ 2 ms: **missed** in every scene of every set, 3.04 to 10.86 ms. Zero missed vsyncs:
+  **missed**, up to 4, 66, 69 and 183 in a scene of the four sets. Idle: met. Memory ≤ 400 MB: met. Pictures (V-125):
+  p99 at most 0.30 ms (worst run 0.32), under the 0.5 ms.
+- **RTX 4060 on this panel:** higher p99 than the Radeon in every window scene, and many more missed vsyncs. Its frames
+  have to cross to the GPU that drives the panel; whether that is the cause was not looked into.
+- **Full screen** (1.8 times the pixels of the window) raised the p99 in every scene on both GPUs (by 0.06 to 4.54 ms)
+  and often the missed vsyncs.
+- **Long frames** (over 15 ms of processor time): the Radeon's one `grid-arrow` frame in some runs (up to 16.3 ms); on
+  the RTX 4060, 15.0 to 25.6 ms near the start of `grid-wheel` and `sort-menu`, mostly in a set's first run.
+- **Against the earlier sets:** the Radeon's window p99 is lower than [on 2027-01-01](#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01)
+  in seven scenes and 0.09 ms higher in `list-wheel`. No gain is claimed for the bulbs: the change was not isolated,
+  the days differ, and the resident memory rose from 154.5 to 202.8 MB (cause not looked for). The
+  [RTX 4060 set of the 240 Hz screen](#step-11-pull-request-9-the-rtx-4060-2027-01-02) is not comparable with these.
+
+**Not measured:** either GPU on the 240 Hz screen after the change (the Radeon never), a maximised window, a desktop with
+nothing else open, battery power, Windows and macOS.
