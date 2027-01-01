@@ -35,6 +35,15 @@ fn current(bridge: &Bridge) -> Scope {
         .unwrap_or(Scope(0))
 }
 
+/// The strings the gallery shows now: the pseudo-locale while its switch is on.
+fn active_strings(window: &ui::AppWindow) -> Strings {
+    if ui::Gallery::get(window).get_pseudo() {
+        Strings::pseudo()
+    } else {
+        Strings::english()
+    }
+}
+
 fn placeholder(id: i64) -> Option<[u8; 3]> {
     let red = (id * 17 + 40) % 100;
     let green = (id * 29 + 30) % 80;
@@ -220,10 +229,17 @@ pub struct Demo {
 }
 
 impl Demo {
+    fn strings(&self) -> Strings {
+        self.window
+            .upgrade()
+            .map_or_else(Strings::english, |window| active_strings(&window))
+    }
+
     fn show(&self, scope: Scope) {
         let Some(window) = self.window.upgrade() else {
             return;
         };
+        let strings = active_strings(&window);
         let pictures = window.as_weak();
         let image = move |request: &PictureRequest| -> Option<Image> {
             let window = pictures.upgrade()?;
@@ -238,13 +254,14 @@ impl Demo {
         };
         let mut state = self.state.borrow_mut();
         state.scope = scope;
-        self.bridge.show_titles(
-            scope,
-            TitleKind::Film,
-            &mut state.page,
-            &Strings::english(),
-            image,
-        );
+        self.bridge
+            .show_titles(scope, TitleKind::Film, &mut state.page, &strings, image);
+    }
+
+    /// Shows the page again with the strings that are active now, as after the pseudo-locale switch changes.
+    pub fn refresh(&self) {
+        let scope = self.state.borrow().scope;
+        self.show(scope);
     }
 
     fn reset(&self, mode: Mode) {
@@ -335,7 +352,8 @@ impl Demo {
         if kind != ui::TitleKindUi::Films {
             return;
         }
-        let items = self.state.borrow().page.menu_items(&Strings::english());
+        let strings = self.strings();
+        let items = self.state.borrow().page.menu_items(&strings);
         let anchor = Anchor {
             rect: Rect {
                 x: place.x,
@@ -368,6 +386,7 @@ impl Demo {
         let Some(choice) = choice else {
             return true;
         };
+        let strings = self.strings();
         let (scope, items) = {
             let mut state = self.state.borrow_mut();
             state.page.apply(choice);
@@ -377,7 +396,7 @@ impl Demo {
             if !order {
                 state.menu = None;
             }
-            let items = state.page.menu_items(&Strings::english());
+            let items = state.page.menu_items(&strings);
             (scope, items)
         };
         if order {

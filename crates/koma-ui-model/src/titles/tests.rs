@@ -2022,6 +2022,142 @@ fn debug_output_redacts_titles_genres_keys_and_descriptions() {
 }
 
 #[test]
+fn title_focus_follows_its_item_across_a_refresh() {
+    let strings = Strings::english();
+    let mut page = TitlesPage::new(TitleKind::Film, 3);
+    assert!(take_list(&mut page, &[30, 10, 20]));
+    let (_, moved) = page.show(&strings, None);
+    assert_eq!(moved, None);
+
+    // The old displayed list is kept until the next show resolves where the focus goes.
+    page.refresh();
+    let request = page.needs_list().expect("refreshed list");
+    assert!(page.list(list_data(
+        3,
+        request.request,
+        TitleKind::Film,
+        &[10, 30, 20]
+    )));
+    let (_, moved) = page.show(&strings, Some("titles/1"));
+    assert_eq!(moved, Some(("titles/1".to_owned(), "titles/0".to_owned())));
+
+    // Same index and same item: nothing moves, and the displayed list is the new one now.
+    let (_, moved) = page.show(&strings, Some("titles/0"));
+    assert_eq!(moved, None);
+    page.refresh();
+    let request = page.needs_list().expect("second refreshed list");
+    assert!(page.list(list_data(
+        3,
+        request.request,
+        TitleKind::Film,
+        &[20, 10, 30]
+    )));
+    let (_, moved) = page.show(&strings, Some("titles/0"));
+    assert_eq!(moved, Some(("titles/0".to_owned(), "titles/1".to_owned())));
+}
+
+#[test]
+fn title_focus_takes_the_next_then_previous_survivor_then_the_header() {
+    let strings = Strings::english();
+    let mut page = TitlesPage::new(TitleKind::Film, 4);
+    assert!(take_list(&mut page, &[30, 10, 20]));
+    let (_, moved) = page.show(&strings, None);
+    assert_eq!(moved, None);
+
+    // The focused item is gone: the next surviving old item takes its place.
+    page.refresh();
+    let request = page.needs_list().expect("list without the focused item");
+    assert!(page.list(list_data(4, request.request, TitleKind::Film, &[20, 30])));
+    let (_, moved) = page.show(&strings, Some("titles/1"));
+    assert_eq!(moved, Some(("titles/1".to_owned(), "titles/0".to_owned())));
+
+    // No later survivor: the previous surviving old item takes its place.
+    page.refresh();
+    let request = page
+        .needs_list()
+        .expect("list for the previous-survivor case");
+    assert!(page.list(list_data(
+        4,
+        request.request,
+        TitleKind::Film,
+        &[30, 10, 20]
+    )));
+    let (_, moved) = page.show(&strings, None);
+    assert_eq!(moved, None);
+    page.refresh();
+    let request = page.needs_list().expect("list without the last item");
+    assert!(page.list(list_data(4, request.request, TitleKind::Film, &[10, 30])));
+    let (_, moved) = page.show(&strings, Some("titles/2"));
+    assert_eq!(moved, Some(("titles/2".to_owned(), "titles/0".to_owned())));
+
+    // Nothing survives: the focus goes to the first header entry that is there.
+    page.refresh();
+    let request = page.needs_list().expect("list for the fallback case");
+    assert!(page.list(list_data(
+        4,
+        request.request,
+        TitleKind::Film,
+        &[30, 10, 20]
+    )));
+    let (_, moved) = page.show(&strings, None);
+    assert_eq!(moved, None);
+    page.refresh();
+    let request = page.needs_list().expect("empty list");
+    assert!(page.list(list_data(4, request.request, TitleKind::Film, &[])));
+    let (_, moved) = page.show(&strings, Some("titles/1"));
+    assert_eq!(moved, Some(("titles/1".to_owned(), "sort".to_owned())));
+}
+
+#[test]
+fn title_focus_can_keep_its_node_when_another_item_takes_the_index() {
+    let strings = Strings::english();
+    let mut page = TitlesPage::new(TitleKind::Film, 5);
+    assert!(take_list(&mut page, &[30, 10, 20]));
+    let (_, moved) = page.show(&strings, None);
+    assert_eq!(moved, None);
+    page.refresh();
+    let request = page.needs_list().expect("list without the middle item");
+    assert!(page.list(list_data(5, request.request, TitleKind::Film, &[30, 20])));
+    // The next surviving old item, 20, keeps the node name "titles/1".
+    let (_, moved) = page.show(&strings, Some("titles/1"));
+    assert_eq!(moved, None);
+}
+
+#[test]
+fn title_focus_ignores_stale_and_malformed_nodes_and_headers_do_not_need_the_list() {
+    let strings = Strings::english();
+    let mut page = TitlesPage::new(TitleKind::Film, 6);
+    // Before any show nothing was displayed.
+    assert!(take_list(&mut page, &[30, 10]));
+    let (_, moved) = page.show(&strings, Some("titles/1"));
+    assert_eq!(moved, None);
+    let (_, moved) = page.show(&strings, None);
+    assert_eq!(moved, None);
+
+    for node in [
+        "titles/2",
+        "titles/999999999999999999999999999999999999999999",
+        "titles/",
+        "titles/x",
+        "titles/+1",
+        "titles/0/1",
+    ] {
+        let (_, moved) = page.show(&strings, Some(node));
+        assert_eq!(moved, None, "{node}");
+    }
+    // Header entries do not resolve a list item, and keep their own follow rules.
+    for node in ["sort", "grid-view", "list-view"] {
+        let (_, moved) = page.show(&strings, Some(node));
+        assert_eq!(moved, None, "{node}");
+    }
+    page.refresh();
+    let request = page.needs_list().expect("list after refresh");
+    assert!(page.list(list_data(6, request.request, TitleKind::Film, &[10, 30])));
+    let (_, moved) = page.show(&strings, Some("list-view"));
+    assert_eq!(moved, None);
+}
+
+#[test]
 fn moved_from_returns_none_when_nothing_survives() {
     let old = vec!["sort".to_owned()];
     assert_eq!(moved_from(&old, &[], Some("sort")), None);

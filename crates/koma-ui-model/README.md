@@ -70,7 +70,9 @@ Times are passed in, so no module reads a clock.
   clears a chosen genre that has disappeared and asks for a new list. `visible(first, end)` clamps to the list and
   returns `VisibleChange { cards, items, changed }`; an unchanged range keeps an in-flight cards request, a new range
   supersedes it. `show`, `chosen`, `set_view`, `clear_filters`, `apply`, `menu_items`, `menu_choice`, `wanted` and
-  `visible_items` drive what to draw and what the user asked for (`TitlesIntent`). Cards live in an LRU cache capped at
+  `visible_items` drive what to draw and what the user asked for (`TitlesIntent`). When the list changes, `show`
+  moves the focus of a `titles/N` node with its title (else the next title still there, else the one before, else
+  the sort button). Cards live in an LRU cache capped at
   `CARD_CACHE = 512`, which never evicts an id in the current span. The formatting and menu helpers follow D1 to D8 and
   D11 to D12: `query`, `state` (the 12-bulb rule of D5), `subtitle` (D4), `length_label`, `score_label`, `genres_label`
   (`", "`), `count_label` (no order parameter; active filters in lowercase, genre then Show), `sort_label`, `state_label`,

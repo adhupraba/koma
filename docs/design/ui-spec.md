@@ -127,6 +127,8 @@ Koma finds the films and shows in it and brings their artwork and details here."
   that tab; the header keeps its title and controls and shows no count. Once a list exists, sorting,
   filtering, refresh and library-change reads keep the previous grid or list and count visible until the new
   answer arrives.
+- **Focus when the list changes:** the focus stays on the same title, else it goes to the next one, else to the
+  one before, else to the sort button.
 - **Empty library:** when the library has no films (or no shows): heading "No films yet" or "No shows yet"
   (`titles-empty-films`, `titles-empty-shows`), the existing empty-library text (`files-empty`: "Add a
   folder. Koma finds the films and shows in it and brings their artwork and details here."), and a primary

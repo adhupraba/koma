@@ -132,7 +132,7 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     show_strings(&window, &Strings::english());
     // Until the desktop says otherwise, which only Linux does.
     show_window_buttons(&window, &chrome::button_order(None));
-    connect(&window, &bridge);
+    connect(&window, &bridge, &titles);
     connect_questions(&window, &bridge, &sheets);
     demo::connect(&window, &bridge);
     let _ = titles.set(titles_demo::connect(&window, &bridge));
@@ -180,7 +180,7 @@ fn follow(bridge: &Bridge, event: Event) {
     }
 }
 
-fn connect(window: &ui::AppWindow, bridge: &Bridge) {
+fn connect(window: &ui::AppWindow, bridge: &Bridge, titles: &Rc<OnceCell<titles_demo::Demo>>) {
     let gallery = ui::Gallery::get(window);
     let shell = bridge.clone();
     gallery.on_open_film(move |key| {
@@ -210,6 +210,7 @@ fn connect(window: &ui::AppWindow, bridge: &Bridge) {
     });
     let shell = bridge.clone();
     let weak = window.as_weak();
+    let titles = titles.clone();
     gallery.on_settings_changed(move || {
         if let Some(window) = weak.upgrade() {
             let gallery = ui::Gallery::get(&window);
@@ -221,6 +222,9 @@ fn connect(window: &ui::AppWindow, bridge: &Bridge) {
                 Strings::english()
             };
             show_strings(&window, &strings);
+            if let Some(demo) = titles.get() {
+                demo.refresh();
+            }
         }
     });
 }

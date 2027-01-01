@@ -6,7 +6,7 @@ use crate::data::{
 };
 use crate::titles::{
     CardsRequest, ShowFilter, TitleKind, TitlesChoice, TitlesIntent, TitlesMode, TitlesPage,
-    count_label, sort_label,
+    count_label, description_card, description_row, sort_label,
 };
 use koma_core::{Card, CardKind, ItemId, ItemState, MediaTime, Progress, TitleOrder};
 
@@ -45,13 +45,28 @@ fn show(id: i64, title: &str, seasons: u32, episodes: u32) -> Card {
 
 fn rich_film(id: i64, title: &str, poster: Option<&str>) -> Card {
     let mut card = film(id, title);
-    card.year = Some(1994);
-    card.length = Some(MediaTime::from_nanos(45 * MINUTE));
-    card.rating_tenths = Some(83);
-    card.genres = vec!["Western".to_owned(), "Drama".to_owned()];
+    card.year = Some(u16::try_from(1980 + (id * 7).rem_euclid(30)).unwrap_or(1980));
+    card.length = Some(MediaTime::from_nanos(
+        (65 + (id * 11).rem_euclid(90)) * MINUTE,
+    ));
+    card.rating_tenths = Some(u8::try_from(40 + (id * 13).rem_euclid(60)).unwrap_or(40));
+    card.genres = match id.rem_euclid(4) {
+        0 => vec!["Drama".to_owned()],
+        1 => vec!["Western".to_owned(), "Comedy".to_owned()],
+        2 => vec!["Animated".to_owned()],
+        _ => vec!["Thriller".to_owned(), "Drama".to_owned()],
+    };
     card.poster = poster.map(str::to_owned);
     card.wash = Some([12, 34, 56]);
     card
+}
+
+fn expected_card_description(id: i64) -> String {
+    description_card(&rich_film(id, "", None), &Strings::english())
+}
+
+fn expected_row_description(id: i64) -> String {
+    description_row(&rich_film(id, "", None), &Strings::english())
 }
 
 fn data(card: Card, placeholder: Option<[u8; 3]>) -> TitleData {
@@ -147,6 +162,16 @@ impl TitlesStage {
         self.stage
             .bridge
             .show_titles(self.scope, self.kind, &mut page, &Strings::english(), image);
+    }
+
+    fn show_in(&self, strings: &Strings) {
+        {
+            let mut page = self.page.borrow_mut();
+            self.stage
+                .bridge
+                .show_titles(self.scope, self.kind, &mut page, strings, no_picture);
+        }
+        self.stage.settle();
     }
 
     fn list(&self, ids: &[ItemId]) {
@@ -336,8 +361,19 @@ fn the_grid_shows_only_the_visible_span_of_ten_thousand_titles() {
     for (offset, row) in rows.iter().enumerate() {
         let id = list[offset].0;
         assert_eq!(row.title, format!("Film {id}"));
-        assert_eq!(row.description, "1994, Unwatched");
+        assert_eq!(row.description, expected_card_description(id));
     }
+    assert_ne!(rows[0].description, rows[1].description);
+    let first = stage.stage.find(&rows[0].title);
+    let second = stage.stage.find(&rows[1].title);
+    assert_ne!(
+        first.accessible_description(),
+        second.accessible_description()
+    );
+    assert_eq!(
+        first.accessible_description().as_deref(),
+        Some(rows[0].description.as_str())
+    );
     // Only span cards exist as elements; no card off the span was requested or built.
     assert!(stage.stage.exists("Film 10000"));
     assert!(!stage.stage.exists("Film 1"));
@@ -422,8 +458,23 @@ fn a_list_has_ninety_two_pixel_rows_with_aligned_columns() {
     assert!(near(row.size().height, 92.0));
     assert_eq!(
         row.accessible_description().as_deref(),
-        Some("Western, Drama, 1994, 0h 45m, 83%, Unwatched")
+        Some("Animated, 1994, 1h 27m, 66%, Unwatched")
     );
+    assert_eq!(
+        expected_row_description(2),
+        "Animated, 1994, 1h 27m, 66%, Unwatched"
+    );
+    let first_row = stage.stage.find("Film 1");
+    assert_ne!(
+        first_row.accessible_description(),
+        row.accessible_description()
+    );
+    let cells = stage.rows();
+    assert_ne!(cells[0].year, cells[1].year);
+    assert_ne!(cells[0].length, cells[1].length);
+    assert_ne!(cells[0].score, cells[1].score);
+    assert_ne!(cells[0].genres, cells[1].genres);
+    assert_ne!(cells[0].description, cells[1].description);
     // The artwork is 48 by 72 and both rows align their columns.
     let art = |index: &str| {
         let row = stage.stage.find(index);
@@ -439,13 +490,32 @@ fn a_list_has_ninety_two_pixel_rows_with_aligned_columns() {
         first.absolute_position().x,
         second.absolute_position().x
     ));
-    // The row contains its texts.
+    // The row contains its texts, with different values for the two films.
     let labels = row.query_descendants().match_type_name("Label").find_all();
     assert_eq!(
         labels.len(),
         6,
         "title, genres, year, length, score and status"
     );
+    let expected = [
+        cells[1].title.to_string(),
+        cells[1].genres.to_string(),
+        cells[1].year.to_string(),
+        cells[1].length.to_string(),
+        cells[1].score.to_string(),
+        "Unwatched".to_owned(),
+    ];
+    for (label, expected) in labels.iter().zip(&expected) {
+        assert_eq!(label.accessible_label().as_deref(), Some(expected.as_str()));
+    }
+    let first_labels = first_row
+        .query_descendants()
+        .match_type_name("Label")
+        .find_all();
+    assert_eq!(first_labels.len(), labels.len());
+    for (first, second) in first_labels.iter().zip(&labels).take(5) {
+        assert_ne!(first.accessible_label(), second.accessible_label());
+    }
 }
 
 #[test]
@@ -1210,6 +1280,119 @@ fn long_header_texts_elide_and_keep_the_controls_inside_the_window() {
     assert!(grid.absolute_position().x + grid.size().width <= list.absolute_position().x + 0.5);
 }
 
+fn pseudo_cards(request: &CardsRequest, title: &str) -> Vec<TitleData> {
+    request
+        .ids
+        .iter()
+        .map(|id| {
+            let mut card = show(id.0, title, 2, 8);
+            card.genres = vec!["Western".to_owned(), "Drama".to_owned()];
+            card.year = Some(u16::try_from(1990 + id.0).unwrap_or(1990));
+            card.rating_tenths = Some(u8::try_from(40 + id.0 * 7).unwrap_or(40));
+            match id.0 {
+                1 => card.progress = Progress::Watched,
+                2 => {
+                    card.progress = Progress::InProgress;
+                    if let CardKind::Show { watched, .. } = &mut card.kind {
+                        *watched = 2;
+                    }
+                }
+                _ => {}
+            }
+            data(card, None)
+        })
+        .collect()
+}
+
+#[test]
+fn pseudo_locale_note_cards_and_rows_fit_at_nine_sixty() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    let pseudo = Strings::pseudo();
+    show_strings(&stage.stage.window, &pseudo);
+    stage.genres(&[]);
+    stage.show_in(&pseudo);
+    let view = stage.state();
+    let looking = pseudo.text("titles-looking");
+    assert_eq!(view.note_body, looking);
+    assert!(looking.contains('~'));
+    let body = stage.stage.find(&looking);
+    let place = body.absolute_position();
+    let size = body.size();
+    assert!(place.x >= 48.0 - 0.5);
+    assert!(place.x + size.width <= 960.0 - 48.0 + 0.5);
+    let header = pseudo.text("tab-films").to_uppercase();
+    assert!(stage.stage.exists(&header));
+
+    stage.list(&ids(1..=4));
+    stage.show_in(&pseudo);
+    let request = stage.pending_cards().expect("cards for the pseudo list");
+    let long_title = "Álóng fílm títlé wíth áccénts ánd mórè wórds thán á cárds wídth";
+    let cards = pseudo_cards(&request, long_title);
+    stage.put_cards(&request, cards);
+    stage.show_in(&pseudo);
+
+    let view = stage.state();
+    assert!(view.count.contains('~'));
+    assert!(view.sort_label.contains('~'));
+    let cells = stage.rows();
+    assert!(cells[0].line.contains('~'));
+    assert!(cells[0].description.contains('~'));
+    let card = stage.stage.find(long_title);
+    assert_eq!(
+        card.accessible_description().as_deref(),
+        Some(cells[0].description.as_str())
+    );
+    let card_place = card.absolute_position();
+    let labels = card.query_descendants().match_type_name("Label").find_all();
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0].accessible_label().as_deref(), Some(long_title));
+    assert_eq!(
+        labels[1].accessible_label().as_deref(),
+        Some(cells[0].line.as_str())
+    );
+    for label in &labels {
+        let place = label.absolute_position();
+        assert!(
+            place.x >= card_place.x - 0.5
+                && place.x + label.size().width <= card_place.x + card.size().width + 0.5
+        );
+    }
+
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show_in(&pseudo);
+    let cells = stage.rows();
+    assert!(cells[0].length.contains('~'));
+    assert!(cells[0].description.contains('~'));
+    let row = stage.stage.find(long_title);
+    assert_eq!(row.accessible_role(), Some(AccessibleRole::ListItem));
+    assert_eq!(
+        row.accessible_description().as_deref(),
+        Some(cells[0].description.as_str())
+    );
+    let row_place = row.absolute_position();
+    let row_size = row.size();
+    assert!(row_place.x >= 48.0 - 0.5);
+    assert!(row_place.x + row_size.width <= 960.0 - 48.0 + 0.5);
+    let labels = row.query_descendants().match_type_name("Label").find_all();
+    assert_eq!(labels.len(), 6);
+    let expected = [
+        long_title.to_owned(),
+        cells[0].genres.to_string(),
+        cells[0].year.to_string(),
+        cells[0].length.to_string(),
+        cells[0].score.to_string(),
+        pseudo.text("state-watched"),
+    ];
+    for (label, expected) in labels.iter().zip(&expected) {
+        assert_eq!(label.accessible_label().as_deref(), Some(expected.as_str()));
+        let place = label.absolute_position();
+        assert!(
+            place.x >= row_place.x - 0.5
+                && place.x + label.size().width <= row_place.x + row_size.width + 0.5
+        );
+    }
+}
+
 #[test]
 fn an_out_of_range_cell_shows_a_loading_fallback_card_and_row() {
     let stage = ready(TitleKind::Film, &ids(1..=4));
@@ -1457,6 +1640,99 @@ fn the_list_takes_the_focus_on_sort_and_moves_by_tab_and_arrows() {
     assert_eq!(stage.stage.focused(), "titles/0");
 }
 
+#[test]
+fn a_refreshed_grid_keeps_the_focus_on_its_title() {
+    let stage = ready(TitleKind::Film, &ids(1..=8));
+    for _ in 0..3 {
+        stage.stage.press(SlintKey::Tab);
+    }
+    assert_eq!(stage.stage.focused(), "titles/0");
+    stage.stage.press(SlintKey::RightArrow);
+    assert_eq!(stage.stage.focused(), "titles/1");
+    let before = stage.stage.bridge.0.shell.borrow().focus_state().park;
+    stage.page.borrow_mut().refresh();
+    stage.list(&[ItemId(2)]);
+    stage.show();
+    assert_eq!(stage.state().total, 1);
+    assert_eq!(stage.stage.focused(), "titles/0");
+    assert_eq!(
+        stage.stage.bridge.0.shell.borrow().focus_state().park,
+        before
+    );
+    // The element itself has the keyboard, not only the shell's record of it.
+    stage.stage.press(SlintKey::Return);
+    assert_eq!(stage.take_chosen().last().unwrap().2, "titles/0");
+}
+
+#[test]
+fn a_refreshed_list_keeps_the_focus_on_its_title() {
+    let stage = ready(TitleKind::Film, &ids(1..=4));
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    for _ in 0..3 {
+        stage.stage.press(SlintKey::Tab);
+    }
+    assert_eq!(stage.stage.focused(), "titles/0");
+    stage.stage.press(SlintKey::DownArrow);
+    assert_eq!(stage.stage.focused(), "titles/1");
+    let before = stage.stage.bridge.0.shell.borrow().focus_state().park;
+    stage.page.borrow_mut().refresh();
+    stage.list(&[ItemId(2)]);
+    stage.show();
+    assert_eq!(stage.state().total, 1);
+    assert_eq!(stage.stage.focused(), "titles/0");
+    assert_eq!(
+        stage.stage.bridge.0.shell.borrow().focus_state().park,
+        before
+    );
+    // The element itself has the keyboard, not only the shell's record of it.
+    stage.stage.press(SlintKey::Return);
+    assert_eq!(stage.take_chosen().last().unwrap().2, "titles/0");
+}
+
+/// Titles added before the focused one push it to a number that had no element when the list arrived.
+fn title_moves_past_the_built_cells(mode: TitlesMode) {
+    let stage = ready(TitleKind::Film, &ids(1..=4));
+    stage.page.borrow_mut().set_view(mode);
+    stage.show();
+    for _ in 0..3 {
+        stage.stage.press(SlintKey::Tab);
+    }
+    assert_eq!(stage.stage.focused(), "titles/0");
+    stage.page.borrow_mut().refresh();
+    let added: Vec<ItemId> = ids(5..=9).into_iter().chain(ids(1..=4)).collect();
+    stage.list(&added);
+    stage.show();
+    assert_eq!(stage.stage.focused(), "titles/5");
+    stage.stage.press(SlintKey::Return);
+    assert_eq!(stage.take_chosen().last().unwrap().2, "titles/5");
+}
+
+#[test]
+fn a_grid_title_that_moves_past_the_built_cells_keeps_the_keyboard() {
+    title_moves_past_the_built_cells(TitlesMode::Grid);
+}
+
+#[test]
+fn a_list_title_that_moves_past_the_built_cells_keeps_the_keyboard() {
+    title_moves_past_the_built_cells(TitlesMode::List);
+}
+
+#[test]
+fn a_refresh_that_removes_every_title_gives_the_keyboard_to_sort() {
+    let stage = ready(TitleKind::Film, &ids(1..=4));
+    for _ in 0..3 {
+        stage.stage.press(SlintKey::Tab);
+    }
+    assert_eq!(stage.stage.focused(), "titles/0");
+    stage.page.borrow_mut().refresh();
+    stage.list(&[]);
+    stage.show();
+    assert_eq!(stage.stage.focused(), "sort");
+    stage.stage.press(SlintKey::Return);
+    assert_eq!(stage.opened().len(), 1);
+}
+
 /// Four films whose first, second and fourth share a poster key, rendered in a grid.
 fn shared_key_stage() -> TitlesStage {
     let stage = TitlesStage::new(TitleKind::Film);
@@ -1645,7 +1921,7 @@ fn cards_show_their_states_and_described_bulbs() {
                 1 => {}
                 2 => {
                     card.progress = Progress::InProgress;
-                    card.state.position = MediaTime::from_nanos(22 * MINUTE);
+                    card.state.position = MediaTime::from_nanos(44 * MINUTE);
                 }
                 3 => card.progress = Progress::Watched,
                 _ => {
@@ -1672,8 +1948,9 @@ fn cards_show_their_states_and_described_bulbs() {
     assert_eq!(card.accessible_label().as_deref(), Some("Film 1"));
     assert_eq!(
         card.accessible_description().as_deref(),
-        Some("1994, Unwatched")
+        Some("1987, Unwatched")
     );
+    assert_eq!(expected_card_description(1), "1987, Unwatched");
     // The bullets inside the cards add no progress indicator.
     let indicators = ElementQuery::from_root(&stage.stage.window)
         .match_accessible_role(AccessibleRole::ProgressIndicator)
@@ -2160,4 +2437,44 @@ fn lift_and_artwork_fade_animate_without_reduced_motion() {
     assert!(opacity > 0.0 && opacity < 1.0, "{opacity}");
     stage.stage.pass(400);
     assert!(near(picture_element.computed_opacity(), 1.0));
+}
+
+#[test]
+fn tab_leaves_the_grid_and_shift_tab_enters_at_its_last_item() {
+    let stage = ready(TitleKind::Film, &ids(1..=4));
+    for _ in 0..3 {
+        stage.stage.press(SlintKey::Tab);
+    }
+    assert_eq!(stage.stage.focused(), "titles/0");
+    for _ in 0..3 {
+        stage.stage.press(SlintKey::RightArrow);
+    }
+    assert_eq!(stage.stage.focused(), "titles/3");
+    // Tab leaves the last item for the top bar.
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "home");
+    // Shift+Tab comes back to the last item, not the one it left.
+    stage.stage.press(SlintKey::Backtab);
+    assert_eq!(stage.stage.focused(), "titles/3");
+}
+
+#[test]
+fn tab_leaves_the_list_and_shift_tab_enters_at_its_last_item() {
+    let stage = ready(TitleKind::Film, &ids(1..=4));
+    stage.page.borrow_mut().set_view(TitlesMode::List);
+    stage.show();
+    for _ in 0..3 {
+        stage.stage.press(SlintKey::Tab);
+    }
+    assert_eq!(stage.stage.focused(), "titles/0");
+    for _ in 0..3 {
+        stage.stage.press(SlintKey::DownArrow);
+    }
+    assert_eq!(stage.stage.focused(), "titles/3");
+    // Tab leaves the last item for the top bar.
+    stage.stage.press(SlintKey::Tab);
+    assert_eq!(stage.stage.focused(), "home");
+    // Shift+Tab comes back to the last item, not the one it left.
+    stage.stage.press(SlintKey::Backtab);
+    assert_eq!(stage.stage.focused(), "titles/3");
 }

@@ -560,7 +560,7 @@ impl fmt::Debug for TitlesView {
 
 /// The titles of the last accepted list and the filters that asked for them.
 struct Listed {
-    ids: Vec<ItemId>,
+    ids: Rc<Vec<ItemId>>,
     show: ShowFilter,
     genre: Option<String>,
 }
@@ -598,6 +598,7 @@ pub struct TitlesPage {
     span: (usize, usize),
     visible_ids: Vec<ItemId>,
     shown: Vec<String>,
+    shown_ids: Option<Rc<Vec<ItemId>>>,
 }
 
 impl fmt::Debug for TitlesPage {
@@ -645,6 +646,7 @@ impl TitlesPage {
             span: (0, 0),
             visible_ids: Vec::new(),
             shown: Vec::new(),
+            shown_ids: None,
         };
         page.need_list();
         page.need_genres();
@@ -781,7 +783,7 @@ impl TitlesPage {
         };
         self.prune_cards(&data.ids);
         self.listed = Some(Listed {
-            ids: data.ids,
+            ids: Rc::new(data.ids),
             show: sent.show,
             genre: sent.query.genre,
         });
@@ -890,11 +892,7 @@ impl TitlesPage {
             "clear-filters" => Some(TitlesIntent::ClearFilters),
             "add-files" => Some(TitlesIntent::AddFiles),
             _ => {
-                let text = node.strip_prefix("titles/")?;
-                if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return None;
-                }
-                let index: usize = text.parse().ok()?;
+                let index = title_index(node)?;
                 let id = self.listed.as_ref()?.ids.get(index)?;
                 Some(TitlesIntent::Activate(*id))
             }
@@ -1006,8 +1004,19 @@ impl TitlesPage {
         if note.as_ref().is_some_and(|note| note.add_files) {
             entries.push(ADD_FILES_NODE.to_owned());
         }
-        let moved = moved_from(&self.shown, &entries, focused);
+        let new_ids = self
+            .listed
+            .as_ref()
+            .map_or(&[][..], |listed| listed.ids.as_slice());
+        let moved = match focused {
+            Some(name) if name.starts_with("titles/") => {
+                let old_ids = self.shown_ids.as_deref().map_or(&[][..], Vec::as_slice);
+                titles_moved(old_ids, new_ids, name)
+            }
+            _ => moved_from(&self.shown, &entries, focused),
+        };
         self.shown = entries;
+        self.shown_ids = self.listed.as_ref().map(|listed| Rc::clone(&listed.ids));
         let view = TitlesView {
             count,
             sort_label: sort,
@@ -1152,6 +1161,45 @@ fn unloaded_cell(index: usize) -> TitleCell {
         placeholder: None,
         description: String::new(),
     }
+}
+
+/// The index of a list item's node name, such as `"titles/12"`.
+fn title_index(node: &str) -> Option<usize> {
+    let text = node.strip_prefix("titles/")?;
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// Where the focus goes from one title of a list to the same title after the list changed: to where it is now, else to
+/// the next title that is still there, else to the one before, else to the sort button. `old` is the list that was
+/// displayed last and `new` the one about to be displayed.
+fn titles_moved(old: &[ItemId], new: &[ItemId], focused: &str) -> Moved {
+    let at = title_index(focused)?;
+    let item = *old.get(at)?;
+    if new.get(at) == Some(&item) {
+        return None;
+    }
+    if let Some(index) = new.iter().position(|id| *id == item) {
+        return Some((focused.to_owned(), format!("titles/{index}")));
+    }
+    let places: HashMap<ItemId, usize> = new
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (*id, index))
+        .collect();
+    // The focused title is gone, so it is not found among those from its place on.
+    let after = old[at..].iter().find_map(|id| places.get(id).copied());
+    let before = old[..at]
+        .iter()
+        .rev()
+        .find_map(|id| places.get(id).copied());
+    let target = match after.or(before) {
+        Some(index) => format!("titles/{index}"),
+        None => SORT_NODE.to_owned(),
+    };
+    (target != focused).then(|| (focused.to_owned(), target))
 }
 
 fn moved_from(old: &[String], new: &[String], focused: Option<&str>) -> Moved {

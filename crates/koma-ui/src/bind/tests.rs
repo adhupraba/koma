@@ -864,8 +864,28 @@ fn bulbs_say_their_value() {
         bulbs.accessible_role(),
         Some(AccessibleRole::ProgressIndicator)
     );
+    assert_eq!(bulbs.accessible_label().as_deref(), Some("Some bulbs"));
     assert_eq!(bulbs.accessible_value().as_deref(), Some("4"));
+    assert_eq!(bulbs.accessible_value_minimum(), Some(0.0));
     assert_eq!(bulbs.accessible_value_maximum(), Some(12.0));
+    // One progress indicator for the row, not one for each of its bulbs.
+    let indicators = ElementQuery::from_root(&stage.window)
+        .match_accessible_role(AccessibleRole::ProgressIndicator)
+        .find_all();
+    let labels: Vec<String> = indicators
+        .iter()
+        .filter_map(ElementHandle::accessible_label)
+        .map(|label| label.to_string())
+        .collect();
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.as_str() == "Some bulbs")
+            .count(),
+        1
+    );
+    assert!(labels.iter().any(|label| label == "Working"));
+    assert_eq!(indicators.len(), 2);
     // Twelve bulbs of 7 px and the gaps between them.
     let lit = ElementQuery::from_root(&stage.window)
         .match_id("Bulb::light")
