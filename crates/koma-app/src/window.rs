@@ -133,6 +133,11 @@ fn execute_actions(env: &Env, actions: Vec<Action>) {
                     }
                 });
             }
+            // The Films and Shows pages, the pictures and the raised jobs are not wired to the window yet.
+            Action::RenderTitles { .. }
+            | Action::Want { .. }
+            | Action::RaiseVisible(_)
+            | Action::ForgetPictures { .. } => {}
             Action::RenderLibrary => {
                 if let Some(window) = env.window.upgrade() {
                     let view = with_ui(|ui| ui.app.render_library(&ui.strings, None));
@@ -344,10 +349,10 @@ fn create_bridge(
         let env = env_cell.borrow().clone();
         if let Some(env) = env {
             let page_changed = matches!(event, Event::PageChanged);
-            run_step(&env, |app, bridge, now, _| {
+            run_step(&env, |app, bridge, now, strings| {
                 let mut out = Vec::new();
                 bridge.update(|shell, _| {
-                    out = app.on_event(event, shell, now);
+                    out = app.on_event(event, shell, now, strings);
                 });
                 out
             });
@@ -516,10 +521,11 @@ fn wire_restore(
         if let Some(answer) = answer {
             restore_qbridge.answer(answer);
         }
-        run_step(&restore_env, |app, bridge, now, _| {
+        run_step(&restore_env, |app, bridge, now, strings| {
             let mut out = Vec::new();
             bridge.update(|shell, _| {
-                out = app.on_event(Event::SheetClosed(RESTORE_SHEET.to_owned()), shell, now);
+                let closed = Event::SheetClosed(RESTORE_SHEET.to_owned());
+                out = app.on_event(closed, shell, now, strings);
             });
             out
         });

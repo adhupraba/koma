@@ -25,6 +25,8 @@ use crate::new_source::Refused;
 use crate::outbox::{Message, PickedFolder, Updates};
 use crate::store_thread::{Change, View};
 
+mod titles;
+
 const S1: SourceId = SourceId(1);
 const S2: SourceId = SourceId(2);
 const TIMINGS: Timings = Timings {
@@ -235,7 +237,8 @@ fn notice_waits_for_restore_sheet_and_open_settings_closes_it() {
         app.on_event(
             Event::SheetClosed(RESTORE_SHEET.to_owned()),
             &mut shell,
-            ms(20)
+            ms(20),
+            &strings()
         )
         .is_empty()
     );
@@ -287,6 +290,7 @@ fn notice_close_paths_all_record_notice_seen() {
         Event::SheetClosed(NOTICE_SHEET.to_owned()),
         &mut shell,
         ms(10),
+        &strings(),
     );
     assert!(matches!(
         actions.as_slice(),
@@ -309,7 +313,7 @@ fn notice_close_paths_all_record_notice_seen() {
     );
     let scope = shell.overlays().top_sheet().unwrap();
     let _ = shell.close_sheet(scope, ms(10));
-    let actions = app.on_event(Event::Back, &mut shell, ms(20));
+    let actions = app.on_event(Event::Back, &mut shell, ms(20), &strings());
     assert!(matches!(
         actions.as_slice(),
         [Action::Change(Change::NoticeSeen)]
@@ -347,10 +351,13 @@ fn add_files_flow_handles_pick_cancel_invalid_and_submit() {
     let mut shell = shell();
     let texts = strings();
 
-    let actions = app.on_event(Event::AddFiles, &mut shell, ms(0));
+    let actions = app.on_event(Event::AddFiles, &mut shell, ms(0), &strings());
     assert!(matches!(actions.as_slice(), [Action::RenderAddFiles]));
     // Already open: no duplicate render.
-    assert!(app.on_event(Event::AddFiles, &mut shell, ms(5)).is_empty());
+    assert!(
+        app.on_event(Event::AddFiles, &mut shell, ms(5), &strings())
+            .is_empty()
+    );
 
     let actions = app.on_add_files_choose(&texts);
     assert!(matches!(
@@ -402,14 +409,15 @@ fn add_files_flow_handles_pick_cancel_invalid_and_submit() {
     ));
 
     // Cancel closes the sheet; external close resets it.
-    let _ = app.on_event(Event::AddFiles, &mut shell, ms(50));
+    let _ = app.on_event(Event::AddFiles, &mut shell, ms(50), &strings());
     assert!(app.on_add_files_acted(0, &mut shell, ms(60)).is_empty());
-    let _ = app.on_event(Event::AddFiles, &mut shell, ms(70));
+    let _ = app.on_event(Event::AddFiles, &mut shell, ms(70), &strings());
     assert!(
         app.on_event(
             Event::SheetClosed(ADD_FILES_SHEET.to_owned()),
             &mut shell,
-            ms(80)
+            ms(80),
+            &strings()
         )
         .is_empty()
     );
@@ -422,14 +430,14 @@ fn files_and_folder_seeding_relist_and_covered_tick() {
     let texts = strings();
 
     shell.open_tab(Tab::Files, ms(0));
-    let actions = app.on_event(Event::PageChanged, &mut shell, ms(0));
+    let actions = app.on_event(Event::PageChanged, &mut shell, ms(0), &strings());
     assert!(matches!(
         actions.as_slice(),
         [Action::Show(View::Files, 1), Action::RenderFiles(_)]
     ));
     let files_scope = shell.pages().unwrap().current();
     assert!(
-        app.on_event(Event::PageChanged, &mut shell, ms(1))
+        app.on_event(Event::PageChanged, &mut shell, ms(1), &strings())
             .is_empty()
     );
 
@@ -503,7 +511,7 @@ fn files_and_folder_seeding_relist_and_covered_tick() {
 
 fn open_connected_folder(app: &mut AppState, shell: &mut Shell, texts: &Strings) -> Scope {
     shell.open_tab(Tab::Files, ms(0));
-    let _ = app.on_event(Event::PageChanged, shell, ms(0));
+    let _ = app.on_event(Event::PageChanged, shell, ms(0), &strings());
     let files_scope = shell.pages().unwrap().current();
     let fav = VPath::new(S1, "Action").unwrap();
     let _ = app.on_updates(
@@ -641,7 +649,7 @@ fn staying_connected_or_away_does_not_relist() {
     let texts = strings();
 
     shell.open_tab(Tab::Files, ms(0));
-    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0), &strings());
     let files_scope = shell.pages().unwrap().current();
     let _ = app.on_updates(
         Updates {
@@ -685,7 +693,7 @@ fn settings_event_and_files_re_show_active() {
     let texts = strings();
 
     shell.open_tab(Tab::Files, ms(0));
-    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0), &strings());
     let actions = app.on_updates(
         Updates {
             library_changed: true,
@@ -697,7 +705,7 @@ fn settings_event_and_files_re_show_active() {
     );
     assert!(matches!(actions.as_slice(), [Action::Show(View::Files, 1)]));
 
-    let actions = app.on_event(Event::Settings, &mut shell, ms(20));
+    let actions = app.on_event(Event::Settings, &mut shell, ms(20), &strings());
     assert!(matches!(
         actions.as_slice(),
         [Action::Show(View::Settings, 2), Action::RenderSettings]
@@ -715,7 +723,7 @@ fn files_add_remove_and_favourite_navigation() {
     let texts = strings();
 
     shell.open_tab(Tab::Files, ms(0));
-    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0), &strings());
     let files_scope = shell.pages().unwrap().current();
     let docs = VPath::new(S2, "Docs").unwrap();
     let _ = app.on_updates(
@@ -760,7 +768,8 @@ fn files_add_remove_and_favourite_navigation() {
         app.on_event(
             Event::SheetClosed(CONFIRM_SHEET.to_owned()),
             &mut shell,
-            ms(40)
+            ms(40),
+            &strings()
         )
         .is_empty()
     );
@@ -776,7 +785,7 @@ fn files_add_remove_and_favourite_navigation() {
     ));
     assert_eq!(shell.pages().unwrap().current(), files_scope);
     shell.advance(ms(500));
-    let _ = app.on_event(Event::PageChanged, &mut shell, ms(500));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(500), &strings());
     assert!(app.folder_page_mut(folder_scope).is_none());
 
     // Open favourite folder directly from Files.
@@ -798,7 +807,7 @@ fn scan_done_fallback_and_returning_to_folder_page() {
     let texts = strings();
 
     shell.open_tab(Tab::Files, ms(0));
-    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0), &strings());
     let files_scope = shell.pages().unwrap().current();
 
     let _ = app.on_updates(
@@ -840,7 +849,7 @@ fn scan_done_fallback_and_returning_to_folder_page() {
     let folder_scope = shell.pages().unwrap().current();
     assert_ne!(folder_scope, files_scope);
     shell.open_page(Route::Library, ms(20));
-    let _ = app.on_event(Event::PageChanged, &mut shell, ms(20));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(20), &strings());
     // Covered Files tab must not re-render on updates (catches active_scope_of && -> ||).
     let covered = app.on_updates(
         Updates {
@@ -854,7 +863,7 @@ fn scan_done_fallback_and_returning_to_folder_page() {
     assert!(!covered.iter().any(|a| matches!(a, Action::RenderFiles(_))));
     assert!(app.folder_page_mut(folder_scope).is_some());
     shell.pop_page(ms(25));
-    let actions = app.on_event(Event::PageChanged, &mut shell, ms(25));
+    let actions = app.on_event(Event::PageChanged, &mut shell, ms(25), &strings());
     assert!(matches!(
         actions.as_slice(),
         [
@@ -870,7 +879,7 @@ fn library_page_and_all_message_variants() {
     let mut shell = shell();
     let texts = strings();
 
-    let actions = app.on_event(Event::Library, &mut shell, ms(10));
+    let actions = app.on_event(Event::Library, &mut shell, ms(10), &strings());
     assert!(matches!(
         actions.as_slice(),
         [Action::Show(View::Library, 1), Action::RenderLibrary]
@@ -948,7 +957,7 @@ fn check_toasts(cases: Vec<(Message, &str, bool)>) {
     let mut shell = shell();
     let texts = strings();
 
-    let _ = app.on_event(Event::Library, &mut shell, ms(10));
+    let _ = app.on_event(Event::Library, &mut shell, ms(10), &strings());
     let _ = app.on_updates(
         Updates {
             files: Some(files_data(1, &[(S1, "NAS")], &[])),
@@ -1083,7 +1092,7 @@ fn edge_branches_and_bare_shell_paths() {
     let mut app = AppState::new(true);
     let mut bare = Shell::new(TIMINGS, PAGE_TIMINGS);
     assert!(
-        app.on_event(Event::PageChanged, &mut bare, ms(0))
+        app.on_event(Event::PageChanged, &mut bare, ms(0), &strings())
             .is_empty()
     );
     assert!(app.on_notice_acted(0, &mut bare, ms(1)).is_empty());
@@ -1099,14 +1108,14 @@ fn edge_branches_and_bare_shell_paths() {
     );
     let _ = app.on_files_chosen(Scope(0), "sources/0", &mut bare, ms(3), &texts);
     assert!(
-        app.on_event(Event::PageChanged, &mut bare, ms(4))
+        app.on_event(Event::PageChanged, &mut bare, ms(4), &strings())
             .is_empty()
     );
     // Confirm RemoveSource on bare shell covers top_folder_of's None guard.
     let mut app2 = AppState::new(true);
     let mut open = shell();
     open.open_tab(Tab::Files, ms(0));
-    let _ = app2.on_event(Event::PageChanged, &mut open, ms(0));
+    let _ = app2.on_event(Event::PageChanged, &mut open, ms(0), &strings());
     let fscope = open.pages().unwrap().current();
     let _ = app2.on_updates(
         Updates {
@@ -1135,7 +1144,7 @@ fn folder_files_update_stale_state_timeout_and_bad_route() {
     // Folder page receiving updated files + stale state + Away try-again timeout toast.
     let mut app3 = AppState::new(true);
     let mut sh = shell();
-    let _ = app3.on_event(Event::PageChanged, &mut sh, ms(0));
+    let _ = app3.on_event(Event::PageChanged, &mut sh, ms(0), &strings());
     assert!(
         app3.on_updates(
             Updates {
@@ -1149,7 +1158,7 @@ fn folder_files_update_stale_state_timeout_and_bad_route() {
         .is_empty()
     );
     sh.open_tab(Tab::Files, ms(5));
-    let _ = app3.on_event(Event::PageChanged, &mut sh, ms(5));
+    let _ = app3.on_event(Event::PageChanged, &mut sh, ms(5), &strings());
     let fscope = sh.pages().unwrap().current();
     let _ = app3.on_updates(
         Updates {
@@ -1190,7 +1199,7 @@ fn folder_files_update_stale_state_timeout_and_bad_route() {
     // Malformed Route::Folder key returns early cleanly, and library_changed on it skips Show.
     sh.open_page(Route::Folder("bad".to_owned()), ms(3100));
     assert!(
-        app3.on_event(Event::PageChanged, &mut sh, ms(3100))
+        app3.on_event(Event::PageChanged, &mut sh, ms(3100), &strings())
             .is_empty()
     );
     assert!(
@@ -1228,7 +1237,7 @@ fn remaining_branch_coverage_guards() {
         &texts,
     );
     sh.open_page(Route::Folder("1".to_owned()), ms(5));
-    let _ = app.on_event(Event::PageChanged, &mut sh, ms(5));
+    let _ = app.on_event(Event::PageChanged, &mut sh, ms(5), &strings());
     let folder_scope = sh.pages().unwrap().current();
     let _ = app.on_updates(
         Updates {
@@ -1299,7 +1308,7 @@ fn remaining_branch_coverage_guards() {
     );
     let _ = app.on_confirm_acted(0, &mut sh, ms(17));
     sh.open_page(Route::Library, ms(20));
-    let _ = app.on_event(Event::PageChanged, &mut sh, ms(20));
+    let _ = app.on_event(Event::PageChanged, &mut sh, ms(20), &strings());
     let _ = app.on_library_chosen("library-refresh", &mut sh, ms(21), &texts);
     assert!(
         app.on_library_chosen("library-refresh", &mut sh, ms(22), &texts)
@@ -1313,7 +1322,7 @@ fn confirm_remove_on_bare_shell_skips_pop() {
     let mut app = AppState::new(true);
     let mut open = shell();
     open.open_tab(Tab::Files, ms(0));
-    let _ = app.on_event(Event::PageChanged, &mut open, ms(0));
+    let _ = app.on_event(Event::PageChanged, &mut open, ms(0), &strings());
     let fscope = open.pages().unwrap().current();
     let _ = app.on_updates(
         Updates {
@@ -1350,27 +1359,34 @@ fn sheet_closed_arms_and_top_folder_guard_kill_mutants() {
 
     // Closing an unseen/missing NOTICE_SHEET must not emit NoticeSeen (guard -> true).
     assert!(
-        app.on_event(Event::SheetClosed(NOTICE_SHEET.to_owned()), &mut sh, ms(0))
-            .is_empty()
+        app.on_event(
+            Event::SheetClosed(NOTICE_SHEET.to_owned()),
+            &mut sh,
+            ms(0),
+            &strings()
+        )
+        .is_empty()
     );
 
     // Event::SheetClosed(ADD_FILES_SHEET) clears open/picking state even if overlay stays open.
-    let _ = app.on_event(Event::AddFiles, &mut sh, ms(1));
+    let _ = app.on_event(Event::AddFiles, &mut sh, ms(1), &strings());
     let _ = app.on_add_files_choose(&texts);
     assert!(app.on_add_files_choose(&texts).is_empty());
     let _ = app.on_event(
         Event::SheetClosed(ADD_FILES_SHEET.to_owned()),
         &mut sh,
         ms(2),
+        &strings(),
     );
     assert!(matches!(
-        app.on_event(Event::AddFiles, &mut sh, ms(3)).as_slice(),
+        app.on_event(Event::AddFiles, &mut sh, ms(3), &strings())
+            .as_slice(),
         [Action::RenderAddFiles]
     ));
 
     // Event::SheetClosed(CONFIRM_SHEET) clears confirm state even while overlay stays open.
     sh.open_tab(Tab::Files, ms(5));
-    let _ = app.on_event(Event::PageChanged, &mut sh, ms(5));
+    let _ = app.on_event(Event::PageChanged, &mut sh, ms(5), &strings());
     let files_scope = sh.pages().unwrap().current();
     let _ = app.on_updates(
         Updates {
@@ -1397,6 +1413,7 @@ fn sheet_closed_arms_and_top_folder_guard_kill_mutants() {
         Event::SheetClosed(CONFIRM_SHEET.to_owned()),
         &mut sh,
         ms(21),
+        &strings(),
     );
     assert!(matches!(
         app.on_files_chosen(folder_scope, "remove", &mut sh, ms(22), &texts)
@@ -1405,7 +1422,7 @@ fn sheet_closed_arms_and_top_folder_guard_kill_mutants() {
     ));
     // Push S2 folder on top, then confirm removing S1: S2 must stay on top (top_folder_of).
     sh.open_page(Route::Folder(folder_route(S2, None)), ms(25));
-    let _ = app.on_event(Event::PageChanged, &mut sh, ms(25));
+    let _ = app.on_event(Event::PageChanged, &mut sh, ms(25), &strings());
     let top_before = sh.pages().unwrap().current();
     let _ = app.on_confirm_acted(1, &mut sh, ms(30));
     assert_eq!(sh.pages().unwrap().current(), top_before);
@@ -1447,10 +1464,10 @@ fn a_folder_answer_goes_to_its_page_and_the_grid_says_which_cards_to_draw() {
     let mut shell = shell();
     let texts = strings();
     shell.open_tab(Tab::Files, ms(0));
-    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0), &strings());
     let mut open = |app: &mut AppState, source, now| {
         shell.open_page(Route::Folder(folder_route(source, None)), ms(now));
-        let _ = app.on_event(Event::PageChanged, &mut shell, ms(now));
+        let _ = app.on_event(Event::PageChanged, &mut shell, ms(now), &strings());
         shell.pages().unwrap().current()
     };
     // Visits 2 and 3; the lower page is covered by the upper.
@@ -1466,7 +1483,14 @@ fn a_folder_answer_goes_to_its_page_and_the_grid_says_which_cards_to_draw() {
     };
     assert!(answer(&mut app, 99).is_empty());
     let actions = answer(&mut app, 2);
-    assert!(matches!(actions.as_slice(), [Action::RenderFolder(scope)] if *scope == lower));
+    assert!(matches!(
+        actions.as_slice(),
+        [
+            Action::RenderFolder(scope),
+            Action::Want { scope: wanted, requests },
+            Action::RaiseVisible(ids),
+        ] if *scope == lower && *wanted == lower && requests.is_empty() && ids.is_empty()
+    ));
     let shown = |app: &mut AppState, scope| {
         let page = app.folder_page_mut(scope).unwrap();
         let view = page.show(&texts, None).0;
@@ -1476,7 +1500,14 @@ fn a_folder_answer_goes_to_its_page_and_the_grid_says_which_cards_to_draw() {
     assert_eq!(shown(&mut app, upper), (0, 0));
 
     let actions = app.on_folder_titles_visible(lower, 1, 2);
-    assert!(matches!(actions.as_slice(), [Action::RenderFolder(scope)] if *scope == lower));
+    assert!(matches!(
+        actions.as_slice(),
+        [
+            Action::RenderFolder(scope),
+            Action::Want { scope: wanted, requests },
+            Action::RaiseVisible(ids),
+        ] if *scope == lower && *wanted == lower && requests.is_empty() && *ids == [ItemId(3)]
+    ));
     assert_eq!(shown(&mut app, lower), (2, 1));
     assert_eq!(
         app.folder_page_mut(lower).unwrap().visible_titles(),

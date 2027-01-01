@@ -10,7 +10,7 @@ use koma_core::{ItemId, SourceId, SourceState, SourcesNow, VPath};
 use koma_library::watch::ListWish;
 use koma_ui::add_files::{ADD_FILES_SHEET, AddFiles, AddFilesAction, AddFilesView};
 use koma_ui::confirm::{CONFIRM_SHEET, Confirm, ConfirmKind, ConfirmPrompt};
-use koma_ui::data::{FilesData, ScanSummary};
+use koma_ui::data::{FilesData, FolderData, PictureRequest, ScanSummary};
 use koma_ui::files::{FilesIntent, FilesPage, FolderPage};
 use koma_ui::focus::Scope;
 use koma_ui::library::{LibraryIntent, LibraryPage, LibraryView, ScanAction, format_scan_done};
@@ -20,10 +20,14 @@ use koma_ui::notice::{NOTICE_SHEET, Notice, NoticeClosed};
 use koma_ui::settings::{SettingsIntent, SettingsPage, SettingsView};
 use koma_ui::shell::{Event, Shell};
 use koma_ui::strings::Strings;
+use koma_ui::titles::TitleKind;
 
+use self::titles::TitlesSlot;
 use crate::new_source::Refused;
 use crate::outbox::{Message, PickedFolder, Updates};
 use crate::store_thread::{Change, View};
+
+mod titles;
 
 /// Minimum interval between library-change re-reads of the active view (Task 23).
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -98,6 +102,29 @@ pub enum Action {
     RenderFiles(Scope),
     /// Re-render the Folder page for `scope`.
     RenderFolder(Scope),
+    /// Re-render the Films or Shows page of `scope`.
+    RenderTitles {
+        /// The page's scope.
+        scope: Scope,
+        /// Which of the two pages it is.
+        kind: TitleKind,
+    },
+    /// Tell the artwork service which pictures the page `scope` wants now; none forgets the page.
+    Want {
+        /// The page's scope.
+        scope: Scope,
+        /// The pictures of its cards near the visible part.
+        requests: Vec<PictureRequest>,
+    },
+    /// Ask `koma-jobs` to raise the jobs of these titles, which are on screen, in place of those named before.
+    RaiseVisible(Vec<ItemId>),
+    /// Drop the pictures of a page that is gone: first from its models, then from the artwork service.
+    ForgetPictures {
+        /// The page's scope.
+        scope: Scope,
+        /// The Films or Shows page to clear; `None` for a folder page.
+        titles: Option<TitleKind>,
+    },
     /// Re-render the Library page.
     RenderLibrary,
     /// Re-render the Settings page.
@@ -134,6 +161,22 @@ impl fmt::Debug for Action {
         match self {
             Self::RenderFiles(scope) => f.debug_tuple("RenderFiles").field(scope).finish(),
             Self::RenderFolder(scope) => f.debug_tuple("RenderFolder").field(scope).finish(),
+            Self::RenderTitles { scope, kind } => f
+                .debug_struct("RenderTitles")
+                .field("scope", scope)
+                .field("kind", kind)
+                .finish(),
+            Self::Want { scope, requests } => f
+                .debug_struct("Want")
+                .field("scope", scope)
+                .field("requests", &requests.len())
+                .finish(),
+            Self::RaiseVisible(items) => f.debug_tuple("RaiseVisible").field(&items.len()).finish(),
+            Self::ForgetPictures { scope, titles } => f
+                .debug_struct("ForgetPictures")
+                .field("scope", scope)
+                .field("titles", titles)
+                .finish(),
             Self::RenderLibrary => f.write_str("RenderLibrary"),
             Self::RenderSettings => f.write_str("RenderSettings"),
             Self::RenderAddFiles => f.write_str("RenderAddFiles"),
@@ -169,6 +212,11 @@ pub struct AppState {
     files: FilesPage,
     files_visit: u64,
     folders: BTreeMap<i32, FolderSlot>,
+    films: TitlesSlot,
+    shows: TitlesSlot,
+    /// The sort menu that was opened last and the page it belongs to. It is never cleared: the scope of a menu is not
+    /// used again, so that a closed one matches nothing.
+    sort_menu: Option<(Scope, TitleKind)>,
     library: LibraryPage,
     library_visit: u64,
     has_library_data: bool,
@@ -191,6 +239,9 @@ impl AppState {
             files: FilesPage::new(0),
             files_visit: 0,
             folders: BTreeMap::new(),
+            films: TitlesSlot::new(TitleKind::Film),
+            shows: TitlesSlot::new(TitleKind::Show),
+            sort_menu: None,
             library: LibraryPage::new(0),
             library_visit: 0,
             has_library_data: false,
@@ -241,7 +292,13 @@ impl AppState {
     }
 
     /// Handles an event emitted by [`Shell`].
-    pub fn on_event(&mut self, event: Event, shell: &mut Shell, now: Duration) -> Vec<Action> {
+    pub fn on_event(
+        &mut self,
+        event: Event,
+        shell: &mut Shell,
+        now: Duration,
+        strings: &Strings,
+    ) -> Vec<Action> {
         let mut out = Vec::new();
         self.poll_sheets(shell, now, &mut out);
         match event {
@@ -265,7 +322,10 @@ impl AppState {
                 shell.open_page(Route::Settings, now);
                 self.sync_active_page(shell, now, &mut out);
             }
-            Event::PageChanged => self.sync_active_page(shell, now, &mut out),
+            Event::PageChanged | Event::PageGone => self.sync_active_page(shell, now, &mut out),
+            Event::Chosen { menu, token } => {
+                self.sort_chosen(menu, token, shell, strings, &mut out);
+            }
             _ => {}
         }
         out
@@ -336,16 +396,15 @@ impl AppState {
             }
             self.last_files = Some(files);
         }
-        // A visit is one page's alone. Its answer holds every card of the folder, so it is moved there, not copied.
-        if let Some(folder) = updates.folder
-            && let Some((&scope, slot)) = self
-                .folders
-                .iter_mut()
-                .find(|(_, slot)| slot.visit == folder.visit)
-            && slot.page.data(folder)
-        {
-            out.push(Action::RenderFolder(Scope(scope)));
-        }
+        self.titles_data(
+            updates.titles_list,
+            updates.titles_genres,
+            updates.titles_cards,
+            shell,
+            strings,
+            &mut out,
+        );
+        self.folder_data(updates.folder, &mut out);
         if let Some(listing) = updates.listing {
             for (&scope, slot) in &mut self.folders {
                 if slot.page.listing(listing.clone()) {
@@ -378,6 +437,19 @@ impl AppState {
             self.handle_message(message, shell, now, strings, &mut out);
         }
         out
+    }
+
+    /// A visit is one page's alone. Its answer holds every card of the folder, so it is moved there, not copied.
+    fn folder_data(&mut self, folder: Option<FolderData>, out: &mut Vec<Action>) {
+        if let Some(folder) = folder
+            && let Some((&scope, slot)) = self
+                .folders
+                .iter_mut()
+                .find(|(_, slot)| slot.visit == folder.visit)
+            && slot.page.data(folder)
+        {
+            folder_changed(Scope(scope), &slot.page, out);
+        }
     }
 
     /// Handles an activated element on the Files page or a Folder page.
@@ -448,7 +520,9 @@ impl AppState {
             return Vec::new();
         };
         slot.page.titles_visible(first, end);
-        vec![Action::RenderFolder(scope)]
+        let mut out = Vec::new();
+        folder_changed(scope, &slot.page, &mut out);
+        out
     }
 
     /// Handles an activated element on the Library page.
@@ -649,8 +723,8 @@ impl AppState {
             return;
         };
         let views = pages.views();
-        self.folders
-            .retain(|scope, _| views.iter().any(|view| view.scope.0 == *scope));
+        // Before the early return: a page that left goes while another one stays active.
+        self.forget_gone_pages(&views, out);
         let current = pages.current();
         if self.active_page == Some(current) {
             return;
@@ -662,6 +736,8 @@ impl AppState {
                 continue;
             }
             match view.route {
+                Route::Tab(Tab::Films) => self.open_titles(TitleKind::Film, current, visit, out),
+                Route::Tab(Tab::Shows) => self.open_titles(TitleKind::Show, current, visit, out),
                 Route::Tab(Tab::Files) => {
                     self.files_visit = visit;
                     self.files.visit(visit);
@@ -713,7 +789,7 @@ impl AppState {
         }
     }
 
-    fn re_show_active(&self, shell: &Shell, out: &mut Vec<Action>) {
+    fn re_show_active(&mut self, shell: &Shell, out: &mut Vec<Action>) {
         let Some(pages) = shell.pages() else {
             return;
         };
@@ -723,6 +799,8 @@ impl AppState {
                 continue;
             }
             match view.route {
+                Route::Tab(Tab::Films) => self.refresh_titles(TitleKind::Film, out),
+                Route::Tab(Tab::Shows) => self.refresh_titles(TitleKind::Show, out),
                 Route::Tab(Tab::Files) => out.push(Action::Show(View::Files, self.files_visit)),
                 Route::Folder(_) => {
                     if let Some(slot) = self.folders.get(&current.0) {
@@ -827,6 +905,16 @@ impl AppState {
             Refused::NotReadable => strings.text("toast-folder-not-readable"),
         }
     }
+}
+
+/// What follows when the films and shows of a folder page, or those of them near the visible part, have changed.
+fn folder_changed(scope: Scope, page: &FolderPage, out: &mut Vec<Action>) {
+    out.push(Action::RenderFolder(scope));
+    out.push(Action::Want {
+        scope,
+        requests: page.wanted_titles(),
+    });
+    out.push(Action::RaiseVisible(page.visible_titles()));
 }
 
 fn active_scope_of(shell: &Shell, route: &Route) -> Option<Scope> {
