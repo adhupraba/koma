@@ -71,7 +71,7 @@ Build order (each step is a tested crate before integration):
     delegation of 2026-12-28).
     **Status (2027-01-02):** 8a, 8b-1 and 8b-2 are merged (#189, #194, #195). The ninth, `cargo xtask perf` and the first
     measurement with real cards ([plan](superpowers/plans/2027-01-01-phase1-step11-9-perf.md)), is built: the 2 ms budget
-    and zero missed vsyncs are missed on the Radeon 780M, no further above than the gallery was
+    and zero missed vsyncs are missed on the Radeon 780M; the app is at most 0.32 ms above the gallery
     ([results](testing/performance.md#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01)); the tenth follows.
 
 Applies from the first crate: input limits and fuzz targets for each parser ([ADR-0026](adr/0026-security-model.md)),

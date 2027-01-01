@@ -153,7 +153,7 @@ Open owner rows of the [verify register](verify-register.md):
 ## Deferred findings
 Step 11, pull request 9 (`feat/perf-step11-9`, 2027-01-02):
 - The budgets of the interface's thread (2 ms at p99) and of zero missed vsyncs are missed with real cards ([results](testing/performance.md#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01)); pull request 22 judges them.
-- One frame of `grid-arrow`, at the same place in all three runs, takes 13 to 18 ms of processor time, and one frame of one run spent 11.3 ms in the picture hook. Neither cause was looked for.
+- One frame of `grid-arrow`, at the same place in all three runs, takes 13 to 18 ms of processor time; in run 2, 11.3 ms of that was in the picture hook. The cause was not looked for.
 - The first frame of the sort menu takes 6.6 to 7.6 ms of processor time, that of the sheet 5.2 to 10.3 ms.
 - The RTX 4060 was not measured: its driver did not load (see [Waiting on the owner](#waiting-on-the-owner)).
 - `perf` measures on Wayland only and `cargo xtask perf` runs on Linux only (V-26).

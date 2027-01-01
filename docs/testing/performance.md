@@ -1443,11 +1443,12 @@ frames** are intervals over 1.5 times the scene's own median, so a scene that is
   (156.0), the largest resident size read at the ends of the scenes, not a peak during one.
 - **Pictures** (V-125): p99 0.12 to 0.25 ms in the four scenes that load posters (`grid-wheel`, `list-wheel`,
   `grid-arrow`, `grid-bar`), under the 0.5 ms; over only the frames with picture work, p99 was 0.17 to 0.37 ms. A frame
-  held a few posters, far fewer than the 16 that V-125 allows, and one frame of one run took 11.3 ms in the hook (cause
-  not looked for). `tabs`, `sort-menu` and `add-sheet` loaded no picture (film and show *n* share a poster), so their
+  held a few posters, far fewer than the 16 that V-125 allows. One frame of one run took 11.3 ms in the hook: the long
+  `grid-arrow` frame below, in run 2 (cause not looked for). `tabs`, `sort-menu` and `add-sheet` loaded no picture (film and show *n* share a poster), so their
   0.01 ms says nothing about the budget.
 - **One long frame** in `grid-arrow`, at the same place in all three runs (frame 258), took 13.4 to 17.8 ms of processor
-  time. The cause was not looked for.
+  time. In run 2, 11.3 ms of it was in the picture hook; in runs 1 and 3 the time went outside drawing and the hook. The
+  cause was not looked for.
 - **The first frame of a menu or sheet:** 6.6 to 7.6 ms of processor time for the sort menu and 5.2 to 10.3 ms for the
   sheet (drawing took up to 16 ms of wall time).
 - **The wheel's distance** comes from the time (3 px per ms), so a slower build scrolls as far.
