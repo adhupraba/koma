@@ -317,6 +317,17 @@ fn a_page_covered_at_once_keeps_its_focus() {
     cover_a_page_and_uncover_it(true);
 }
 
+// A report of the player can arrive while the app is closing.
+#[test]
+fn the_player_can_be_shown_after_the_window_is_gone() {
+    let Screen { stage, .. } = Screen::open();
+    let bridge = stage.bridge.clone();
+    stage.window.hide().unwrap();
+    drop(stage);
+    bridge.show_player(Some(&view()));
+    bridge.show_video(Some(picture()));
+}
+
 #[test]
 fn a_moved_pointer_and_other_keys_wake_the_player() {
     let screen = Screen::open();
