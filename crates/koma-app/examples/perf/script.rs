@@ -24,6 +24,8 @@ use crate::seed::TITLES;
 const SCENE: Duration = Duration::from_secs(4);
 const IDLE: Duration = Duration::from_secs(5);
 const REST: Duration = Duration::from_secs(1);
+/// Set to measure in a full-screen window, on the screen and in the mode that it has.
+const FULL_SCREEN: &str = "KOMA_PERF_FULLSCREEN";
 /// Between two turns of the wheel or moves of the pointer: every refresh of a display up to 240 Hz has something new.
 const TURN: Duration = Duration::from_millis(2);
 /// The wheel's speed in logical px a millisecond, a quarter of the gallery's step every 8 ms. The distance comes from the
@@ -46,6 +48,9 @@ pub fn observer(record: &Rc<Record>, data: PathBuf) -> Observer {
             let adapter = device.adapter_info();
             let gpu = format!("{} ({:?})", adapter.name, adapter.backend);
             ready.window(window, gpu.replace('\t', " "));
+            if std::env::var_os(FULL_SCREEN).is_some() {
+                window.window().set_fullscreen(true);
+            }
             #[cfg(target_os = "linux")]
             watch_presentations(window, &ready);
             play(window, &ready, data, started);
@@ -99,6 +104,11 @@ async fn scenes(
 ) -> anyhow::Result<()> {
     load(window, &|| record.quiet()).await?;
     unchanged(data, started)?;
+    // A request that was not followed would give a table of the normal window.
+    ensure!(
+        std::env::var_os(FULL_SCREEN).is_none() || window.window().is_fullscreen(),
+        "the window is not full screen"
+    );
 
     let films = tab(window, TabName::Films, PageKind::Films).await?;
     let titles = TitlesBridge::get(window);

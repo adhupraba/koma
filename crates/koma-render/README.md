@@ -178,7 +178,10 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   met on an idle Radeon 780M (posters, list rows and a 1920 x 1080 backdrop, 0.37 to 0.42 ms), not with 4K copies in the
   same frame and not on an RTX 4060. Real frames of the program took 0.17 to 0.37 ms at p99 on the 780M (2027-01-01,
   [performance](../../docs/testing/performance.md#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01)), with
-  far fewer pictures than a full frame. Open until full frames and an NVIDIA card are measured (V-125).
+  far fewer pictures than a full frame. On 2027-01-02 they took 0.14 to 0.51 ms by run on the 780M, and on an RTX 4060
+  0.13 to 3.31 ms, over 0.5 ms in 6 of 45 scene runs through one or two frames each
+  ([performance](../../docs/testing/performance.md#step-11-after-pull-request-9b-the-built-in-panel-windowed-and-full-screen-2027-01-02)).
+  Open until full frames and backdrops are measured in the program (V-125).
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
   high: matrix BT.2020 with BT.2020 primaries, else BT.709 in high definition and BT.601 below it; primaries BT.709 in high
   definition, else BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; transfer BT.1886; range

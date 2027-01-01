@@ -46,8 +46,8 @@ Slint:
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
   `CheckBox`, `Slider`, `Field`, `Select`, `Card` (a picture with two lines, all of it one
   button; the ring goes around the picture, `lifts` is for posters, and children lie on the picture), `PosterCard`
-  (168 × 252 poster, title, line and a 12-bulb progress row in the grid gap, with the corner bulb for unwatched and
-  the focus ring around the artwork only), `TitleListRow` and its local `TitleListState` enum (`loading`, `unwatched`,
+  (168 × 252 poster, title, line and a 12-bulb progress row in the grid gap, created only when a bulb is lit, with
+  the corner bulb for unwatched and the focus ring around the artwork only), `TitleListRow` and its local `TitleListState` enum (`loading`, `unwatched`,
   `inProgress`, `watched`; 48 × 72 poster, title, genres, year, length, score, status and a ring around the whole row),
   `LinkButton` (accent text button, e.g. Clear filters), `SortButton` (combobox pill showing the sort and filters),
   `Artwork`, `Bulb`, `Bulbs` (`described` hides the progress role when a card or row speaks it), `Spinner`, `Glass`,
