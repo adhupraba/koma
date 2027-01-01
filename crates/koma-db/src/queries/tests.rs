@@ -3240,6 +3240,26 @@ fn file_at_tells_sources_apart() {
 }
 
 #[test]
+fn file_at_reports_a_table_that_cannot_be_read() {
+    let library = Library::new();
+    library.file("a.mkv");
+    library
+        .databases
+        .library
+        .lock()
+        .execute_batch("ALTER TABLE files RENAME COLUMN size TO bytes;")
+        .unwrap();
+    let found = library.databases.file_at(&library.path("a.mkv"));
+    assert!(matches!(
+        found,
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn items_of_file_gives_both_episodes() {
     let library = Library::new();
     let (show, episodes) = library.show("Signal", &[(Some(1), 1)], 1);
