@@ -2008,7 +2008,11 @@ fn only_cards_in_progress_create_bulbs() {
         .collect();
     stage.put_cards(&request, cards);
     stage.show();
-    assert_eq!(created_bulbs(&stage), 12, "one row, for the card in progress");
+    assert_eq!(
+        created_bulbs(&stage),
+        12,
+        "one row, for the card in progress"
+    );
     let lit: Vec<bool> = stage
         .stage
         .find("Film 2")
