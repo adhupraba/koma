@@ -42,8 +42,13 @@ pub fn render(title: &str, runs: &[Sample]) -> String {
         // One run without presentation times leaves nothing to compare.
         let missed: Option<Vec<u64>> = stats.iter().map(|stats| stats.missed).collect();
         let frames = (scene.name == IDLE).then_some(IDLE_FRAMES);
+        let frames = cell(&of(|stats| stats.frames), frames, count);
+        // A scene that no run drew has no times to show.
+        if stats.iter().all(|stats| stats.frames == 0) {
+            let _ = writeln!(text, "| {} | {frames} | – | – | – | – | – |", scene.name);
+            continue;
+        }
         let cells = [
-            cell(&of(|stats| stats.frames), frames, count),
             cell(&of(|stats| stats.thread_p50_us), None, milliseconds),
             cell(
                 &of(|stats| stats.thread_p99_us),
@@ -58,7 +63,12 @@ pub fn render(title: &str, runs: &[Sample]) -> String {
             cell(&missed.unwrap_or_default(), Some(MISSED_VSYNCS), count),
             cell(&of(|stats| stats.late), None, count),
         ];
-        let _ = writeln!(text, "| {} | {} |", scene.name, cells.join(" | "));
+        let _ = writeln!(
+            text,
+            "| {} | {frames} | {} |",
+            scene.name,
+            cells.join(" | ")
+        );
     }
     let memory: Vec<u64> = runs.iter().map(|run| run.memory_kib).collect();
     let memory = cell(&memory, Some(MEMORY_KIB), megabytes);
@@ -152,6 +162,8 @@ GPU: Test GPU. Window: 1440 × 900 pixels at scale 1.33. Each value is the media
 | grid-wheel | 3 (4) | 2.01 (2.40) | **2.01** (2.40) | 0.50 (0.60) | **1** (2) | 0 (0) |
 | list-wheel | 2 (2) | 1.20 (1.21) | 2.00 (2.00) | **0.51** (0.51) | 0 (0) | 0 (0) |
 | tabs | 2 (2) | 0.00 (0.00) | 0.00 (0.00) | 0.00 (0.00) | not measured | 0 (0) |
+| add-sheet | 5 (5) | 1.00 (1.00) | 1.00 (1.00) | 0.10 (0.10) | not measured | 1 (2) |
+| folder-push | 0 (0) | – | – | – | – | – |
 | idle | **1** (1) | 0.01 (0.01) | 0.01 (0.01) | 0.00 (0.00) | not measured | 0 (0) |
 
 Resident memory: 400.0 (524.3) MB.
@@ -172,10 +184,12 @@ Resident memory: 400.0 (524.3) MB.
                 ),
                 list,
                 scene("tabs", 2, 0, 0, shown),
+                scene("add-sheet", 5, 1000, 100, None),
+                scene("folder-push", 0, 0, 0, None),
                 scene("idle", 1, 14, 0, None),
             ]
         };
-        let runs = [
+        let mut runs = [
             run(
                 one(3, 2005, 500, 12_000_000, 1195, Some(6_000_000)),
                 390_625,
@@ -183,7 +197,20 @@ Resident memory: 400.0 (524.3) MB.
             run(one(4, 2400, 600, 18_000_000, 1204, None), 512_000),
             run(one(3, 1790, 400, 6_000_000, 1214, Some(6_000_000)), 204_800),
         ];
+        // Late frames in `add-sheet`: one in the first run, two in the third.
+        runs[0].scenes[3].frames[4].begin_us += 6000;
+        runs[2].scenes[3].frames[2].begin_us += 6000;
+        runs[2].scenes[3].frames[3].begin_us += 6000;
+        runs[2].scenes[3].frames[4].begin_us += 12_000;
+        runs[1].scenes[3].frames[4].begin_us += 6000;
         assert_eq!(render("Frame times", &runs), TABLE);
+    }
+
+    #[test]
+    fn a_scene_that_one_run_drew_keeps_its_numbers() {
+        let runs = [0, 2, 0].map(|frames| run(vec![scene("idle", frames, 10, 0, None)], 1));
+        let table = render("t", &runs);
+        assert!(table.contains("| idle | 0 (2) | 0.00 (0.01) |"), "{table}");
     }
 
     #[test]

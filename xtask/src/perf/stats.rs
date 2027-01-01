@@ -12,7 +12,7 @@ pub fn percentile(values: &[u64], percent: usize) -> u64 {
 }
 
 /// The refreshes that passed without a new frame while something moved; `None` when no frame was shown with a
-/// known refresh time.
+/// known refresh time, or when one that ends an interval has none: what passed before it cannot be counted.
 #[must_use]
 pub fn missed(scene: &Scene) -> Option<u64> {
     let mut shown = scene.presents.clone();
@@ -22,12 +22,13 @@ pub fn missed(scene: &Scene) -> Option<u64> {
     for pair in shown.windows(2) {
         let (before, after) = (pair[0], pair[1]);
         let delta = after.time_ns - before.time_ns;
-        let moving = scene.frames.get(before.frame).is_some_and(|f| f.moving);
-        // Without the refresh time of the later frame there is nothing to count in.
-        let rounded = delta + after.refresh_ns / 2;
-        if let Some(refreshes) = rounded.checked_div(after.refresh_ns)
-            && moving
-        {
+        // The frames from the one shown to the next one shown, those never shown between them included.
+        let moving = scene
+            .frames
+            .get(before.frame..after.frame)
+            .is_some_and(|frames| frames.iter().any(|frame| frame.moving));
+        let refreshes = (delta + after.refresh_ns / 2).checked_div(after.refresh_ns)?;
+        if moving {
             missed += refreshes.saturating_sub(1);
         }
     }
@@ -202,12 +203,37 @@ mod tests {
         assert_eq!(missed(&unknown), Some(2));
         unknown.presents[1].refresh_ns = 0;
         assert_eq!(missed(&unknown), None);
+        let mut alone = shown(&[0], None);
+        alone.presents[0].refresh_ns = 0;
+        assert_eq!(missed(&alone), None);
     }
 
     #[test]
-    fn a_present_without_a_refresh_time_keeps_its_place() {
-        let mut scene = shown(&[0, 6_000_000, 12_000_000], None);
+    fn one_interval_without_a_refresh_time_leaves_nothing_to_count() {
+        // Four refreshes passed, which the other intervals alone would not show.
+        let mut scene = shown(&[0, 30_000_000, 36_000_000], None);
         scene.presents[1].refresh_ns = 0;
+        assert_eq!(missed(&scene), None);
+    }
+
+    #[test]
+    fn movement_of_a_discarded_frame_counts() {
+        let scene = Scene {
+            frames: vec![frame(0, false), frame(0, true), frame(0, false)],
+            presents: vec![present(0, 0), present(2, 18_000_000)],
+            discarded: 1,
+            ..Scene::default()
+        };
+        assert_eq!(missed(&scene), Some(2));
+    }
+
+    #[test]
+    fn frames_shown_out_of_their_order_are_no_fault() {
+        let scene = Scene {
+            frames: vec![frame(0, true), frame(0, true)],
+            presents: vec![present(1, 0), present(0, 18_000_000)],
+            ..Scene::default()
+        };
         assert_eq!(missed(&scene), Some(0));
     }
 
