@@ -1263,12 +1263,12 @@ document.addEventListener('keydown', e => {
     if (e.key === 'ArrowLeft' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return seek(-prefs.skip); }
     if (e.key === 'ArrowRight' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return seek(prefs.skip); }
     if (!basic) {
-    if (e.key === 'ArrowUp' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return setVol(player.vol + .1); }
-    if (e.key === 'ArrowDown' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return setVol(player.vol - .1); }
-    if (k === 'f') return toggleFull();
-    if (k === 'm') return setVol(player.muted ? .8 : 0);
-    if (k === 'c') return openMenu($('[data-p=subs]'), subsItems(), {alignRight: true});
-    if (k === 'i') { player.stats = player.stats === 'Off' ? 'Compact' : player.stats === 'Compact' ? 'Full' : 'Off'; $('#stats').hidden = player.stats === 'Off'; if (player.stats !== 'Off') drawStats(); return; }
+      if (e.key === 'ArrowUp' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return setVol(player.vol + .1); }
+      if (e.key === 'ArrowDown' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return setVol(player.vol - .1); }
+      if (k === 'f') return toggleFull();
+      if (k === 'm') return setVol(player.muted ? .8 : 0);
+      if (k === 'c') return openMenu($('[data-p=subs]'), subsItems(), {alignRight: true});
+      if (k === 'i') { player.stats = player.stats === 'Off' ? 'Compact' : player.stats === 'Compact' ? 'Full' : 'Off'; $('#stats').hidden = player.stats === 'Off'; if (player.stats !== 'Off') drawStats(); return; }
     }
   }
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
