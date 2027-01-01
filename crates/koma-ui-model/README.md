@@ -94,7 +94,9 @@ Times are passed in, so no module reads a clock.
   owner that may have missed it). `focused_in` says which element of a page has or had the focus, and `renamed` moves
   the focus with an item whose number in a list has changed. `prefer` names the element that a page which is opening gives
   the focus to, in place of its first one. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
-  open; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
+  open; `open_player` and `close_player` put the player screen over the bar and the pages (focus scope
+  `focus::PLAYER`): its keys come first unless a sheet or menu is open, Back gives `ClosePlayer` after the layers,
+  Search, Settings and the item menu give nothing, and closing gives the focus back; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
   the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
 
 ## Invariants

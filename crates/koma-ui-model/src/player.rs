@@ -11,6 +11,10 @@ use crate::input::PlayerKey;
 use crate::names::on_one_line;
 use crate::strings::Strings;
 
+/// The focus id of the back button.
+pub const BACK_NODE: &str = "player/back";
+/// The focus id of play/pause, which has the focus when the player opens.
+pub const PLAY_NODE: &str = "player/play";
 /// How long the controls stay without input.
 pub const IDLE: Duration = Duration::from_secs(3);
 /// How long a skip waits for another one.

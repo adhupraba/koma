@@ -92,6 +92,9 @@ impl Scope {
 /// The scope of the window buttons. Tab reaches them, but no arrow key does.
 pub const WINDOW: Scope = Scope(8);
 
+/// The scope of the player screen, which covers the bar and the page.
+pub const PLAYER: Scope = Scope(9);
+
 /// An element that can take the focus, as a census reports it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
