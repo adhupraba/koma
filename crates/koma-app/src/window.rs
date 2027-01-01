@@ -128,7 +128,8 @@ fn execute_actions(env: &Env, actions: Vec<Action>) {
             Action::RenderFolder(scope) => {
                 with_ui(|ui| {
                     if let Some(page) = ui.app.folder_page_mut(scope) {
-                        ui.bridge.show_folder(scope, page, &ui.strings);
+                        // No picture is loaded for a folder page yet.
+                        ui.bridge.show_folder(scope, page, &ui.strings, |_| None);
                     }
                 });
             }
@@ -383,6 +384,14 @@ fn wire_pages(window: &ui::AppWindow, env: &Env) {
                 out = app.on_files_chosen(Scope(scope), &node, shell, now, strings);
             });
             out
+        });
+    });
+
+    let titles_env = env.clone();
+    ui::FilesBridge::get(window).on_titles_visible(move |scope, first, end| {
+        let place = |place: i32| usize::try_from(place).unwrap_or(0);
+        run_step(&titles_env, |app, _, _, _| {
+            app.on_folder_titles_visible(Scope(scope), place(first), place(end))
         });
     });
 

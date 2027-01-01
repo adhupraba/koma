@@ -1,0 +1,71 @@
+// The wrapping grid of poster cards of the Films, Shows and folder pages (UI spec §2.2, §2.3).
+import { PosterCard } from "../components/poster-card.slint";
+import { Span } from "../shell/bridge.slint";
+import { Grid } from "../shell/list.slint";
+import { Palette, Size } from "../theme/theme.slint";
+import { TitleCardCell, TitleStateUi } from "bridge.slint";
+
+// What a card or row shows where the model has no row for it yet.
+export global EmptyTitle {
+    out property <TitleCardCell> cell: {
+        title: "",
+        line: "",
+        genres: "",
+        year: "",
+        length: "",
+        score: "",
+        state: TitleStateUi.loading,
+        lit: 0,
+        placeholder: Palette.velvet,
+        description: "",
+    };
+}
+
+// The grid lies in a conditional, so it reports its span from inside: after the first layout and whenever it moves.
+// Before layout the span is not real yet, so the first report waits a turn.
+export component PosterGrid inherits Grid {
+    // The cards of the span, in order.
+    in property <[TitleCardCell]> titles;
+    callback span-moved(first: int, end: int);
+    callback chosen(node: string);
+
+    property <Span> seen: root.span;
+    property <bool> pending;
+
+    cell-width: Size.poster-grid-width;
+    cell-height: Size.poster-grid-height + Size.poster-texts-height;
+
+    init => {
+        root.pending = true;
+    }
+    changed seen => {
+        if !root.pending {
+            root.span-moved(root.seen.first, root.seen.end);
+        }
+    }
+    Timer {
+        interval: 0ms;
+        running: root.pending;
+        triggered => {
+            root.pending = false;
+            root.span-moved(root.seen.first, root.seen.end);
+        }
+    }
+    for index[i] in root.cells: PosterCard {
+        property <TitleCardCell> cell: i < root.titles.length ? root.titles[i] : EmptyTitle.cell;
+        x: root.cell-x(index);
+        y: root.cell-y(index);
+        scope: root.scope;
+        node: root.id(index);
+        title: cell.title;
+        line: cell.line;
+        source: cell.source;
+        placeholder: cell.placeholder;
+        unwatched: cell.state == TitleStateUi.unwatched;
+        bulbs: cell.lit;
+        description: cell.description;
+        clicked => {
+            root.chosen(self.node);
+        }
+    }
+}

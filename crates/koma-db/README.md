@@ -39,6 +39,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   `attempts` and `misses` at 0, leaves the saved details as they are and returns how many titles there are. A job
   keeps its priority. Titles whose files are missing or left out count too, so the number can be larger than what the
   library shows. Nothing calls it yet.
+- For what is on screen: `raise_enrich(items)` raises the waiting `enrich` jobs of these items to
+  `job_priority::VISIBLE`. It raises existing jobs only and never queues one. Nothing calls it yet.
 - `Databases::write(now, |batch| ...)`: changes `library.db` in one transaction. `LibraryBatch` has
   - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`, `save_beside(file)`, `forget_beside(path)`,
     `beside_changed(files)` (deletes and inserts new job rows so a running job cannot clear the wish, keeping the higher

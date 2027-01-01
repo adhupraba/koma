@@ -12,11 +12,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use koma_core::{CardKind, ItemId, ItemKey, Source, SourceId, VPath};
+use koma_core::{Card, CardKind, ItemId, ItemKey, Source, SourceId, VPath};
 use koma_db::{Databases, DbError};
 use koma_library::watch::ListWish;
 use koma_ui::data::{
-    FilesData, FolderData, LibraryData, SettingsData, SourceKind, SourceTile, TitleRow, VideoRow,
+    FilesData, FolderData, LibraryData, SettingsData, SourceKind, SourceTile, TitleData, VideoRow,
 };
 
 use crate::crash::catch_non_fatal;
@@ -253,6 +253,14 @@ impl StoreInbox {
 
     fn lock(&self) -> MutexGuard<'_, Slots> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a page shows of a card: its wash, darkened like the page, is the colour behind the artwork.
+fn title_data(card: Card) -> TitleData {
+    TitleData {
+        placeholder: card.wash.map(koma_artwork::mix_room_rgb),
+        card,
     }
 }
 
@@ -589,11 +597,7 @@ impl Store {
                     let mut others = BTreeSet::new();
                     for card in cards {
                         if matches!(card.kind, CardKind::Film | CardKind::Show { .. }) {
-                            titles.push(TitleRow {
-                                item: card.id,
-                                title: card.title,
-                                year: card.year,
-                            });
+                            titles.push(title_data(card));
                         } else {
                             others.insert(card.id);
                         }

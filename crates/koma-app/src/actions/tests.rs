@@ -1,11 +1,14 @@
 use std::time::Duration;
 
-use koma_core::{ItemId, ScanNow, SourceId, SourceNow, SourceState, SourcesNow, VPath};
+use koma_core::{
+    Card, CardKind, ItemId, ItemState, Progress, ScanNow, SourceId, SourceNow, SourceState,
+    SourcesNow, VPath,
+};
 use koma_ui::add_files::ADD_FILES_SHEET;
 use koma_ui::confirm::{CONFIRM_SHEET, ConfirmKind};
 use koma_ui::data::{
     FilesData, FolderData, FolderListing, LibraryData, ScanSummary, SettingsData, SourceKind,
-    SourceTile,
+    SourceTile, TitleData,
 };
 use koma_ui::focus::Scope;
 use koma_ui::library::SCAN_NODE;
@@ -1406,4 +1409,78 @@ fn sheet_closed_arms_and_top_folder_guard_kill_mutants() {
     let top_before = sh.pages().unwrap().current();
     let _ = app.on_confirm_acted(1, &mut sh, ms(30));
     assert_eq!(sh.pages().unwrap().current(), top_before);
+}
+
+/// A folder's answer with films of these ids and nothing else.
+fn folder_of_films(visit: u64, ids: &[i64]) -> FolderData {
+    let titles = ids.iter().map(|&id| TitleData {
+        card: Card {
+            id: ItemId(id),
+            kind: CardKind::Film,
+            key: None,
+            title: format!("Film {id}"),
+            show_title: None,
+            year: None,
+            state: ItemState::default(),
+            progress: Progress::Unwatched,
+            poster: None,
+            backdrop: None,
+            blurhash: None,
+            wash: None,
+            length: None,
+            rating_tenths: None,
+            genres: Vec::new(),
+        },
+        placeholder: None,
+    });
+    FolderData {
+        visit,
+        folders: Vec::new(),
+        titles: titles.collect(),
+        videos: Vec::new(),
+    }
+}
+
+#[test]
+fn a_folder_answer_goes_to_its_page_and_the_grid_says_which_cards_to_draw() {
+    let mut app = AppState::new(true);
+    let mut shell = shell();
+    let texts = strings();
+    shell.open_tab(Tab::Files, ms(0));
+    let _ = app.on_event(Event::PageChanged, &mut shell, ms(0));
+    let mut open = |app: &mut AppState, source, now| {
+        shell.open_page(Route::Folder(folder_route(source, None)), ms(now));
+        let _ = app.on_event(Event::PageChanged, &mut shell, ms(now));
+        shell.pages().unwrap().current()
+    };
+    // Visits 2 and 3; the lower page is covered by the upper.
+    let lower = open(&mut app, S1, 1);
+    let upper = open(&mut app, S2, 2);
+
+    let mut answer = |app: &mut AppState, visit| {
+        let updates = Updates {
+            folder: Some(folder_of_films(visit, &[7, 3])),
+            ..Updates::default()
+        };
+        app.on_updates(updates, &mut shell, ms(10), &texts)
+    };
+    assert!(answer(&mut app, 99).is_empty());
+    let actions = answer(&mut app, 2);
+    assert!(matches!(actions.as_slice(), [Action::RenderFolder(scope)] if *scope == lower));
+    let shown = |app: &mut AppState, scope| {
+        let page = app.folder_page_mut(scope).unwrap();
+        let view = page.show(&texts, None).0;
+        (view.titles_count, view.title_cells.len())
+    };
+    assert_eq!(shown(&mut app, lower), (2, 0));
+    assert_eq!(shown(&mut app, upper), (0, 0));
+
+    let actions = app.on_folder_titles_visible(lower, 1, 2);
+    assert!(matches!(actions.as_slice(), [Action::RenderFolder(scope)] if *scope == lower));
+    assert_eq!(shown(&mut app, lower), (2, 1));
+    assert_eq!(
+        app.folder_page_mut(lower).unwrap().visible_titles(),
+        [ItemId(3)]
+    );
+    assert!(app.on_folder_titles_visible(Scope(999), 0, 1).is_empty());
 }

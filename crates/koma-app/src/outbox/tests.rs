@@ -4,10 +4,13 @@ use std::sync::{Arc, OnceLock, Weak, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use koma_core::{ItemId, ScanNow, SourceId, SourceNow, SourceState, SourcesNow, VPath};
+use koma_core::{
+    Card, CardKind, ItemId, ItemState, Progress, ScanNow, SourceId, SourceNow, SourceState,
+    SourcesNow, VPath,
+};
 use koma_ui::data::{
     FilesData, FolderData, FolderListing, LibraryData, ScanSummary, SettingsData, SourceKind,
-    SourceTile, TitleRow, VideoRow,
+    SourceTile, TitleData, VideoRow,
 };
 
 use super::*;
@@ -62,10 +65,25 @@ fn folder(visit: u64) -> FolderData {
     FolderData {
         visit,
         folders: Vec::new(),
-        titles: vec![TitleRow {
-            item: ItemId(7),
-            title: "Glass".to_owned(),
-            year: Some(2020),
+        titles: vec![TitleData {
+            card: Card {
+                id: ItemId(7),
+                kind: CardKind::Film,
+                key: None,
+                title: "Glass".to_owned(),
+                show_title: None,
+                year: Some(2020),
+                state: ItemState::default(),
+                progress: Progress::Unwatched,
+                poster: None,
+                backdrop: None,
+                blurhash: None,
+                wash: None,
+                length: None,
+                rating_tenths: None,
+                genres: Vec::new(),
+            },
+            placeholder: None,
         }],
         videos: vec![VideoRow {
             path: VPath::new(SourceId(3), "Glass.mkv").unwrap(),

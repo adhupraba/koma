@@ -6,7 +6,7 @@ bridge to the plain Rust modules of [`koma-ui-model`](../koma-ui-model/README.md
 ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell around the screens is there
 (top bar, page host, lists, splash), and of the screens the Files, folder, Library, Settings, Films and Shows pages plus
 the Add files sheet; the others follow in step 11. The Films and Shows screens are built in Slint and the bridge but are
-not wired into `koma-app` until step 11 pull request 8b.
+not wired into `koma-app` until step 11 pull request 8b-2.
 `examples/gallery.rs` shows everything with made-up content.
 
 ## Public API
@@ -20,7 +20,9 @@ With Slint types:
   result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`;
   `show_confirm` fills `ConfirmBridge`. Both sheets report their buttons through `acted` of their global. `show_files`
   and `show_folder` draw a view-model on the page with that focus scope; what is chosen there arrives at
-  `FilesBridge.chosen`. `show_library`, `show_add_files` and `show_settings` fill `LibraryBridge`, `AddFilesBridge` and
+  `FilesBridge.chosen`. The films and shows of a folder are poster cards in the `PosterGrid` of the Films and Shows
+  pages: the grid reports the span near the visible part at `FilesBridge.titles-visible`, and `show_folder` takes the
+  same image resolver as `show_titles`. `show_library`, `show_add_files` and `show_settings` fill `LibraryBridge`, `AddFilesBridge` and
   `SettingsBridge`. `show_titles` fills one tab's `TitlesState` and `TitleCardCell` rows from a `TitlesPage`, taking an
   image resolver `Fn(&PictureRequest) -> Option<slint::Image>` (it never asks the pictures service itself) and keeping
   existing rows by identity. `apply_pictures` puts arrived pictures into rows matching a `PictureRequest` by `(key, size)`
@@ -51,9 +53,9 @@ Slint:
 - `ui/pages/` — `Screen`, the content of a page by its kind, with `FilesScreen`, `FolderScreen`, `LibraryScreen`, `SettingsScreen`, `TitlesScreen`,
   `FilesBridge`, `LibraryBridge`, `SettingsBridge` and `TitlesBridge`; `TitlesBridge` carries `TitlesState`, `TitleCardCell`,
   `TitleKindUi`, `TitleStateUi` and the `open-sort`, `chosen` and `visible` callbacks. `TitlesScreen` renders the films
-  or shows header, note states, `Grid` of `PosterCard`s or `Rows` of `TitleListRow`s; the `TitlesGrid`/`TitlesRows`
-  subclasses report their first span after a 0 ms timer and then on each change, and cells outside the model use an
-  explicit `empty-cell` fallback (loading state, velvet placeholder).
+  or shows header, note states, a `PosterGrid` (shared with the folder pages) or `Rows` of `TitleListRow`s; `PosterGrid` and
+  `TitlesRows` report their first span after a 0 ms timer and then on each change, and cells outside the model use
+  the explicit `EmptyTitle.cell` fallback (loading state, velvet placeholder).
 - `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`,
   `Rows` and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
   `ListBridge` and `WindowBridge` (order and style of the window buttons, the window's state, and the space that a row at the
@@ -107,9 +109,10 @@ icons of the Files and folder pages were fetched on 2026-12-30, `squares-four.sv
 ## Invariants
 - Each message of `koma-ui-model`'s `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order
   (tested there).
-- `TitlesGrid` and `TitlesRows` report their first visible span only after a 0 ms `Timer`, so the pre-layout span is
-  not sent; later changes report from the `changed` handler. A cell index past the end of `state.cells` uses
-  `TitlesScreen.empty-cell` (loading state, velvet placeholder), never an uninitialised row.
+- `PosterGrid` and `TitlesRows` report their first visible span only after a 0 ms `Timer`, so the pre-layout span is
+  not sent; later changes report from the `changed` handler. A cell index past the end of the model, on the Films and
+  Shows screen and on folder pages, uses `EmptyTitle.cell` (loading state, velvet placeholder; `TitlesScreen.empty-cell`
+  for its rows), never an uninitialised row.
 - `TitlesBridge` defaults both tabs to the loading state ("Looking…"); before Rust sets them the Films and Shows pages
   show that note only.
 - `Bulbs` with `described: true` adds no progress-indicator role or label of its own, because the card or row's

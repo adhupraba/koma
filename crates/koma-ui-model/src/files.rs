@@ -10,10 +10,13 @@ use std::time::Duration;
 
 use koma_core::{ItemId, ScanNow, SourceId, SourceNow, SourceState, SourcesNow, VPath};
 
-use crate::data::{FilesData, FolderData, FolderListing, SourceTile};
+use crate::data::{
+    FilesData, FolderData, FolderListing, PictureRequest, PictureSize, SourceTile, TitleData,
+};
 use crate::focus::list::{cell_id, cell_of};
 use crate::names::{on_one_line, shortened};
 use crate::strings::Strings;
+use crate::titles::{TitleCell, clamp_span, loaded_cell, picture_request};
 
 /// How long after "Try again" the page says that nothing has changed.
 const TRY_AGAIN: Duration = Duration::from_secs(3);
@@ -91,17 +94,6 @@ pub struct FolderEntry {
     pub name: String,
 }
 
-/// The row of a film or show.
-#[derive(Clone, PartialEq, Eq)]
-pub struct TitleEntry {
-    /// The film or show.
-    pub item: ItemId,
-    /// Its title.
-    pub title: String,
-    /// The year it came out, empty when not known.
-    pub year: String,
-}
-
 /// The row of a video whose name gives no clear title.
 #[derive(Clone, PartialEq, Eq)]
 pub struct VideoEntry {
@@ -165,8 +157,10 @@ pub struct FolderView {
     pub note: Option<Note>,
     /// The folders.
     pub folders: Rc<Vec<FolderEntry>>,
-    /// The films and shows.
-    pub titles: Rc<Vec<TitleEntry>>,
+    /// How many films and shows there are.
+    pub titles_count: usize,
+    /// The poster cards of the films and shows near the visible part, as [`FolderPage::titles_visible`] said.
+    pub title_cells: Rc<Vec<TitleCell>>,
     /// The other videos.
     pub videos: Rc<Vec<VideoEntry>>,
     /// The element that gets the focus when the page opens.
@@ -178,7 +172,7 @@ pub struct FolderView {
 #[derive(Clone, Default)]
 struct Lists {
     folders: Rc<Vec<FolderEntry>>,
-    titles: Rc<Vec<TitleEntry>>,
+    titles: Rc<Vec<ItemId>>,
     videos: Rc<Vec<VideoEntry>>,
 }
 
@@ -199,7 +193,7 @@ impl Shown {
             folders.map(|folder| Entry::Folder(folder.path.clone())),
         ));
         let titles = self.lists.titles.iter();
-        entries.extend(in_list("titles", titles.map(|row| Entry::Title(row.item))));
+        entries.extend(in_list("titles", titles.map(|&item| Entry::Title(item))));
         let videos = self.lists.videos.iter();
         entries.extend(in_list(
             "videos",
@@ -215,7 +209,7 @@ impl Shown {
                 let folder = lists.folders.get(index);
                 folder.map(|folder| Entry::Folder(folder.path.clone()))
             }
-            Some(("titles", index)) => lists.titles.get(index).map(|row| Entry::Title(row.item)),
+            Some(("titles", index)) => lists.titles.get(index).map(|&item| Entry::Title(item)),
             Some(("videos", index)) => {
                 let video = lists.videos.get(index);
                 video.map(|video| Entry::Video(video.path.clone()))
@@ -415,6 +409,8 @@ pub struct FolderPage {
     data: Option<FolderData>,
     listing: Option<FolderListing>,
     lists: Lists,
+    /// The places of the films and shows near the visible part, as the grid last said.
+    span: (usize, usize),
     /// When the page last asked.
     asked: Duration,
     /// Whether the disk has not listed the folder in time.
@@ -442,6 +438,7 @@ impl FolderPage {
             data: None,
             listing: None,
             lists: Lists::default(),
+            span: (0, 0),
             asked: now,
             no_answer: false,
             files_visit: 0,
@@ -463,6 +460,29 @@ impl FolderPage {
         self.visit = visit;
         self.asked = now;
         self.no_answer = false;
+    }
+
+    /// The grid of films and shows has those from `first` up to `end` near the visible part. They get cards at the next
+    /// [`show`](Self::show).
+    pub fn titles_visible(&mut self, first: usize, end: usize) {
+        self.span = (first, end);
+    }
+
+    /// The films and shows near the visible part, in order.
+    #[must_use]
+    pub fn visible_titles(&self) -> Vec<ItemId> {
+        let (_, titles) = self.titles_in_span();
+        titles.iter().map(|title| title.card.id).collect()
+    }
+
+    /// The pictures of the cards near the visible part, in order.
+    #[must_use]
+    pub fn wanted_titles(&self) -> Vec<PictureRequest> {
+        let (_, titles) = self.titles_in_span();
+        let titles = titles.iter();
+        titles
+            .filter_map(|title| picture_request(&title.card, PictureSize::Grid))
+            .collect()
     }
 
     /// The source's name, for the question whether to remove it.
@@ -567,6 +587,14 @@ impl FolderPage {
             }
             SourceState::Checking | SourceState::Connected => self.fill(&mut view, strings),
         }
+        let titles = if view.titles_count == 0 {
+            // There is no grid: the next one says its span anew.
+            self.span = (0, 0);
+            Rc::default()
+        } else {
+            self.lists.titles.clone()
+        };
+        view.title_cells = Rc::new(self.title_cells(strings));
         let actions = view.note.as_ref().is_some_and(|note| note.actions);
         if actions {
             buttons.push((Entry::TryAgain, "try-again".to_owned()));
@@ -574,7 +602,7 @@ impl FolderPage {
         }
         let lists = [
             ("folders", view.folders.len()),
-            ("titles", view.titles.len()),
+            ("titles", view.titles_count),
             ("videos", view.videos.len()),
         ];
         let first = lists.into_iter().find(|(_, count)| *count > 0);
@@ -584,7 +612,7 @@ impl FolderPage {
             buttons,
             lists: Lists {
                 folders: view.folders.clone(),
-                titles: view.titles.clone(),
+                titles,
                 videos: view.videos.clone(),
             },
         };
@@ -694,13 +722,25 @@ impl FolderPage {
         crumbs
     }
 
-    /// Makes the rows of the films and the other videos from what the library knows.
+    /// The films and shows of the span, and the place of the first of them.
+    fn titles_in_span(&self) -> (usize, &[TitleData]) {
+        let titles = self.data.as_ref().map_or(&[][..], |data| &data.titles);
+        let (first, end) = clamp_span(titles.len(), self.span.0, self.span.1);
+        (first, &titles[first..end])
+    }
+
+    /// The poster cards of the span.
+    fn title_cells(&self, strings: &Strings) -> Vec<TitleCell> {
+        let (first, titles) = self.titles_in_span();
+        let titles = (first..).zip(titles);
+        titles
+            .map(|(index, title)| loaded_cell(index, title, true, strings))
+            .collect()
+    }
+
+    /// Makes the lists of the films and the other videos from what the library knows.
     fn list_videos(&mut self, data: &FolderData) {
-        let titles = data.titles.iter().map(|row| TitleEntry {
-            item: row.item,
-            title: on_one_line(&row.title),
-            year: row.year.map(|year| year.to_string()).unwrap_or_default(),
-        });
+        let titles = data.titles.iter().map(|title| title.card.id);
         self.lists.titles = Rc::new(titles.collect());
         let prefix = self.prefix();
         let videos = data.videos.iter().filter_map(|video| {
@@ -735,9 +775,9 @@ impl FolderPage {
     /// Puts the folder's content into the view, or says why there is none.
     fn fill(&self, view: &mut FolderView, strings: &Strings) {
         view.folders = self.lists.folders.clone();
-        view.titles = self.lists.titles.clone();
+        view.titles_count = self.lists.titles.len();
         view.videos = self.lists.videos.clone();
-        if !view.folders.is_empty() || !view.titles.is_empty() || !view.videos.is_empty() {
+        if !view.folders.is_empty() || view.titles_count > 0 || !view.videos.is_empty() {
             return;
         }
         view.note = Some(if self.data.is_some() && self.listing.is_some() {
