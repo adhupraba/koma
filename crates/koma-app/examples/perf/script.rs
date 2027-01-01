@@ -26,17 +26,22 @@ const IDLE: Duration = Duration::from_secs(5);
 const REST: Duration = Duration::from_secs(1);
 /// Between two turns of the wheel or moves of the pointer: every refresh of a display up to 240 Hz has something new.
 const TURN: Duration = Duration::from_millis(2);
-/// A quarter of the gallery's step, which it takes every 8 ms.
-const WHEEL: f32 = 6.0;
+/// The wheel's speed in logical px a millisecond, a quarter of the gallery's step every 8 ms. The distance comes from the
+/// time, not from the number of turns: a slow frame loses turns of the timer and would scroll less.
+const WHEEL_SPEED: f32 = 3.0;
+/// The wheel goes down for the first part of each cycle and back up for the rest, in milliseconds.
+const DOWN_MS: f32 = 1600.0;
+const CYCLE_MS: f32 = 2000.0;
 
 /// The hooks that record, and the script once the window is wired. `data` is the folder of the databases.
 pub fn observer(record: &Rc<Record>, data: PathBuf) -> Observer {
     let (before, after, ready) = (Rc::clone(record), Rc::clone(record), Rc::clone(record));
+    let textures = Rc::clone(record);
     let started = SystemTime::now();
     Observer {
         before: Box::new(move |phase| before.before(phase)),
         after: Box::new(move |phase| after.after(phase)),
-        textures: Box::new(|_| {}),
+        textures: Box::new(move |change| textures.textures(change)),
         ready: Box::new(move |window, _, device| {
             let adapter = device.adapter_info();
             let gpu = format!("{} ({:?})", adapter.name, adapter.backend);
@@ -63,7 +68,7 @@ fn watch_presentations(window: &AppWindow, record: &Rc<Record>) {
             record.presentations(Presentations::new(shown));
         }
     });
-    // Without it the sample holds no presentation, and `cargo xtask perf` says so.
+    // Without it the sample holds no presentation, and the table says "not measured", on Wayland too.
     drop(spawned);
 }
 
@@ -149,6 +154,10 @@ async fn scenes(
         } else {
             PageBridge::get(window).invoke_back();
             sleep(Duration::from_millis(400)).await;
+            ensure!(
+                !PageBridge::get(window).get_covered(),
+                "the sort menu did not close"
+            );
         }
     }
     record.rest();
@@ -167,6 +176,10 @@ async fn scenes(
         } else {
             PageBridge::get(window).invoke_back();
             sleep(Duration::from_millis(500)).await;
+            ensure!(
+                !PageBridge::get(window).get_covered(),
+                "the sheet did not close"
+            );
         }
     }
     record.rest();
@@ -295,15 +308,25 @@ async fn repeat(every: Duration, mut act: impl FnMut(Duration) + 'static) {
     sleep(SCENE).await;
 }
 
+/// How far down the wheel has brought the page `time` after the start of a scene, in logical px.
+fn travelled(time: Duration) -> f32 {
+    let time = time.as_secs_f32() * 1000.0;
+    let (cycles, part) = ((time / CYCLE_MS).floor(), time % CYCLE_MS);
+    let gained = cycles * (2.0 * DOWN_MS - CYCLE_MS);
+    WHEEL_SPEED * (gained + part.min(DOWN_MS) - (part - DOWN_MS).max(0.0))
+}
+
 /// The wheel down for a while, then back up, and so on.
 async fn wheel(window: &AppWindow, record: &Record, name: &'static str) {
     record.scene(name);
     record.drive();
     let weak = window.as_weak();
+    let mut turned = 0.0;
     repeat(TURN, move |time| {
         if let Some(window) = weak.upgrade() {
-            let down = time.as_millis() % 2000 < 1600;
-            turn(&window, if down { -WHEEL } else { WHEEL });
+            let way = travelled(time);
+            turn(&window, turned - way);
+            turned = way;
         }
     })
     .await;

@@ -261,7 +261,6 @@ Films page model against the jobs, `koma-store` and the artwork service; `cargo 
 checks the loaded FFmpeg, libass and audio backend. To try a run without touching your own data, set `XDG_DATA_HOME`,
 `XDG_CACHE_HOME` and `XDG_STATE_HOME` to empty folders (Linux). Packages: `cargo xtask package`.
 
-
 ## Frame measurement
 `examples/perf` plays scripted scenes over the program's own window (`window.rs` and `gpu.rs`, with an
 [`observe::Observer`](src/observe.rs)) on a made-up library of 5,000 films and 5,000 shows with posters, and writes what

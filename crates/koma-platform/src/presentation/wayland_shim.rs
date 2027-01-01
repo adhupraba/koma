@@ -98,9 +98,10 @@ impl Presentations {
             return None;
         };
         // SAFETY: `display` is a live `wl_display`. `raw-window-handle` 0.6.2 says of the handles of an object that
-        // they "should last for the lifetime of the object", and `window` is kept in the returned value, which is
-        // dropped before it; winit's window also keeps its connection (`WindowState::connection`, winit 0.30.13).
-        // The backend neither takes ownership of the display nor closes it.
+        // they "should last for the lifetime of the object", and `window` becomes the last field of the returned
+        // value, so the connection and the surface made here are dropped before the window goes; winit's window also
+        // keeps its connection (`WindowState::connection`, winit 0.30.13). The backend neither takes ownership of the
+        // display nor closes it.
         let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
         let conn = Connection::from_backend(backend);
         let (globals, queue) = registry_queue_init::<State>(&conn).ok()?;

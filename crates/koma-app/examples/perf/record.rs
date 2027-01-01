@@ -8,12 +8,16 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, anyhow};
 use koma_app::notifier::RenderPhase;
+use koma_app::observe::TextureChange;
 use koma_ui::ui::AppWindow;
 use slint::ComponentHandle as _;
 
 /// Frames of a scene that are reserved before it, so that recording does not allocate in a frame: more than 5 s draw at
 /// 240 Hz.
 const RESERVED: usize = 2048;
+
+/// The scenes that must have shown a picture: with placeholders only, their frames are faster than real ones.
+const PICTURED: [&str; 4] = ["grid-wheel", "list-wheel", "grid-arrow", "grid-bar"];
 
 struct Frame {
     begin: Duration,
@@ -34,6 +38,8 @@ struct Scene {
     name: &'static str,
     frames: Vec<Frame>,
     answers: Vec<Answer>,
+    /// The textures that were handed to Slint during the scene.
+    textures: u64,
 }
 
 struct State {
@@ -42,6 +48,8 @@ struct State {
     /// The window's size in physical pixels and its scale, as they were at the end of the script.
     size: (u32, u32, f32),
     scenes: Vec<Scene>,
+    /// The textures that were handed to Slint before the first scene.
+    loaded: u64,
     /// Whether frames belong to the last scene; between scenes they are not written.
     recording: bool,
     /// Whether the script keeps something moving, beside the animations.
@@ -77,6 +85,7 @@ impl Record {
                 gpu: String::new(),
                 size: (0, 0, 0.0),
                 scenes: Vec::new(),
+                loaded: 0,
                 recording: false,
                 driving: false,
                 begin: now,
@@ -102,6 +111,21 @@ impl Record {
     #[cfg(target_os = "linux")]
     pub fn presentations(&self, presentations: Option<koma_platform::Presentations>) {
         *self.presentations.borrow_mut() = presentations;
+    }
+
+    /// Counts the pictures that reach the window, by scene.
+    pub fn textures(&self, change: TextureChange) {
+        if !matches!(change, TextureChange::Shown { .. }) {
+            return;
+        }
+        let mut state = self.state.borrow_mut();
+        if state.scenes.is_empty() {
+            state.loaded += 1;
+        } else if state.recording
+            && let Some(scene) = state.scenes.last_mut()
+        {
+            scene.textures += 1;
+        }
     }
 
     /// The hook before the pictures.
@@ -209,6 +233,7 @@ impl Record {
             name,
             frames: Vec::with_capacity(RESERVED),
             answers: Vec::with_capacity(RESERVED),
+            textures: 0,
         });
         state.recording = true;
         state.busy = thread_time();
@@ -263,7 +288,15 @@ impl Record {
             "koma-perf\t1\ngpu\t{}\nwindow\t{width}\t{height}\t{scale:.2}\n",
             state.gpu
         );
+        crate::say(&format!(
+            "perf: {} textures shown before the first scene",
+            state.loaded
+        ));
+        let mut blank = (state.loaded == 0).then(|| "before the first scene".to_owned());
         for scene in &state.scenes {
+            if scene.textures == 0 && PICTURED.contains(&scene.name) {
+                blank = blank.or_else(|| Some(format!("in {}", scene.name)));
+            }
             let _ = writeln!(text, "scene\t{}", scene.name);
             for frame in &scene.frames {
                 let _ = writeln!(
@@ -286,11 +319,15 @@ impl Record {
             }
             let discarded = scene.answers.iter().filter(|a| a.shown.is_none()).count();
             crate::say(&format!(
-                "perf: {}: {} frames, {} shown, {discarded} discarded",
+                "perf: {}: {} frames, {} shown, {discarded} discarded, {} textures shown",
                 scene.name,
                 scene.frames.len(),
-                scene.answers.len() - discarded
+                scene.answers.len() - discarded,
+                scene.textures
             ));
+        }
+        if let Some(blank) = blank {
+            return Err(anyhow!("no picture was shown {blank}"));
         }
         let _ = writeln!(text, "memory\t{}\nend", state.memory_kib);
         std::fs::write(to, text).context("cannot write the sample")

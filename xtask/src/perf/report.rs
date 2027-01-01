@@ -24,8 +24,8 @@ pub fn render(title: &str, runs: &[Sample]) -> String {
     let mut text = format!(
         "# {title}\n\nGPU: {}. Window: {} × {} pixels at scale {}. Each value is the median (worst) of {} runs; \
          times are in ms.\n\n\
-         | Scene | Frames | UI thread p50 | UI thread p99 | Pictures p99 | Missed vsyncs | Late frames |\n\
-         |---|---|---|---|---|---|---|\n",
+         | Scene | Frames | UI thread p50 | UI thread p99 | UI thread worst | Pictures p99 | Missed vsyncs | Late frames |\n\
+         |---|---|---|---|---|---|---|---|\n",
         first.gpu,
         window.width,
         window.height,
@@ -45,7 +45,11 @@ pub fn render(title: &str, runs: &[Sample]) -> String {
         let frames = cell(&of(|stats| stats.frames), frames, count);
         // A scene that no run drew has no times to show.
         if stats.iter().all(|stats| stats.frames == 0) {
-            let _ = writeln!(text, "| {} | {frames} | – | – | – | – | – |", scene.name);
+            let _ = writeln!(
+                text,
+                "| {} | {frames} | – | – | – | – | – | – |",
+                scene.name
+            );
             continue;
         }
         let cells = [
@@ -55,6 +59,7 @@ pub fn render(title: &str, runs: &[Sample]) -> String {
                 Some(UI_THREAD_P99_US),
                 milliseconds,
             ),
+            cell(&of(|stats| stats.thread_worst_us), None, milliseconds),
             cell(
                 &of(|stats| stats.pictures_p99_us),
                 Some(PICTURES_P99_US),
@@ -157,14 +162,14 @@ mod tests {
 
 GPU: Test GPU. Window: 1440 × 900 pixels at scale 1.33. Each value is the median (worst) of 3 runs; times are in ms.
 
-| Scene | Frames | UI thread p50 | UI thread p99 | Pictures p99 | Missed vsyncs | Late frames |
-|---|---|---|---|---|---|---|
-| grid-wheel | 3 (4) | 2.01 (2.40) | **2.01** (2.40) | 0.50 (0.60) | **1** (2) | 0 (0) |
-| list-wheel | 2 (2) | 1.20 (1.21) | 2.00 (2.00) | **0.51** (0.51) | 0 (0) | 0 (0) |
-| tabs | 2 (2) | 0.00 (0.00) | 0.00 (0.00) | 0.00 (0.00) | not measured | 0 (0) |
-| add-sheet | 5 (5) | 1.00 (1.00) | 1.00 (1.00) | 0.10 (0.10) | not measured | 1 (2) |
-| folder-push | 0 (0) | – | – | – | – | – |
-| idle | **1** (1) | 0.01 (0.01) | 0.01 (0.01) | 0.00 (0.00) | not measured | 0 (0) |
+| Scene | Frames | UI thread p50 | UI thread p99 | UI thread worst | Pictures p99 | Missed vsyncs | Late frames |
+|---|---|---|---|---|---|---|---|
+| grid-wheel | 3 (4) | 2.01 (2.40) | **2.01** (2.40) | 2.01 (2.40) | 0.50 (0.60) | **1** (2) | 0 (0) |
+| list-wheel | 2 (2) | 1.20 (1.21) | 2.00 (2.00) | 2.00 (2.00) | **0.51** (0.51) | 0 (0) | 0 (0) |
+| tabs | 2 (2) | 0.00 (0.00) | 0.00 (0.00) | 0.00 (0.00) | 0.00 (0.00) | not measured | 0 (0) |
+| add-sheet | 5 (5) | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) | 0.10 (0.10) | not measured | 1 (2) |
+| folder-push | 0 (0) | – | – | – | – | – | – |
+| idle | **1** (1) | 0.01 (0.01) | 0.01 (0.01) | 0.01 (0.01) | 0.00 (0.00) | not measured | 0 (0) |
 
 Resident memory: 400.0 (524.3) MB.
 ";
@@ -211,6 +216,17 @@ Resident memory: 400.0 (524.3) MB.
         let runs = [0, 2, 0].map(|frames| run(vec![scene("idle", frames, 10, 0, None)], 1));
         let table = render("t", &runs);
         assert!(table.contains("| idle | 0 (2) | 0.00 (0.01) |"), "{table}");
+    }
+
+    #[test]
+    fn the_worst_frame_has_a_column_of_its_own() {
+        let mut long = scene("add-sheet", 200, 10, 0, None);
+        long.frames[0].thread_us = 5000;
+        let table = render("t", &[run(vec![long], 1)]);
+        assert!(
+            table.contains("| add-sheet | 200 (200) | 0.01 (0.01) | 0.01 (0.01) | 5.00 (5.00) |"),
+            "{table}"
+        );
     }
 
     #[test]

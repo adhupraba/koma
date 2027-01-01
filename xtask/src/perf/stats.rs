@@ -63,6 +63,8 @@ pub struct SceneStats {
     pub thread_p50_us: u64,
     /// Its 99th percentile.
     pub thread_p99_us: u64,
+    /// The largest: the one frame that creates a page, sheet or menu, which the percentiles leave out.
+    pub thread_worst_us: u64,
     /// The 99th percentile of the picture hook.
     pub pictures_p99_us: u64,
     /// See [`missed`].
@@ -80,6 +82,7 @@ pub fn summarise(scene: &Scene) -> SceneStats {
         frames: scene.frames.len() as u64,
         thread_p50_us: percentile(&thread, 50),
         thread_p99_us: percentile(&thread, 99),
+        thread_worst_us: percentile(&thread, 100),
         pictures_p99_us: percentile(&of(|frame| frame.pictures_us), 99),
         missed: missed(scene),
         late: late(scene),
@@ -267,6 +270,7 @@ mod tests {
                 frames: 3,
                 thread_p50_us: 22,
                 thread_p99_us: 33,
+                thread_worst_us: 33,
                 pictures_p99_us: 3,
                 missed: Some(2),
                 late: 1,
@@ -278,11 +282,23 @@ mod tests {
                 frames: 0,
                 thread_p50_us: 0,
                 thread_p99_us: 0,
+                thread_worst_us: 0,
                 pictures_p99_us: 0,
                 missed: None,
                 late: 0,
             }
         );
+    }
+
+    #[test]
+    fn one_long_frame_shows_in_the_worst_and_not_in_the_p99() {
+        let mut scene = began(&[0; 200], None);
+        for frame in &mut scene.frames {
+            frame.thread_us = 10;
+        }
+        scene.frames[0].thread_us = 900;
+        let stats = summarise(&scene);
+        assert_eq!((stats.thread_p99_us, stats.thread_worst_us), (10, 900));
     }
 
     #[test]
