@@ -36,6 +36,8 @@ struct Stage {
     events: Rc<RefCell<Vec<Event>>>,
     /// What the elements of the page did.
     used: Rc<RefCell<Vec<String>>>,
+    /// What the grids of folder pages said is near the visible part: the scope, the first place and the end.
+    spans: Rc<RefCell<Vec<(i32, i32, i32)>>>,
 }
 
 impl Stage {
@@ -54,6 +56,11 @@ impl Stage {
         let used = Rc::new(RefCell::new(Vec::new()));
         let log = used.clone();
         window.on_used(move |name| log.borrow_mut().push(name.into()));
+        let spans = Rc::new(RefCell::new(Vec::new()));
+        let log = spans.clone();
+        ui::FilesBridge::get(&window).on_titles_visible(move |scope, first, end| {
+            log.borrow_mut().push((scope, first, end));
+        });
         window.show().unwrap();
         ui::PageBridge::get(&window).set_drawn(true);
         let stage = Self {
@@ -62,6 +69,7 @@ impl Stage {
             clock,
             events,
             used,
+            spans,
         };
         stage.bridge.update(|shell, _| shell.set_base(&[BAR, PAGE]));
         stage.settle();

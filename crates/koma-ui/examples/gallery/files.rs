@@ -2,9 +2,12 @@
 
 use super::bind::Bridge;
 use super::{Strings, ui};
-use koma_core::{ItemId, ScanNow, SourceId, SourceNow, SourceState, SourcesNow, VPath};
+use koma_core::{
+    Card, CardKind, ItemId, ItemState, Progress, ScanNow, SourceId, SourceNow, SourceState,
+    SourcesNow, VPath,
+};
 use koma_ui::data::{
-    FilesData, FolderData, FolderListing, SourceKind, SourceTile, TitleRow, VideoRow,
+    FilesData, FolderData, FolderListing, SourceKind, SourceTile, TitleData, VideoRow,
 };
 use koma_ui::files::{FilesIntent, FilesPage, FolderPage};
 use koma_ui::focus::Scope;
@@ -144,10 +147,9 @@ impl State {
             visit: self.visit,
             folders: Vec::new(),
             titles: titles
-                .map(|((index, title), year)| TitleRow {
-                    item: ItemId(index.try_into().unwrap_or_default()),
-                    title: (*title).to_owned(),
-                    year: Some(year),
+                .map(|((index, title), year)| {
+                    let item = ItemId(index.try_into().unwrap_or_default());
+                    title_data(item, title, year)
                 })
                 .collect(),
             videos: (0..videos)
@@ -164,6 +166,31 @@ impl State {
             folders: folders.iter().filter_map(|name| below(name)).collect(),
         });
         page
+    }
+}
+
+/// A film of a folder, without a picture, on a dark colour of its own.
+fn title_data(item: ItemId, title: &str, year: u16) -> TitleData {
+    let shade = u8::try_from(item.0.rem_euclid(4) * 16).unwrap_or(0);
+    TitleData {
+        card: Card {
+            id: item,
+            kind: CardKind::Film,
+            key: None,
+            title: title.to_owned(),
+            show_title: None,
+            year: Some(year),
+            state: ItemState::default(),
+            progress: Progress::Unwatched,
+            poster: None,
+            backdrop: None,
+            blurhash: None,
+            wash: None,
+            length: None,
+            rating_tenths: None,
+            genres: Vec::new(),
+        },
+        placeholder: Some([40 + shade, 30, 70 - shade]),
     }
 }
 
@@ -212,7 +239,7 @@ impl Demo {
         let state = &mut *self.state.borrow_mut();
         let mut page = state.folder(source, folder);
         self.bridge
-            .show_folder(scope, &mut page, &Strings::english());
+            .show_folder(scope, &mut page, &Strings::english(), |_| None);
         if let Some(at) = page.next_wake() {
             let demo = self.clone();
             let wait = at.saturating_sub(state.start.elapsed());
@@ -263,7 +290,19 @@ impl Demo {
         state.files.data(data.clone());
         if let Some(page) = state.folders.get_mut(&scope.0) {
             page.files(&data);
-            self.bridge.show_folder(scope, page, &Strings::english());
+            self.bridge
+                .show_folder(scope, page, &Strings::english(), |_| None);
+        }
+    }
+
+    /// Draws the cards of the films that the grid of a folder page says are near the visible part.
+    fn titles_visible(&self, scope: Scope, first: i32, end: i32) {
+        let place = |place: i32| usize::try_from(place).unwrap_or(0);
+        let state = &mut *self.state.borrow_mut();
+        if let Some(page) = state.folders.get_mut(&scope.0) {
+            page.titles_visible(place(first), place(end));
+            self.bridge
+                .show_folder(scope, page, &Strings::english(), |_| None);
         }
     }
 
@@ -276,7 +315,8 @@ impl Demo {
                 return;
             };
             let text = page.due(elapsed, &Strings::english());
-            self.bridge.show_folder(scope, page, &Strings::english());
+            self.bridge
+                .show_folder(scope, page, &Strings::english(), |_| None);
             text
         };
         if let Some(text) = text {
@@ -307,6 +347,10 @@ pub fn connect(window: &ui::AppWindow, bridge: &Bridge) {
     let chosen = demo.clone();
     ui::FilesBridge::get(window).on_chosen(move |scope, node| {
         chosen.chosen(Scope(scope), &node);
+    });
+    let visible = demo.clone();
+    ui::FilesBridge::get(window).on_titles_visible(move |scope, first, end| {
+        visible.titles_visible(Scope(scope), first, end);
     });
     ui::Gallery::get(window).on_open_demo(move |name| {
         if let Some((source, path)) = self::demo(&name) {

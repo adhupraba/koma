@@ -794,6 +794,21 @@ fn rich_film(id: i64, title: &str, poster: Option<&str>) -> Card {
     card
 }
 
+#[test]
+fn a_title_with_a_line_break_is_drawn_on_one_line() {
+    let mut page = TitlesPage::new(TitleKind::Film, 1);
+    assert!(take_list(&mut page, &[7]));
+    let request = page.visible(0, 1).cards.expect("cards are due");
+    let card = film(7, "a\nb");
+    assert!(page.cards(cards_data(
+        request.request,
+        request.kind,
+        vec![title_data(card, None)]
+    )));
+    let view = page.show(&Strings::english(), None).0;
+    assert_eq!(view.cells[0].title, "a b");
+}
+
 fn take_list(page: &mut TitlesPage, ids: &[i64]) -> bool {
     let request = page.needs_list().expect("a list is due");
     page.list(list_data(request.visit, request.request, request.kind, ids))

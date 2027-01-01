@@ -20,7 +20,9 @@ With Slint types:
   result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`;
   `show_confirm` fills `ConfirmBridge`. Both sheets report their buttons through `acted` of their global. `show_files`
   and `show_folder` draw a view-model on the page with that focus scope; what is chosen there arrives at
-  `FilesBridge.chosen`. `show_library`, `show_add_files` and `show_settings` fill `LibraryBridge`, `AddFilesBridge` and
+  `FilesBridge.chosen`. The films and shows of a folder are poster cards in the `PosterGrid` of the Films and Shows
+  pages: the grid reports the span near the visible part at `FilesBridge.titles-visible`, and `show_folder` takes the
+  same image resolver as `show_titles`. `show_library`, `show_add_files` and `show_settings` fill `LibraryBridge`, `AddFilesBridge` and
   `SettingsBridge`. `show_titles` fills one tab's `TitlesState` and `TitleCardCell` rows from a `TitlesPage`, taking an
   image resolver `Fn(&PictureRequest) -> Option<slint::Image>` (it never asks the pictures service itself) and keeping
   existing rows by identity. `apply_pictures` puts arrived pictures into rows matching a `PictureRequest` by `(key, size)`

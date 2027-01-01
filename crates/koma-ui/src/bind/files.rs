@@ -1,14 +1,14 @@
 //! Puts what the Files page and the folder pages show into the window. It decides nothing: see `files.rs`.
 #![forbid(unsafe_code)]
 
-use super::Bridge;
-use crate::files::{
-    FilesPage, FilesView, FolderEntry, FolderPage, FolderView, TitleEntry, VideoEntry,
-};
+use super::titles::TitleModel;
+use super::{Bridge, number};
+use crate::data::PictureRequest;
+use crate::files::{FilesPage, FilesView, FolderEntry, FolderPage, FolderView, VideoEntry};
 use crate::focus::Scope;
 use crate::strings::Strings;
 use crate::ui;
-use slint::{Global, Model, ModelRc, VecModel};
+use slint::{Color, Global, Model, ModelRc, VecModel};
 use std::rc::Rc;
 
 /// The state of one folder page, in a model that stays while the page does.
@@ -20,12 +20,13 @@ pub(super) struct Folder {
     model: FolderModel,
     /// The lists that the model has the rows of. They are made into rows again only when they differ.
     lists: Lists,
+    /// The poster cards of the films and shows, and the pictures they ask for.
+    pub(super) titles: TitleModel,
 }
 
 #[derive(Default)]
 struct Lists {
     folders: Option<Rc<Vec<FolderEntry>>>,
-    titles: Option<Rc<Vec<TitleEntry>>>,
     videos: Option<Rc<Vec<VideoEntry>>>,
 }
 
@@ -42,16 +43,39 @@ impl Bridge {
     }
 
     /// Shows the folder page whose focus scope is `scope`. The focus stays with the entry it is on. Call it as soon as
-    /// the page is open, also when nothing is known yet: a page without an element gives the focus to none.
-    pub fn show_folder(&self, scope: Scope, page: &mut FolderPage, strings: &Strings) {
+    /// the page is open, also when nothing is known yet: a page without an element gives the focus to none. `image`
+    /// gives the picture that is already loaded for a request, if any; it never asks the pictures service for one.
+    pub fn show_folder(
+        &self,
+        scope: Scope,
+        page: &mut FolderPage,
+        strings: &Strings,
+        image: impl Fn(&PictureRequest) -> Option<slint::Image>,
+    ) {
+        self.show_folder_in(scope, page, strings, &image);
+    }
+
+    fn show_folder_in(
+        &self,
+        scope: Scope,
+        page: &mut FolderPage,
+        strings: &Strings,
+        image: &dyn Fn(&PictureRequest) -> Option<slint::Image>,
+    ) {
         let focused = self.focused_in(scope);
         let (view, moved) = page.show(strings, focused.as_deref());
         let start = view.start.clone();
+        let window = self.0.window.upgrade();
+        let velvet = window.map_or_else(Color::default, |window| {
+            ui::Palette::get(&window).get_velvet()
+        });
         {
             let mut folders = self.0.folders.borrow_mut();
             let folder = folders.entry(scope.0).or_default();
+            let cells = folder.titles.show(&view.title_cells, velvet, image);
             let shown = folder.model.row_data(0);
-            let state = folder_state(view, shown.as_ref(), &mut folder.lists);
+            let mut state = folder_state(view, shown.as_ref(), &mut folder.lists);
+            state.title_cells = cells;
             if shown.is_none() {
                 folder.model.push(state);
             } else if shown.as_ref() != Some(&state) {
@@ -175,12 +199,8 @@ fn folder_state(
             &shown.folders,
             folder_cell,
         ),
-        titles: rows(view.titles, &mut made_from.titles, &shown.titles, |row| {
-            ui::TitleCell {
-                title: row.title.as_str().into(),
-                year: row.year.as_str().into(),
-            }
-        }),
+        titles_count: number(view.titles_count),
+        title_cells: shown.title_cells.clone(),
         videos: rows(view.videos, &mut made_from.videos, &shown.videos, |video| {
             ui::VideoCell {
                 name: video.name.as_str().into(),

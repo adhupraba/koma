@@ -14,6 +14,7 @@ use crate::data::{
     PictureRequest, PictureSize, TitleData, TitlesCardsData, TitlesGenresData, TitlesListData,
 };
 use crate::files::Moved;
+use crate::names::on_one_line;
 use crate::overlay::Item;
 use crate::strings::Strings;
 
@@ -1110,7 +1111,7 @@ impl TitlesPage {
     }
 }
 
-fn clamp_span(len: usize, first: usize, end: usize) -> (usize, usize) {
+pub(crate) fn clamp_span(len: usize, first: usize, end: usize) -> (usize, usize) {
     let start = first.min(len);
     let end = end.clamp(start, len);
     (start, end)
@@ -1124,12 +1125,17 @@ fn picture_size(grid: bool) -> PictureSize {
     }
 }
 
-fn loaded_cell(index: usize, data: &TitleData, grid: bool, strings: &Strings) -> TitleCell {
+pub(crate) fn loaded_cell(
+    index: usize,
+    data: &TitleData,
+    grid: bool,
+    strings: &Strings,
+) -> TitleCell {
     let card = &data.card;
     TitleCell {
         index,
         loaded: true,
-        title: card.title.clone(),
+        title: on_one_line(&card.title),
         line: subtitle(card, strings),
         genres: genres_label(card),
         year: card.year.map_or_else(String::new, |year| year.to_string()),

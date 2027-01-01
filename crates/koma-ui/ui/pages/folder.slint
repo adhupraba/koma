@@ -10,6 +10,7 @@ import { Strings } from "../strings.slint";
 import { Icons, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
 import { CrumbCell, FilesBridge, FolderState } from "bridge.slint";
 import { Heading } from "heading.slint";
+import { PosterGrid } from "poster-grid.slint";
 
 // An entry of the breadcrumb that leads somewhere.
 component CrumbLink inherits Control {
@@ -219,34 +220,25 @@ export component FolderScreen inherits VerticalLayout {
             }
         }
     }
-    if root.folder.titles.length > 0: VerticalLayout {
+    if root.folder.titles-count > 0: VerticalLayout {
         padding-top: Space.section-top;
-        spacing: Space.list-head-gap;
+        // The bulbs of the last row hang below the grid.
+        padding-bottom: Space.section-top;
+        spacing: Space.section-gap;
         Heading {
             text: Strings.folder-titles;
         }
-        titles := Rows {
+        PosterGrid {
             scope: root.scope;
             node: "titles";
-            count: root.folder.titles.length;
+            count: root.folder.titles-count;
             viewport: root.viewport;
-            cell-height: Size.list-row-height;
-            Panel {
-                width: titles.cell-width;
-                height: titles.height;
+            titles: root.folder.title-cells;
+            span-moved(first, end) => {
+                FilesBridge.titles-visible(root.scope, first, end);
             }
-            for index in titles.cells: ListRow {
-                x: titles.cell-x(index);
-                y: titles.cell-y(index);
-                width: titles.cell-width;
-                height: titles.cell-height;
-                first: index == 0;
-                lights: false;
-                scope: root.scope;
-                node: titles.id(index);
-                icon: Icons.film-strip;
-                title: root.folder.titles[index].title;
-                line: root.folder.titles[index].year;
+            chosen(node) => {
+                FilesBridge.chosen(root.scope, node);
             }
         }
     }

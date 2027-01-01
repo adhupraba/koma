@@ -2,39 +2,17 @@
 import { Button, ButtonKind, RoundButton, RoundKind } from "../components/button.slint";
 import { Label } from "../components/label.slint";
 import { LinkButton } from "../components/link.slint";
-import { PosterCard } from "../components/poster-card.slint";
 import { SortButton } from "../components/sort-button.slint";
 import { TitleListRow, TitleListState } from "../components/title-row.slint";
 import { Span } from "../shell/bridge.slint";
-import { Grid, Rows } from "../shell/list.slint";
+import { Rows } from "../shell/list.slint";
 import { Strings } from "../strings.slint";
 import { Icons, Palette, Size, Space, Type } from "../theme/theme.slint";
 import { TitleCardCell, TitleKindUi, TitleStateUi, TitlesBridge, TitlesState } from "bridge.slint";
+import { EmptyTitle, PosterGrid } from "poster-grid.slint";
 
-// The grid and the list lie in conditionals, so they report their span from inside: after the first layout
+// The list lies in a conditional, so it reports its span from inside: after the first layout
 // and whenever it moves. Before layout the span is not real yet, so the first report waits a turn.
-component TitlesGrid inherits Grid {
-    callback span-moved(first: int, end: int);
-    property <Span> seen: root.span;
-    property <bool> pending;
-    init => {
-        root.pending = true;
-    }
-    changed seen => {
-        if !root.pending {
-            root.span-moved(root.seen.first, root.seen.end);
-        }
-    }
-    Timer {
-        interval: 0ms;
-        running: root.pending;
-        triggered => {
-            root.pending = false;
-            root.span-moved(root.seen.first, root.seen.end);
-        }
-    }
-}
-
 component TitlesRows inherits Rows {
     callback span-moved(first: int, end: int);
     property <Span> seen: root.span;
@@ -67,18 +45,7 @@ export component TitlesScreen inherits VerticalLayout {
 
     property <TitleKindUi> kind: root.films ? TitleKindUi.films : TitleKindUi.shows;
     // The cell shown when the model has no row for a visible index.
-    out property <TitleCardCell> empty-cell: {
-        title: "",
-        line: "",
-        genres: "",
-        year: "",
-        length: "",
-        score: "",
-        state: TitleStateUi.loading,
-        lit: 0,
-        placeholder: Palette.velvet,
-        description: "",
-    };
+    out property <TitleCardCell> empty-cell: EmptyTitle.cell;
 
     alignment: start;
     padding-bottom: Space.page-bottom;
@@ -209,34 +176,17 @@ export component TitlesScreen inherits VerticalLayout {
 
     if root.state.grid && root.state.total > 0: VerticalLayout {
         padding-top: Space.grid-top;
-        grid := TitlesGrid {
+        grid := PosterGrid {
             scope: root.scope;
             node: "titles";
             count: root.state.total;
             viewport: root.viewport;
-            cell-width: Size.poster-grid-width;
-            cell-height: Size.poster-grid-height + Size.poster-texts-height;
+            titles: root.state.cells;
             span-moved(first, end) => {
                 TitlesBridge.visible(root.scope, root.kind, first, end);
             }
-            for index[i] in grid.cells: PosterCard {
-                property <TitleCardCell> cell: i < root.state.cells.length ? root.state.cells[i] : root.empty-cell;
-                x: grid.cell-x(index);
-                y: grid.cell-y(index);
-                width: Size.poster-grid-width;
-                height: Size.poster-grid-height + Size.poster-texts-height + Space.card-bulbs-gap + Size.bulb-small;
-                scope: root.scope;
-                node: grid.id(index);
-                title: cell.title;
-                line: cell.line;
-                source: cell.source;
-                placeholder: cell.placeholder;
-                unwatched: cell.state == TitleStateUi.unwatched;
-                bulbs: cell.lit;
-                description: cell.description;
-                clicked => {
-                    TitlesBridge.chosen(root.scope, root.kind, self.node);
-                }
+            chosen(node) => {
+                TitlesBridge.chosen(root.scope, root.kind, node);
             }
         }
     }

@@ -26,6 +26,47 @@ pub(super) struct TitleModel {
     pub(super) requests: Vec<Option<PictureRequest>>,
 }
 
+impl TitleModel {
+    /// Makes the model hold the rows of these cards, each with the picture that `image` has for it, and gives the model.
+    pub(super) fn show(
+        &mut self,
+        cells: &[TitleCell],
+        velvet: Color,
+        image: &dyn Fn(&PictureRequest) -> Option<slint::Image>,
+    ) -> ModelRc<ui::TitleCardCell> {
+        let mut rows = Vec::with_capacity(cells.len());
+        let mut requests = Vec::with_capacity(cells.len());
+        for cell in cells {
+            let request = cell.picture.clone();
+            let source = request.as_ref().and_then(image).unwrap_or_default();
+            rows.push(title_card_cell(cell, source, velvet));
+            requests.push(request);
+        }
+        self.requests = requests;
+        keep(&ModelRc::from(self.cells.clone()), rows)
+    }
+
+    /// Puts each picture into the rows that asked for its key and size.
+    fn apply(&self, pictures: &[(PictureRequest, slint::Image)]) {
+        for (index, request) in self.requests.iter().enumerate() {
+            let Some(request) = request else {
+                continue;
+            };
+            let Some((_, image)) = pictures
+                .iter()
+                .find(|(each, _)| each.key == request.key && each.size == request.size)
+            else {
+                continue;
+            };
+            let Some(mut cell) = self.cells.row_data(index) else {
+                continue;
+            };
+            cell.source = image.clone();
+            self.cells.set_row_data(index, cell);
+        }
+    }
+}
+
 impl Titles {
     fn model_mut(&mut self, kind: TitleKind) -> &mut TitleModel {
         match kind {
@@ -69,20 +110,9 @@ impl Bridge {
                 note,
             } = view;
             let velvet = ui::Palette::get(&window).get_velvet();
-            let mut rows = Vec::with_capacity(cells.len());
-            let mut requests = Vec::with_capacity(cells.len());
-            for cell in cells.iter() {
-                let request = cell.picture.clone();
-                let source = request.as_ref().and_then(image).unwrap_or_default();
-                rows.push(title_card_cell(cell, source, velvet));
-                requests.push(request);
-            }
             let cells = {
                 let mut titles = self.0.titles.borrow_mut();
-                let model = titles.model_mut(kind);
-                model.requests = requests;
-                let shown = ModelRc::from(model.cells.clone());
-                keep(&shown, rows)
+                titles.model_mut(kind).show(&cells, velvet, image)
             };
             let (has_note, note_title, note_body, note_clear, note_add) = match note {
                 Some(note) => (
@@ -115,28 +145,16 @@ impl Bridge {
         self.move_focus_to(scope, moved);
     }
 
-    /// Puts the pictures that have arrived into the rows that asked for them. Rows match a picture by its key and
-    /// size, so titles that share a poster key all receive it. Requests that match no row, and repeated requests, are
-    /// ignored; every other field of a row stays.
+    /// Puts the pictures that have arrived into the rows that asked for them, of the Films and Shows pages and of the
+    /// folder pages. Rows match a picture by its key and size, so titles that share a poster key all receive it.
+    /// Requests that match no row, and repeated requests, are ignored; every other field of a row stays.
     pub fn apply_pictures(&self, pictures: &[(PictureRequest, slint::Image)]) {
         let titles = self.0.titles.borrow();
-        for model in [&titles.films, &titles.shows] {
-            for (index, request) in model.requests.iter().enumerate() {
-                let Some(request) = request else {
-                    continue;
-                };
-                let Some((_, image)) = pictures
-                    .iter()
-                    .find(|(each, _)| each.key == request.key && each.size == request.size)
-                else {
-                    continue;
-                };
-                let Some(mut cell) = model.cells.row_data(index) else {
-                    continue;
-                };
-                cell.source = image.clone();
-                model.cells.set_row_data(index, cell);
-            }
+        let folders = self.0.folders.borrow();
+        let tabs = [&titles.films, &titles.shows];
+        let folders = folders.values().map(|folder| &folder.titles);
+        for model in tabs.into_iter().chain(folders) {
+            model.apply(pictures);
         }
     }
 

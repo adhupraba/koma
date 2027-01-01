@@ -2,7 +2,10 @@ use super::*;
 use koma_core::{ScanNow, SourceNow};
 use std::rc::Rc;
 
-use crate::data::{SourceKind, SourceTile, TitleRow, VideoRow};
+use koma_core::{Card, CardKind, ItemState, Progress};
+
+use crate::data::{PictureRequest, PictureSize, SourceKind, SourceTile, TitleData, VideoRow};
+use crate::titles::{TitleState, description_card};
 
 const DRIVE: SourceId = SourceId(7);
 const FILMS: SourceId = SourceId(3);
@@ -53,13 +56,29 @@ fn state(revision: u64, source: SourceId, state: SourceState) -> SourcesNow {
     states(revision, &[(source, state, ScanNow::No, false)])
 }
 
-fn titles(titles: &[(i64, &str, Option<u16>)]) -> Vec<TitleRow> {
-    let rows = titles.iter().map(|&(item, title, year)| TitleRow {
-        item: ItemId(item),
-        title: title.to_owned(),
-        year,
+/// Films with a poster and no wash, not yet watched.
+fn titles(titles: &[(i64, &str, Option<u16>)]) -> Vec<TitleData> {
+    let cards = titles.iter().map(|&(item, title, year)| TitleData {
+        card: Card {
+            id: ItemId(item),
+            kind: CardKind::Film,
+            key: None,
+            title: title.to_owned(),
+            show_title: None,
+            year,
+            state: ItemState::default(),
+            progress: Progress::Unwatched,
+            poster: Some(format!("poster-{item}")),
+            backdrop: None,
+            blurhash: None,
+            wash: None,
+            length: None,
+            rating_tenths: None,
+            genres: Vec::new(),
+        },
+        placeholder: None,
     });
-    rows.collect()
+    cards.collect()
 }
 
 fn videos(paths: &[(&str, i64)]) -> Vec<VideoRow> {
@@ -94,7 +113,9 @@ fn noir() -> FolderPage {
     page
 }
 
+/// What the page shows when its grid of films has reported that all of them are near the visible part.
 fn show(page: &mut FolderPage) -> FolderView {
+    page.titles_visible(0, usize::MAX);
     page.show(&Strings::english(), None).0
 }
 
@@ -110,9 +131,17 @@ fn folders(view: &FolderView) -> Vec<&str> {
 }
 
 fn title_texts(view: &FolderView) -> Vec<(&str, &str)> {
-    let titles = view.titles.iter();
-    titles
-        .map(|row| (row.title.as_str(), row.year.as_str()))
+    let cells = view.title_cells.iter();
+    cells
+        .map(|cell| (cell.title.as_str(), cell.line.as_str()))
+        .collect()
+}
+
+/// The places and titles of the cards that the page draws.
+fn cells(view: &FolderView) -> Vec<(usize, &str)> {
+    let cells = view.title_cells.iter();
+    cells
+        .map(|cell| (cell.index, cell.title.as_str()))
         .collect()
 }
 
@@ -159,7 +188,7 @@ fn either_half_can_come_first() {
     assert!(second.listing(listing));
     let half = show(&mut second);
     assert_eq!(folders(&half), ["Art", "zoo"]);
-    assert!(half.titles.is_empty() && half.videos.is_empty() && half.note.is_none());
+    assert!(half.titles_count == 0 && half.videos.is_empty() && half.note.is_none());
     assert!(second.data(data));
     for view in [show(&mut first), show(&mut second)] {
         assert_eq!(folders(&view), ["Art", "zoo"]);
@@ -177,7 +206,7 @@ fn a_half_of_an_old_visit_is_dropped() {
     assert!(!page.listing(listing(4, &["Noir/zoo"])));
     let view = show(&mut page);
     assert_eq!(note(&view), ("", "Looking…", false, false));
-    assert!(view.titles.is_empty() && view.folders.is_empty());
+    assert!(view.titles_count == 0 && view.folders.is_empty());
     assert!(page.data(data(6, &[(3, "Atlas", None)], &[])));
     assert!(page.listing(listing(6, &["Noir/Art"])));
     // What a page shows stays while it asks again.
@@ -385,7 +414,7 @@ fn an_empty_source_has_its_own_words() {
             true
         )
     );
-    assert!(view.titles.is_empty() && view.videos.is_empty() && view.folders.is_empty());
+    assert!(view.titles_count == 0 && view.videos.is_empty() && view.folders.is_empty());
 }
 
 #[test]
@@ -427,7 +456,7 @@ fn a_drive_away_says_so_and_offers_two_things() {
             true
         )
     );
-    assert!(view.titles.is_empty());
+    assert!(view.titles_count == 0 && view.title_cells.is_empty());
     assert_eq!(
         page.chosen("try-again", Duration::ZERO),
         Some(FilesIntent::TryAgain(DRIVE))
@@ -970,7 +999,7 @@ fn a_state_alone_leaves_the_lists_as_they_are() {
     assert!(page.files(&files(2, &[DRIVE], &["Noir"])));
     let after = show(&mut page);
     assert!(Rc::ptr_eq(&before.folders, &after.folders));
-    assert!(Rc::ptr_eq(&before.titles, &after.titles));
+    assert!(before.title_cells == after.title_cells && after.titles_count == 1);
     assert!(Rc::ptr_eq(&before.videos, &after.videos));
     assert!(page.data(data(4, &[(3, "Atlas", None)], &[])));
     assert_eq!(title_texts(&show(&mut page)), [("Atlas", "")]);
@@ -1056,4 +1085,76 @@ fn lists_that_arrive_take_the_focus_the_page_placed() {
     assert!(page.listing(listing(4, &["Noir/Art"])));
     assert_eq!(page.show(&strings, None).0.start, "folders/0");
     assert_eq!(to(&mut page, "folders/0"), None);
+}
+
+#[test]
+fn a_folder_draws_the_cards_that_its_grid_shows() {
+    let strings = Strings::english();
+    let mut films = titles(&[
+        (7, "Ember", Some(2018)),
+        (3, "Atlas", None),
+        (9, "Cove", Some(1999)),
+    ]);
+    films[1].card.poster = None;
+    films[1].placeholder = Some([1, 2, 3]);
+    let mut page = noir();
+    assert!(page.wanted_titles().is_empty() && page.visible_titles().is_empty());
+    assert!(page.data(FolderData {
+        titles: films.clone(),
+        ..data(4, &[], &[])
+    }));
+    // The count is that of the whole folder; no card is drawn before the grid says which are near.
+    let view = page.show(&strings, None).0;
+    assert_eq!((view.titles_count, view.start.as_str()), (3, "titles/0"));
+    assert!(view.title_cells.is_empty());
+    assert!(page.wanted_titles().is_empty() && page.visible_titles().is_empty());
+
+    page.titles_visible(1, 3);
+    let view = page.show(&strings, None).0;
+    assert_eq!(cells(&view), [(1, "Atlas"), (2, "Cove")]);
+    let [atlas, cove] = view.title_cells.as_slice() else {
+        panic!("two cards");
+    };
+    assert!(atlas.loaded && atlas.line.is_empty() && atlas.picture.is_none());
+    assert_eq!(atlas.placeholder, Some([1, 2, 3]));
+    assert_eq!(
+        (cove.line.as_str(), cove.state),
+        ("1999", TitleState::Unwatched)
+    );
+    assert_eq!(cove.placeholder, None);
+    assert_eq!(cove.description, description_card(&films[2].card, &strings));
+    let poster = PictureRequest {
+        key: "poster-9".to_owned(),
+        item: ItemId(9),
+        size: PictureSize::Grid,
+    };
+    assert_eq!(cove.picture.as_ref(), Some(&poster));
+    assert_eq!(page.visible_titles(), [ItemId(3), ItemId(9)]);
+    assert_eq!(page.wanted_titles(), [poster]);
+
+    // A span past the end or the wrong way round is cut to the folder.
+    page.titles_visible(2, 99);
+    assert_eq!(cells(&page.show(&strings, None).0), [(2, "Cove")]);
+    page.titles_visible(5, 1);
+    assert!(page.show(&strings, None).0.title_cells.is_empty());
+    assert!(page.visible_titles().is_empty());
+}
+
+#[test]
+fn a_grid_that_went_away_says_its_span_anew() {
+    let strings = Strings::english();
+    let mut page = noir();
+    assert!(page.data(data(4, &[(7, "Ember", None), (3, "Atlas", None)], &[])));
+    page.titles_visible(1, 2);
+    assert_eq!(cells(&page.show(&strings, None).0), [(1, "Atlas")]);
+    // While the drive is away there is no grid.
+    assert!(page.states(&state(2, DRIVE, SourceState::Away), Duration::ZERO));
+    let view = page.show(&strings, None).0;
+    assert!(view.titles_count == 0 && view.title_cells.is_empty());
+    assert!(page.visible_titles().is_empty() && page.wanted_titles().is_empty());
+    // The new grid has not reported yet: the cards of the old span would lie in the wrong places.
+    assert!(page.states(&state(3, DRIVE, SourceState::Connected), Duration::ZERO));
+    let view = page.show(&strings, None).0;
+    assert_eq!(view.titles_count, 2);
+    assert!(view.title_cells.is_empty());
 }

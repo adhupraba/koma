@@ -13,9 +13,26 @@ export struct FolderCell {
     name: string,
 }
 
-export struct TitleCell {
+// What a title card or row shows at its end: nothing while its card is not loaded yet.
+export enum TitleStateUi {
+    loading,
+    unwatched,
+    inProgress,
+    watched,
+}
+
+export struct TitleCardCell {
     title: string,
+    line: string,
+    genres: string,
     year: string,
+    length: string,
+    score: string,
+    state: TitleStateUi,
+    lit: int,
+    source: image,
+    placeholder: color,
+    description: string,
 }
 
 export struct VideoCell {
@@ -49,7 +66,9 @@ export struct FolderState {
     prohibited: bool,
     actions: bool,
     folders: [FolderCell],
-    titles: [TitleCell],
+    // How many films and shows there are, and the poster cards of those near the visible part.
+    titles-count: int,
+    title-cells: [TitleCardCell],
     videos: [VideoCell],
 }
 
@@ -59,6 +78,8 @@ export global FilesBridge {
     pure callback folder(scope: int) -> [FolderState];
     // An element of one of these pages was chosen.
     callback chosen(scope: int, node: string);
+    // The grid of films and shows of a folder page has those from `first` up to `end` near the visible part.
+    callback titles-visible(scope: int, first: int, end: int);
 }
 
 export struct LibraryFolderCell {
@@ -97,28 +118,6 @@ export global SettingsBridge {
 export enum TitleKindUi {
     films,
     shows,
-}
-
-// What a title card or row shows at its end: nothing while its card is not loaded yet.
-export enum TitleStateUi {
-    loading,
-    unwatched,
-    inProgress,
-    watched,
-}
-
-export struct TitleCardCell {
-    title: string,
-    line: string,
-    genres: string,
-    year: string,
-    length: string,
-    score: string,
-    state: TitleStateUi,
-    lit: int,
-    source: image,
-    placeholder: color,
-    description: string,
 }
 
 export struct TitlesState {

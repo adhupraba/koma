@@ -68,7 +68,7 @@ pub struct FolderData {
     /// The folders directly in it that hold a file of the library somewhere below, by name.
     pub folders: Vec<VPath>,
     /// The films and shows in it.
-    pub titles: Vec<TitleRow>,
+    pub titles: Vec<TitleData>,
     /// The videos in it.
     pub videos: Vec<VideoRow>,
 }
@@ -80,25 +80,6 @@ impl fmt::Debug for FolderData {
             .field("folders", &self.folders.len())
             .field("titles", &self.titles.len())
             .field("videos", &self.videos.len())
-            .finish_non_exhaustive()
-    }
-}
-
-/// A film or show of a folder.
-#[derive(Clone, PartialEq, Eq)]
-pub struct TitleRow {
-    /// The film or show.
-    pub item: ItemId,
-    /// Its title.
-    pub title: String,
-    /// The year it came out.
-    pub year: Option<u16>,
-}
-
-impl fmt::Debug for TitleRow {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TitleRow")
-            .field("item", &self.item)
             .finish_non_exhaustive()
     }
 }
@@ -577,11 +558,7 @@ mod tests {
             name: "Secret drive".to_owned(),
             items: 4,
         };
-        let title = TitleRow {
-            item: ItemId(9),
-            title: "Secret film".to_owned(),
-            year: Some(1999),
-        };
+        let title = title_data(9, "Secret film", None);
         let video = VideoRow {
             path: path("Secret folder/secret.mkv"),
             item: ItemId(3),

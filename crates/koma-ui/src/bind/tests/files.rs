@@ -2,10 +2,13 @@
 
 use super::*;
 use crate::data::{
-    FilesData, FolderData, FolderListing, SourceKind, SourceTile, TitleRow, VideoRow,
+    FilesData, FolderData, FolderListing, SourceKind, SourceTile, TitleData, VideoRow,
 };
 use crate::files::{FilesPage, FolderPage};
-use koma_core::{ItemId, ScanNow, SourceId, SourceNow, SourceState, SourcesNow, VPath};
+use koma_core::{
+    Card, CardKind, ItemId, ItemState, Progress, ScanNow, SourceId, SourceNow, SourceState,
+    SourcesNow, VPath,
+};
 use std::time::Duration;
 
 const DRIVE: SourceId = SourceId(7);
@@ -45,10 +48,25 @@ fn state(revision: u64, state: SourceState, hourly: bool) -> SourcesNow {
 }
 
 fn content(titles: &[&str], videos: usize) -> FolderData {
-    let titles = (1..).zip(titles).map(|(item, title)| TitleRow {
-        item: ItemId(item),
-        title: (*title).to_owned(),
-        year: Some(2018),
+    let titles = (1..).zip(titles).map(|(item, title)| TitleData {
+        card: Card {
+            id: ItemId(item),
+            kind: CardKind::Film,
+            key: None,
+            title: (*title).to_owned(),
+            show_title: None,
+            year: Some(2018),
+            state: ItemState::default(),
+            progress: Progress::Unwatched,
+            poster: Some(format!("poster-{item}")),
+            backdrop: None,
+            blurhash: None,
+            wash: None,
+            length: None,
+            rating_tenths: None,
+            genres: Vec::new(),
+        },
+        placeholder: None,
     });
     let videos = (0..videos).map(|index| VideoRow {
         path: path(&format!("Noir/clip {index:05}.mkv")),
@@ -104,12 +122,37 @@ impl Stage {
         self.show_folder(scope, page);
         self.pass(400);
         self.settle();
+        // The page has slid in: more of it may be near the visible part now.
+        self.answer_spans(scope, page);
         scope
     }
 
     fn show_folder(&self, scope: Scope, page: &mut FolderPage) {
-        self.bridge.show_folder(scope, page, &Strings::english());
+        self.draw_folder(scope, page);
+        self.answer_spans(scope, page);
+    }
+
+    fn draw_folder(&self, scope: Scope, page: &mut FolderPage) {
+        self.bridge
+            .show_folder(scope, page, &Strings::english(), |_| None);
         self.settle();
+    }
+
+    /// Does what the owner does when the grid of films says which of them are near the visible part.
+    fn answer_spans(&self, scope: Scope, page: &mut FolderPage) {
+        let reports = self.spans.take();
+        let last = reports.iter().rev().find(|(from, ..)| *from == scope.0);
+        if let Some(&(_, first, end)) = last {
+            let place = |place: i32| usize::try_from(place).unwrap();
+            page.titles_visible(place(first), place(end));
+            self.draw_folder(scope, page);
+        }
+    }
+
+    /// The poster cards that the window holds for a folder page.
+    fn title_cells(&self, scope: Scope) -> Vec<ui::TitleCardCell> {
+        let model = ui::FilesBridge::get(&self.window).invoke_folder(scope.0);
+        model.row_data(0).unwrap().title_cells.iter().collect()
     }
 
     /// The items of a list that have an element, in the window or not.
@@ -236,7 +279,7 @@ fn a_folder_page_lists_folders_titles_and_videos() {
     );
     assert_eq!(
         stage.find("Ember").accessible_description().unwrap(),
-        "2018"
+        "2018, Unwatched"
     );
     assert!(!stage.exists("Koma checks this folder every hour."));
     // The page opens on its first entry. From the favourite button down through all of it.
@@ -273,14 +316,20 @@ fn a_folder_page_lists_folders_titles_and_videos() {
     );
     stage.press(SlintKey::UpArrow);
     assert_eq!(stage.focused(), "titles/0");
-    // A row does nothing yet: playing comes with the player.
+    // A card is chosen, although nothing comes of it until there is a detail page.
     stage.press(SlintKey::Return);
     stage.press(SlintKey::UpArrow);
     assert_eq!(stage.focused(), "folders/0");
     stage.pass(500);
     stage.settle();
     stage.click("Art");
-    assert_eq!(chosen.take(), [(scope.0, "folders/0".to_owned())]);
+    assert_eq!(
+        chosen.take(),
+        [
+            (scope.0, "titles/0".to_owned()),
+            (scope.0, "folders/0".to_owned())
+        ]
+    );
 }
 
 #[test]
@@ -361,7 +410,8 @@ fn a_state_alone_leaves_the_rows_of_the_window() {
     page.states(&state(2, SourceState::Connected, true), Duration::ZERO);
     stage.show_folder(scope, &mut page);
     assert!(rows().hourly);
-    assert!(rows().videos == before.videos && rows().titles == before.titles);
+    assert!(rows().videos == before.videos && rows().title_cells == before.title_cells);
+    assert_eq!(rows().titles_count, 1);
 }
 
 #[test]
@@ -522,7 +572,7 @@ fn a_page_can_be_shown_after_the_window_is_gone() {
     let strings = Strings::english();
     bridge.show_files(scope, &mut FilesPage::new(1), &strings);
     let mut folder = noir(content(&["Ember"], 0), &[]);
-    bridge.show_folder(scope, &mut folder, &strings);
+    bridge.show_folder(scope, &mut folder, &strings, |_| None);
 }
 
 #[test]
@@ -539,4 +589,106 @@ fn the_state_of_a_page_that_is_gone_is_dropped() {
     stage.pass(400);
     stage.settle();
     assert_eq!(bridge.invoke_folder(scope.0).row_count(), 0);
+}
+
+/// A picture that is told apart from others by its width.
+fn picture(width: u32) -> slint::Image {
+    slint::Image::from_rgba8(SharedPixelBuffer::new(width, 1))
+}
+
+#[test]
+fn the_films_of_a_folder_are_poster_cards_in_a_grid() {
+    let (stage, _, chosen) = Stage::files();
+    let mut page = noir(content(&["Ember", "Atlas", "Cove"], 1), &[]);
+    let scope = stage.folder(&mut page);
+    let card = stage.find("Ember");
+    assert_eq!(card.accessible_role(), Some(AccessibleRole::Button));
+    assert_eq!(card.accessible_description().unwrap(), "2018, Unwatched");
+    assert_eq!((card.size().width, card.size().height), (168.0, 315.0));
+    let (first, second) = (
+        card.absolute_position(),
+        stage.find("Atlas").absolute_position(),
+    );
+    assert_eq!((second.x - first.x, second.y - first.y), (192.0, 0.0));
+    assert_eq!(stage.focused(), "titles/0");
+    stage.press(SlintKey::RightArrow);
+    assert_eq!(stage.focused(), "titles/1");
+    stage.press(SlintKey::Return);
+    stage.click("Cove");
+    assert_eq!(
+        chosen.take(),
+        [
+            (scope.0, "titles/1".to_owned()),
+            (scope.0, "titles/2".to_owned())
+        ]
+    );
+    stage.press(SlintKey::DownArrow);
+    assert_eq!(stage.focused(), "videos/0");
+}
+
+#[test]
+fn the_grid_of_a_folder_says_its_span_without_a_scroll() {
+    let (stage, _, _) = Stage::files();
+    let mut page = noir(content(&["Ember"], 0), &[]);
+    stage
+        .bridge
+        .update(|shell, now| shell.open_page(Route::Folder("7/Noir".into()), now));
+    let scope = stage.current();
+    stage.draw_folder(scope, &mut page);
+    stage.pass(400);
+    stage.settle();
+    let reports = stage.spans.take();
+    assert_eq!(reports.last(), Some(&(scope.0, 0, 1)), "{reports:?}");
+}
+
+#[test]
+fn a_folder_with_ten_thousand_films_makes_few_cards() {
+    let (stage, _, _) = Stage::files();
+    let names: Vec<String> = (0..10_000)
+        .map(|index| format!("Film {index:05}"))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut page = noir(content(&names, 0), &[]);
+    let scope = stage.folder(&mut page);
+    let first = stage.built(scope, "titles");
+    assert_eq!(first.start, 0);
+    assert!((4..40).contains(&first.end), "{first:?}");
+    assert_eq!(stage.title_cells(scope).len(), first.end);
+    assert!(stage.exists("Film 00000"));
+    stage.wheel(480.0, 400.0, 0.0);
+    stage.wheel(480.0, 400.0, -6400.0);
+    stage.answer_spans(scope, &mut page);
+    let then = stage.built(scope, "titles");
+    assert!(then.start > 40 && then.len() < 40, "{then:?}");
+    let cells = stage.title_cells(scope);
+    assert_eq!(cells.len(), then.len());
+    assert_eq!(cells[0].title, format!("Film {:05}", then.start).as_str());
+}
+
+#[test]
+fn pictures_reach_the_cards_of_a_folder_and_go_with_it() {
+    let (stage, _, _) = Stage::files();
+    let mut page = noir(content(&["Ember", "Atlas"], 0), &[]);
+    let scope = stage.folder(&mut page);
+    let widths = || -> Vec<u32> {
+        let cells = stage.title_cells(scope);
+        cells.iter().map(|cell| cell.source.size().width).collect()
+    };
+    assert_eq!(widths(), [0, 0]);
+    // A picture that is loaded already is in the card at once.
+    stage
+        .bridge
+        .show_folder(scope, &mut page, &Strings::english(), |request| {
+            (request.item == ItemId(2)).then(|| picture(3))
+        });
+    assert_eq!(widths(), [0, 3]);
+    // One that arrives later goes to the card that asked for it.
+    let wanted = page.wanted_titles();
+    stage
+        .bridge
+        .apply_pictures(&[(wanted[0].clone(), picture(5))]);
+    assert_eq!(widths(), [5, 3]);
+    stage.bridge.clear_pictures(scope, None);
+    let model = ui::FilesBridge::get(&stage.window).invoke_folder(scope.0);
+    assert_eq!(model.row_count(), 0);
 }

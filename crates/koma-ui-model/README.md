@@ -37,7 +37,10 @@ Times are passed in, so no module reads a clock.
   `show` gives what to draw and where the focus goes when entries moved, `chosen` what an element asks for
   (`FilesIntent`). Time is passed in: at `next_wake` the owner calls `due`, which gives the toast that follows "Try
   again" and ends the wait for a listing (10 s), and shows the page again. The lists of a folder page are made when an
-  answer arrives, not each time it is shown. Until the disk has listed a folder, its folders are those the library knows
+  answer arrives, not each time it is shown. The films and shows are poster cards: `FolderView::titles_count` counts
+  them all, `title_cells` holds the cards of the span that the grid reported with `titles_visible`, and `visible_titles`
+  and `wanted_titles` give their ids and pictures. A view without films resets the span, so a new grid reports it
+  anew. Until the disk has listed a folder, its folders are those the library knows
   (`FolderData::folders`). A visit is one time the user opens the page or comes back to it; a change of
   the library asks again with the same number, else the wait for the disk would start with each change. `states` takes
   the time too: the wait starts anew when a source that was away or empty can be used again, and the owner then asks
@@ -56,7 +59,7 @@ Times are passed in, so no module reads a clock.
   `NoticeClosed` once, with `open_settings` for the button that leads there; `look` gives it too when the sheet is gone
   and nobody said so (UI spec §3).
 - `data` — what `koma-app` gives the Files, folder, Library, Settings and Films and Shows pages: `SourceKind`, `SourceTile`, `FilesData`,
-  `FolderData` (the folders below it that the library knows, `TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData`, `ScanSummary` (including
+  `FolderData` (the folders below it that the library knows, `TitleData`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData`, `ScanSummary` (including
   `returned`), and for titles `TitleData` (`Card` with the optional dark `placeholder` from `room_from(wash)`), `TitlesListData`,
   `TitlesGenresData`, `TitlesCardsData`, `PictureSize` (`Grid` or `Row`) and `PictureRequest`. The data of a page carries
   the number of its `visit`. `Debug` leaves out names, titles, genres, paths and picture keys (ADR-0028).
