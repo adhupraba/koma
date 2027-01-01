@@ -179,6 +179,39 @@ fn a_click_on_the_picture_toggles() {
 }
 
 #[test]
+fn a_click_counts_after_a_click_opened_the_player() {
+    let screen = Screen::closed();
+    let stage = &screen.stage;
+    let tab = Stage::middle(&stage.find("Films"));
+    stage.click_at(tab.0, tab.1);
+    stage.pass(2000);
+    screen.show(&view());
+    stage.pass(5000);
+    stage.settle();
+    stage.events();
+    screen.click_picture();
+    assert_eq!(stage.events(), [TOGGLE]);
+}
+
+#[test]
+fn the_second_click_of_the_opening_double_click_does_not_toggle() {
+    let screen = Screen::closed();
+    let stage = &screen.stage;
+    // No slide, so that the picture is under the pointer at once.
+    stage.bridge.set_reduced_motion(true);
+    let tab = Stage::middle(&stage.find("Films"));
+    stage.click_at(tab.0, tab.1);
+    stage.events();
+    stage.bridge.show_player(Some(&view()));
+    stage.settle();
+    stage.click_at(tab.0, tab.1);
+    assert_eq!(stage.events(), [], "it is the rest of the double click");
+    stage.pass(1000);
+    stage.click_at(tab.0, tab.1);
+    assert_eq!(stage.events(), [TOGGLE], "the next click counts");
+}
+
+#[test]
 fn a_moved_pointer_and_other_keys_wake_the_player() {
     let screen = Screen::open();
     let stage = &screen.stage;

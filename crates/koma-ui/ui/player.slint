@@ -31,8 +31,11 @@ export global PlayerBridge {
 // The picture and what is not a control: a click plays or pauses. It keeps the wheel from the page below.
 component PictureArea inherits TouchArea {
     pointer-event(event) => {
-        if (event.kind == PointerEventKind.down) {
-            FocusBridge.pressed(event.button, !PlayerBridge.open);
+        // It says where a click began, as a control does: else the click before it, on the page, would judge it.
+        if (event.kind == PointerEventKind.down
+            && FocusBridge.pressed(event.button, !PlayerBridge.open)
+            && event.button == PointerEventButton.left) {
+            FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
         }
     }
     clicked => {
