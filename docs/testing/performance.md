@@ -1472,6 +1472,11 @@ only the kind of scene is the same. The wheel scenes are left out: the two turn 
 The gallery's own figures of [step 7](#step-7-the-interfaces-frames-2026-12-23) are lower (grid, arrow held 3.08); they
 were read with a coarser clock on another day, and why they differ was not looked into.
 
+**Added by pull request 9b:** the `tabs` row is not like for like either (8 grid openings against 4), and `sort-menu`
+and `folder-push` have the same weakness
+([why](#why-tabs-looked-slower-than-the-gallery-pull-request-9b-2027-01-02)). So do not read -0.65, -0.93 or -3.75 as the
+program being faster.
+
 **Decision** (the plan's rules, [pull request 9](../superpowers/plans/2027-01-01-phase1-step11-9-perf.md#what-happens-with-the-result)):
 rule 2 (the pictures' part over 0.5 ms at p99) does not hold, so `FRAME_PICTURES` stays 16. Rule 1 holds: the program is
 at most 0.32 ms above the gallery at p99 in scenes of the same kind (0.43 ms against the gallery's best run). So the
@@ -1525,18 +1530,85 @@ window's size, so that was not checked.
 | grid-arrow | 5.08 | grid, arrow held | 4.82 | +0.26 |
 | grid-bar | 5.44 | grid, bar dragged | 5.90 | -0.46 |
 | folder-push | 3.83 | grid, pushed page | 6.15 | -2.32 |
-| tabs | 6.22 | tabs | 4.83 | **+1.39** |
+| tabs | 6.22 | tabs | 4.83 | +1.39 (**not the same kind of scene**, see below) |
 | sort-menu | 4.41 | menu over grid | 4.37 | +0.04 |
 | add-sheet | 3.20 | glass sheet over grid | 3.70 | -0.50 |
 
 An earlier attempt lost two of its three gallery runs because the owner was using the desktop and the window drew almost
 no frames; all three were made again, and only the second set is used.
 
-**Decision** (the plan's [rules](../superpowers/plans/2027-01-01-phase1-step11-9-perf.md#what-happens-with-the-result)):
-rule 2 does not hold (pictures under 0.5 ms). Rule 1, **which held on the Radeon, does not hold on the RTX 4060**: `tabs`
-is 1.39 ms above the gallery at p99 (0.63 ms against the gallery's worst run). So rule 3 applies: profile it and fix it
-in a pull request 9b, with a new ADR if the bar cannot be met. The plan put 9b before pull request 10, whose first part
-(10a) is already on `main`. Nothing was profiled or changed here; `FRAME_PICTURES` stays 16.
+**Decision** (the plan's [rules](../superpowers/plans/2027-01-01-phase1-step11-9-perf.md#what-happens-with-the-result),
+replaced on 2027-01-02 after pull request 9b): rule 2 does not hold (pictures under 0.5 ms). Rule 1 **holds like for
+like**: the +1.39 ms of `tabs` comes from comparing unlike scenes
+([below](#why-tabs-looked-slower-than-the-gallery-pull-request-9b-2027-01-02)), so no fix for the gap and no new ADR.
+`FRAME_PICTURES` stays 16. The 2 ms budget stays missed, and pull request 22 judges it. (The first reading of this table,
+that rule 1 did not hold and rule 3 applied, was wrong.)
 
 **Not measured:** the Radeon on the 240 Hz screen, the RTX 4060 on the built-in panel, a maximised or full-screen window,
 a desktop with nothing else open, battery power, Windows and macOS.
+
+### Why `tabs` looked slower than the gallery (pull request 9b, 2027-01-02)
+Measured on the same laptop, RTX 4060 and window, with temporary instrumentation that is not in the repository.
+
+The two `tabs` scenes do different work. The `perf` scene switches between Films and Shows, so each of its 8 switches
+opens a poster grid. The gallery switches between Films and Home, so only 4 of its 8 do. Both scenes have 429 to 470
+frames, where the p99 is the 5th longest frame, and opening a grid costs two long frames. So the p99 is a typical grid
+opening in the program, and in the gallery the longest frame that is not one of its 4 grid openings. In the saved samples
+of the three runs, the longest 4 to 6 frames of `tabs` are all second frames of a switch.
+
+Changing only the other tab in the program (3 scenes each, alternating in one process):
+
+| `perf` scene | Grids opened | p99 of the 3 scenes (ms) |
+|---|---|---|
+| Films and Shows (as in `perf`) | 8 | 6.48, 6.72, 6.42 |
+| Films and Home (the gallery's pattern) | 4 | 3.90, 3.94, 3.66 |
+
+This shows that the number of grid openings decides the p99. It does not show that the program is faster than the
+gallery: the program's Home is still an empty page.
+
+The gallery frame by frame (3 scenes with p99 4.95, 6.09 and 5.54; the second had a stall of 487 ms and is left out).
+Counting the 4 grid openings twice, in place of the Home ones, gives a p99 of 6.25 and 6.15 ms. This is computed, not
+played. The program has 6.22 in the baseline and a median of 6.2 over nine scenes (5.57 to 6.72). So like for like the
+difference is about +0.2 ms or less, inside the 0.5 ms of rule 1.
+
+The same event in both, Films opened from Home:
+
+| Median (ms) | Program (n = 12) | Gallery (n = 8) |
+|---|---|---|
+| First frame | 3.38 | 4.15 |
+| Second frame | 5.80 | 6.25 |
+
+Films opened from Shows is dearer in the program (second frame 6.58 ms, n = 8), as two grids are drawn while they fade;
+the gallery has no such switch.
+
+On the Radeon both scenes had fewer frames (342 to 347 in the program at 165 Hz), where the p99 is the 4th longest frame
+and can still be a grid opening in the gallery. This is inferred from the frame counts; the gallery was not recorded frame
+by frame there.
+
+**A rule for later comparisons.** When a scene creates something N times, those frames are its longest, and it draws fewer
+than about 100 × N frames, its p99 is one of the creation frames. Compare such scenes only with equal numbers of equal
+actions, or compare the creation frames themselves. `sort-menu` (10 actions against the gallery's 14) and `folder-push`
+(another kind of page) have the same weakness.
+
+**Where a grid opening's time goes** (processor-time samples every 1 ms over 60 switches, so about ±0.1 ms a part): most
+of it is Slint creating, shaping and drawing 35 new cards, with components that the gallery uses too. Shaping and drawing
+text is the largest part of the second frame (about 1.3 ms of 3.4 ms of drawing). The program's own work is about 0.5 ms
+of that frame. Steady fade frames already take about 1.9 ms at p50, so opening a grid within 2 ms would need the cards
+spread over several frames or fewer texts shaped at once. That is a design question for pull request 22.
+
+**One saving found, which is not the cause of the gap.** A poster card created its 12 progress bulbs even when they were
+hidden, 420 unseen elements for 35 cards without progress. It now creates them only when a bulb is lit. Tried before the
+change was made, with the same condition in a temporary build (runs in the order B A B A, 6 scenes and 48 switches each):
+
+| Median (ms) | Bulbs always | Bulbs on demand |
+|---|---|---|
+| First frame of a grid opening | 4.12 | 3.23 |
+| Second frame | 6.21 | 5.83 (within noise) |
+| p99 of a scene | 6.18 | 5.68 (within noise) |
+
+No p99 gain is claimed, and the 2 ms budget is not reached. The committed baselines and the tables above were measured
+before the change and were not measured again. Not tried: cards that have progress, scrolling and the Radeon.
+
+**Limits.** One machine and one evening, with a browser and other programs open. One sampling run drew no frame and was
+repeated; the first run of the program saw input and has one stall. The gallery side rests on 2 clean scenes, and its p99
+with 8 grid openings is computed. The p99 of the unchanged program scene moved by 1.15 ms between scenes that day.
