@@ -192,6 +192,8 @@ pub struct Shell {
     base: Vec<Scope>,
     /// `Some` while the player is open, with the scopes it took the place of.
     player: Option<Vec<Scope>>,
+    /// Whether the last key that was pressed, and may still be held, was pressed while the player was open.
+    pressed_on_player: bool,
     scopes: Vec<Scope>,
     state: FocusState,
     keys: KeyUse,
@@ -225,6 +227,7 @@ impl Shell {
             pages: None,
             base: Vec::new(),
             player: None,
+            pressed_on_player: false,
             scopes: Vec::new(),
             state: FocusState::default(),
             keys: KeyUse::Plain,
@@ -260,11 +263,22 @@ impl Shell {
 
     // ----- Keys and commands
 
-    /// A key was pressed. Says whether it is used up; if not, it is for the focused element. The event is for the owner.
-    /// Tab is used up only inside a shelf or grid, where it goes to the next item by number.
-    pub fn key(&mut self, key: Key, modifiers: Modifiers, now: Duration) -> (bool, Option<Event>) {
+    /// A key was pressed, or, with `repeat`, is held down and the system presses it again. Says whether it is used up; if
+    /// not, it is for the focused element. The event is for the owner. Tab is used up only inside a shelf or grid, where
+    /// it goes to the next item by number. A held key plays or pauses once, and a held Back goes back once from the
+    /// player, not on through the pages below.
+    pub fn key(
+        &mut self,
+        key: Key,
+        modifiers: Modifiers,
+        repeat: bool,
+        now: Duration,
+    ) -> (bool, Option<Event>) {
         self.focus.key_pressed();
         self.tabbed = None;
+        if !repeat {
+            self.pressed_on_player = self.player_open();
+        }
         let sideways = matches!(key, Key::Arrow(Direction::Left | Direction::Right));
         if sideways && self.keys == KeyUse::Sideways {
             return (false, None);
@@ -280,9 +294,15 @@ impl Shell {
             && !self.overlays.is_modal()
             && let Some(key) = input::player_key(key, modifiers)
         {
-            return (true, Some(Event::Player(key)));
+            // The skips go on while their key is held.
+            let acts = !repeat || key != PlayerKey::Toggle;
+            return (true, acts.then_some(Event::Player(key)));
         }
         let command = input::command(key, modifiers, self.keys == KeyUse::Text);
+        let from_player = self.player_open() || self.pressed_on_player;
+        if repeat && from_player && command == Some(Command::Back) {
+            return (true, None);
+        }
         command.map_or((false, None), |command| self.command(command, now))
     }
 
@@ -1092,7 +1112,12 @@ mod tests {
     }
 
     fn press(shell: &mut Shell, key: Key) -> (bool, Option<Event>) {
-        shell.key(key, PLAIN, ms(0))
+        shell.key(key, PLAIN, false, ms(0))
+    }
+
+    /// The system presses a key again while it is held.
+    fn held(shell: &mut Shell, key: Key) -> (bool, Option<Event>) {
+        shell.key(key, PLAIN, true, ms(0))
     }
 
     fn selected(shell: &Shell) -> Option<Row> {
@@ -1987,6 +2012,40 @@ mod tests {
     }
 
     #[test]
+    fn a_held_key_toggles_once_but_moves_and_skips_again() {
+        let mut shell = playing();
+        assert_eq!(held(&mut shell, Key::Character(' ')), (true, None));
+        assert_eq!(held(&mut shell, Key::Character('k')), (true, None));
+        let forward = (true, Some(Event::Player(PlayerKey::Forward10)));
+        assert_eq!(held(&mut shell, Key::Arrow(Direction::Right)), forward);
+        held(&mut shell, Key::Arrow(Direction::Up));
+        census(&mut shell, &SCREEN);
+        assert_eq!(shell.focus_state().target, Some(target(PLAYER, BACK_NODE)));
+    }
+
+    #[test]
+    fn a_held_back_goes_back_once_from_the_player() {
+        let mut shell = home();
+        shell.open_page(film("a"), ms(0));
+        shell.inserted(Scope(11), ms(0));
+        press(&mut shell, Key::Character('x'));
+        shell.open_player();
+        assert_eq!(held(&mut shell, Key::Escape), (true, None), "it is open");
+
+        let close = (true, Some(Event::ClosePlayer));
+        assert_eq!(press(&mut shell, Key::Escape), close);
+        shell.close_player();
+        assert_eq!(held(&mut shell, Key::Escape), (true, None));
+        assert_eq!(held(&mut shell, Key::Backspace), (true, None));
+
+        let popped = (true, Some(Event::PageChanged));
+        assert_eq!(press(&mut shell, Key::Escape), popped);
+        // Away from the player a held Back goes on as before.
+        let back = (true, Some(Event::Back));
+        assert_eq!(held(&mut shell, Key::Escape), back);
+    }
+
+    #[test]
     fn a_double_click_does_not_reach_through_the_player() {
         let mut shell = home();
         let place = Point { x: 5.0, y: 5.0 };
@@ -2179,7 +2238,7 @@ mod tests {
             shift: true,
             other: false,
         };
-        assert_eq!(shell.key(Key::Tab, shift, ms(0)), (true, None));
+        assert_eq!(shell.key(Key::Tab, shift, false, ms(0)), (true, None));
         assert_eq!(shell.focus_state().target, Some(target(page, "films/2")));
         // Other shortcuts are not for the list.
         for (control, other) in [(true, false), (false, true)] {
@@ -2188,7 +2247,7 @@ mod tests {
                 shift: false,
                 other,
             };
-            assert_eq!(shell.key(Key::Tab, modifiers, ms(0)), (false, None));
+            assert_eq!(shell.key(Key::Tab, modifiers, false, ms(0)), (false, None));
         }
     }
 

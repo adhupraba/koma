@@ -212,6 +212,32 @@ fn the_second_click_of_the_opening_double_click_does_not_toggle() {
 }
 
 #[test]
+fn a_held_key_acts_once_but_the_skips_go_on() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    stage.press(' ');
+    stage.repeat_key(' ');
+    stage.repeat_key(' ');
+    assert_eq!(stage.events(), [TOGGLE]);
+
+    let forward = Event::Player(PlayerKey::Forward10);
+    stage.press(SlintKey::RightArrow);
+    stage.repeat_key(SlintKey::RightArrow);
+    assert_eq!(stage.events(), [forward.clone(), forward]);
+
+    // Held on after it closed the player, Esc does not go on back through what is below.
+    stage.press(SlintKey::Escape);
+    assert_eq!(stage.events(), [Event::ClosePlayer]);
+    stage.repeat_key(SlintKey::Escape);
+    assert_eq!(stage.events(), []);
+    screen.close();
+    stage.repeat_key(SlintKey::Escape);
+    assert_eq!(stage.events(), []);
+    stage.press(SlintKey::Escape);
+    assert_eq!(stage.events(), [Event::Back]);
+}
+
+#[test]
 fn a_moved_pointer_and_other_keys_wake_the_player() {
     let screen = Screen::open();
     let stage = &screen.stage;

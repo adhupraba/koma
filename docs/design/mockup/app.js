@@ -1235,8 +1235,12 @@ PEL.addEventListener('click', e => {
 // ===================== keyboard =====================
 document.addEventListener('keydown', e => {
   const inInput = e.target.tagName === 'INPUT';
+  // A held Back goes back once from the player; a held Space or K acts once (UI spec 2.9).
+  if (!e.repeat) player.keyOnPlayer = player.open;
+  const heldBack = e.repeat && (player.open || player.keyOnPlayer);
   if (e.key === 'Escape') {
     e.preventDefault();
+    if (heldBack) return;
     if (menu) { if (!menu.back()) closeMenu(); return; }
     if (sheets.length) return sheets[sheets.length - 1].close();
     if (player.open && $('#drawer').classList.contains('in')) return closeDrawer();
@@ -1254,8 +1258,8 @@ document.addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
     // The player of phase 1 has only play/pause and skip; ↑ and ↓ move the focus (UI spec 2.9).
     const basic = PEL.classList.contains('basic');
-    if (basic && e.key === 'Backspace') { e.preventDefault(); return closePlayer(); }
-    if (e.key === ' ' || k === 'k') { e.preventDefault(); V.paused ? V.play() : V.pause(); return; }
+    if (basic && e.key === 'Backspace') { e.preventDefault(); if (!heldBack) closePlayer(); return; }
+    if (e.key === ' ' || k === 'k') { e.preventDefault(); if (!e.repeat) V.paused ? V.play() : V.pause(); return; }
     if (e.key === 'ArrowLeft' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return seek(-prefs.skip); }
     if (e.key === 'ArrowRight' && !$('#drawer').classList.contains('in')) { e.preventDefault(); return seek(prefs.skip); }
     if (!basic) {
@@ -1273,7 +1277,7 @@ document.addEventListener('keydown', e => {
   }
   if (inInput) return;
   if (e.key === '/' && !player.open) { e.preventDefault(); go('search'); return; }
-  if (e.key === 'Backspace' && !player.open) { back(); return; }
+  if (e.key === 'Backspace' && !player.open) { if (!heldBack) back(); return; }
   if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
     const c = document.activeElement && document.activeElement.closest('[data-ctx]');
     if (c) { e.preventDefault(); const r = c.getBoundingClientRect(); openMenu({x: r.left + 20, y: r.top + 40}, itemMenuItems(byId(c.dataset.ctx))); }

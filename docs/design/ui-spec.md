@@ -327,7 +327,8 @@ grouped rows (title, one-line explanation, control on the right).
   else of this section stays hidden. Play/pause has the focus when the player opens.
 - **Input:** Space or K plays or pauses, ← and → skip 10 s, Esc or Backspace closes the player, and ↑ and ↓ move
   the focus (they change the volume once it is there). A click on the picture plays or pauses, also while the
-  controls are hidden. Hidden controls take no click.
+  controls are hidden. Hidden controls take no click. A held Space or K plays or pauses once and a held arrow goes
+  on skipping; a held Esc or Backspace goes back once from the player, not on through the pages below.
 - **Window buttons** (§1) hide and show with the controls.
 - **Skipping:** the first press seeks at once. Each further press within 300 ms of the one before adds 10 s to the
   target and shows the picture near it; 300 ms after the last press the player seeks to the target exactly.

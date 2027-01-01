@@ -189,7 +189,7 @@ impl Bridge {
             });
         });
         let bridge = self.clone();
-        focus.on_key(move |text, control, shift, other| {
+        focus.on_key(move |text, control, shift, other, repeat| {
             let Some(key) = key(&text) else {
                 return false;
             };
@@ -200,7 +200,7 @@ impl Bridge {
             };
             let (mut used, mut wakes) = (false, false);
             bridge.change(|shell, now| {
-                let (taken, event) = shell.key(key, modifiers, now);
+                let (taken, event) = shell.key(key, modifiers, repeat, now);
                 used = taken;
                 // The owner of the player hears of its own keys; any other key wakes it too.
                 wakes = shell.player_open() && !matches!(event, Some(Event::Player(_)));
