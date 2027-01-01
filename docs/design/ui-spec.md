@@ -170,7 +170,8 @@ Koma finds the films and shows in it and brings their artwork and details here."
 - **Favourite folders** row: shelf tiles with a starred folder glyph and the folder's name; not shown without one.
 - **Folder page** (pushed): the folder's name as the title (at the source's root, the source's name), a breadcrumb
   (Files › source › folder) in which each entry but the last is a button, then up to three sections: **Folders** (tiles
-  168 × 110, so they share the poster grid's columns, by name), **Films and shows** (posters), and **Other videos**
+  168 × 110, so they share the poster grid's columns, by name), **Films and shows** (poster cards in the grid of §2.2,
+  in the order of their first file), and **Other videos**
   (rows for files whose name gives no clear title, shown by file name, with "No clear title in the name"; by name).
   Folders and other videos are sorted without regard to capitals, names that differ only there by their exact letters
   **[Call]**. A file with a
@@ -189,10 +190,11 @@ Koma finds the films and shows in it and brings their artwork and details here."
   - A folder page opens with the focus on the first entry of its lists (folder, film or video). Without one it is on
     **Try again**, else on **Files** in the breadcrumb; the star gets it only when the user goes there. Lists that
     arrive while the focus is still where the page put it take it to their first entry **[Call]**.
-  - Rows of films and other videos take the focus, but do not light up under the pointer until choosing one does
-    something **[Call]**.
-  - Until the posters are built (roadmap, phase 1), **Films and shows** are rows with title and year, and the rows of
-    **Other videos** show no picture size **[Call]**.
+  - The cards of **Films and shows** are those of §2.2: they lift on hover, ring their artwork on focus, and show the
+    corner bulb or the progress bulbs. Choosing one does nothing until the detail pages exist **[Call]**.
+  - Rows of other videos take the focus, but do not light up under the pointer until choosing one does something
+    **[Call]**.
+  - The rows of **Other videos** show no picture size yet (roadmap, phase 1) **[Call]**.
   - Names of sources, folders and files are shown as they are, on one line: a control character or a line break becomes
     a space.
   - When the lists change, the focus stays on the same entry, else it goes to the next one, else to the one before.

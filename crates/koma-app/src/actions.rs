@@ -336,12 +336,15 @@ impl AppState {
             }
             self.last_files = Some(files);
         }
-        if let Some(folder) = updates.folder {
-            for (&scope, slot) in &mut self.folders {
-                if slot.page.data(folder.clone()) {
-                    out.push(Action::RenderFolder(Scope(scope)));
-                }
-            }
+        // A visit is one page's alone. Its answer holds every card of the folder, so it is moved there, not copied.
+        if let Some(folder) = updates.folder
+            && let Some((&scope, slot)) = self
+                .folders
+                .iter_mut()
+                .find(|(_, slot)| slot.visit == folder.visit)
+            && slot.page.data(folder)
+        {
+            out.push(Action::RenderFolder(Scope(scope)));
         }
         if let Some(listing) = updates.listing {
             for (&scope, slot) in &mut self.folders {
@@ -432,6 +435,20 @@ impl AppState {
             }
         }
         out
+    }
+
+    /// The grid of films and shows of the folder page `scope` has those from `first` up to `end` near the visible part.
+    pub fn on_folder_titles_visible(
+        &mut self,
+        scope: Scope,
+        first: usize,
+        end: usize,
+    ) -> Vec<Action> {
+        let Some(slot) = self.folders.get_mut(&scope.0) else {
+            return Vec::new();
+        };
+        slot.page.titles_visible(first, end);
+        vec![Action::RenderFolder(scope)]
     }
 
     /// Handles an activated element on the Library page.

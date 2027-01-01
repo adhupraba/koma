@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use koma_core::{FileStat, ItemKind, RootLook, SourceFolder, SourceState};
+use koma_core::{FileStat, ItemKind, ItemMetadata, RootLook, SourceFolder, SourceState};
 use koma_db::{DbFile, LibraryBatch};
 use koma_library::scan_queue::ScanTask;
 use koma_library::watch::WatchAction;
@@ -994,9 +994,19 @@ fn a_folder_page_has_each_title_once_and_each_other_video() {
                 batch.add_part(item, file(batch, films, path)?, 1)?;
             }
             file(batch, films, "Mix/Sub/x.mkv")?;
+            let metadata = ItemMetadata {
+                wash_rgb: Some([200, 100, 50]),
+                ..ItemMetadata::default()
+            };
+            assert!(batch.save_metadata(film, &metadata)?);
             Ok((film, clip, show))
         })
         .unwrap();
+    let cards = fixture.databases.cards(&[show, film]).unwrap();
+    assert_eq!(
+        (cards[0].title.as_str(), cards[1].title.as_str()),
+        ("Yak", "Zebra")
+    );
     fixture.inbox().show(
         View::Folder {
             source: films,
@@ -1014,16 +1024,15 @@ fn a_folder_page_has_each_title_once_and_each_other_video() {
         Some(FolderData {
             visit: 3,
             folders: vec![vpath(films, "Mix/Sub")],
+            // In the order of their first path; the placeholder is the wash of the card, darkened like the page.
             titles: vec![
-                TitleRow {
-                    item: show,
-                    title: "Yak".to_owned(),
-                    year: None
+                TitleData {
+                    card: cards[0].clone(),
+                    placeholder: None,
                 },
-                TitleRow {
-                    item: film,
-                    title: "Zebra".to_owned(),
-                    year: Some(1999)
+                TitleData {
+                    card: cards[1].clone(),
+                    placeholder: Some(koma_artwork::mix_room_rgb([200, 100, 50])),
                 },
             ],
             videos: vec![video("Mix/c.mkv"), video("Mix/e.mkv")],
