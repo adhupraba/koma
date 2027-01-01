@@ -284,6 +284,39 @@ fn enter_does_not_close_by_a_back_button_that_hid() {
     assert_eq!(stage.events(), [TOGGLE]);
 }
 
+/// Opens the player over a page with a focused element, and closes it again.
+fn cover_a_page_and_uncover_it(reduced: bool) {
+    let screen = Screen::closed();
+    let stage = &screen.stage;
+    stage.bridge.set_reduced_motion(reduced);
+    stage.press(SlintKey::DownArrow);
+    let before = stage.focus();
+
+    stage.bridge.show_player(Some(&view()));
+    stage.settle();
+    assert_eq!(stage.exists("Top"), !reduced, "drawn only while it slides");
+    screen.show(&view());
+    assert!(!stage.exists("Top"), "nothing below is drawn");
+    stage.press(' ');
+    assert_eq!(stage.events(), [TOGGLE]);
+
+    screen.close();
+    assert!(stage.exists("Top"));
+    assert_eq!(stage.focus(), before);
+    stage.press(SlintKey::Escape);
+    assert_eq!(stage.events(), [Event::Back]);
+}
+
+#[test]
+fn a_covered_page_is_not_drawn_and_keeps_its_focus() {
+    cover_a_page_and_uncover_it(false);
+}
+
+#[test]
+fn a_page_covered_at_once_keeps_its_focus() {
+    cover_a_page_and_uncover_it(true);
+}
+
 #[test]
 fn a_moved_pointer_and_other_keys_wake_the_player() {
     let screen = Screen::open();

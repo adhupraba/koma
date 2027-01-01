@@ -468,14 +468,18 @@ export component AppWindow inherits ShellWindow {
         select-options: root.select-options;
         used(name) => { root.used(name); }
     }
-    for page in PageBridge.pages: TestPage {
-        page: page;
-        count: root.count;
-        titles-screen: root.titles-screen;
-        used(name) => { root.used(name); }
+    // As in app.slint: not drawn while the player hides all of it.
+    Rectangle {
+        visible: !player.covers;
+        for page in PageBridge.pages: TestPage {
+            page: page;
+            count: root.count;
+            titles-screen: root.titles-screen;
+            used(name) => { root.used(name); }
+        }
+        if PageBridge.pages.length > 0: TopBar { }
     }
-    if PageBridge.pages.length > 0: TopBar { }
-    Player { }
+    player := Player { }
     for sheet in OverlayBridge.sheets: Rectangle {
         width: 100%;
         height: 100%;
