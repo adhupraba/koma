@@ -255,6 +255,10 @@ Each has its own plan, written when its turn comes, and its own review. The muta
 > 2 ms budget (4.69 to 5.89 ms at p99) and is at most 0.32 ms above the gallery in scenes of the same kind, so no fix
 > comes before pull request 10. V-124 is closed. The RTX 4060 was not measured
 > ([results](../../testing/performance.md#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01)).
+>
+> **Note, 2027-01-02, later:** the RTX 4060 is measured. Its `tabs` scene is 1.39 ms above the gallery at p99, so rule 3
+> of the plan asks for a pull request 9b (profile and fix); 10a is built already
+> ([results](../../testing/performance.md#step-11-pull-request-9-the-rtx-4060-2027-01-02)).
 
 Playback (10) comes before Home and the detail pages: it carries the largest risk, gives their buttons something to do, and ends the second program early.
 Pull request 9 is early for the same reason: if real cards miss the frame budget, the later screens are built with the fix.

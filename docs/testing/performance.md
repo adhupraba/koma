@@ -1477,5 +1477,66 @@ rule 2 (the pictures' part over 0.5 ms at p99) does not hold, so `FRAME_PICTURES
 at most 0.32 ms above the gallery at p99 in scenes of the same kind (0.43 ms against the gallery's best run). So the
 result is recorded, step 11 goes on with pull request 10, and pull request 22 judges the budget. The budget stays missed.
 
-**Not measured:** the RTX 4060, the 240 Hz screen, a maximised or full-screen window, a desktop with nothing else open,
+**Not measured** then (the RTX 4060 followed on 2027-01-02, [below](#step-11-pull-request-9-the-rtx-4060-2027-01-02)): the RTX 4060, the 240 Hz screen, a maximised or full-screen window, a desktop with nothing else open,
 battery power, Windows and macOS, video below the interface, shelves of Home and the 60 s run of S2.
+
+## Step 11, pull request 9: the RTX 4060 (2027-01-02)
+The measurement that pull request 9 could not make: `DRI_PRIME=1 cargo xtask perf --save linux-laptop-nvidia`, whose
+table is [the baseline](perf/linux-laptop-nvidia.md), at `c1836ea`.
+
+**Conditions.** The same laptop, restarted, with NVIDIA GeForce RTX 4060 Laptop GPU driver 595.112.13 (kernel module and
+libraries match). Normal Wayland window of 1440 × 900 physical pixels at scale 1.00 on the external 240 Hz screen (1920 ×
+1080, on the output wired to the NVIDIA GPU; refresh 4.17 ms in every sample), with the built-in panel on beside it. Mains
+power, balanced power profile, animations on, release build. A web browser, terminals, an AI agent and the desktop's file
+indexer were open, load average about 1; no keyboard or pointer input during the runs. `nvidia-smi` was read about
+every 5 s. The samples name the RTX 4060 as the adapter and `nvidia-smi` listed the measuring process on it. **Not
+comparable with the Radeon table:** another screen, refresh rate, scale and window size in pixels.
+
+| Scene | UI thread p99 (ms) | UI thread worst (ms) | Pictures p99 (ms) | Missed vsyncs | Frames |
+|---|---|---|---|---|---|
+| grid-wheel | 5.06 (5.21) | 9.16 (31.55) | 0.14 (0.14) | 40 (51) | 918 |
+| list-wheel | 4.72 (4.86) | 6.68 (8.13) | 0.09 (0.09) | 25 (29) | 930 |
+| grid-arrow | 5.08 (5.40) | 6.60 (7.21) | 0.18 (0.19) | 35 (39) | 907 |
+| grid-bar | 5.44 (5.53) | 8.13 (8.44) | 0.12 (0.13) | 41 (43) | 897 |
+| folder-push | 3.83 (4.09) | 4.54 (4.71) | 0.08 (0.11) | 29 (37) | 460 |
+| tabs | 6.22 (6.40) | 6.82 (7.24) | 0.01 (0.01) | 19 (28) | 464 |
+| sort-menu | 4.41 (9.19) | 10.15 (52.96) | 0.01 (0.02) | 31 (42) | 289 |
+| add-sheet | 3.20 (3.33) | 11.73 (46.79) | 0.01 (0.01) | 11 (18) | 510 |
+| idle | no frames | | | | 0 |
+
+- **Budgets.** UI thread p99 ≤ 2 ms: **missed** in every scene, 3.20 to 6.22 ms; in six of the eight it is also over the
+  display's 4.17 ms. Zero missed vsyncs: **missed**, 11 to 41 in a scene. Idle: met. Memory ≤ 400 MB: met, 307.0 MB
+  (328.7), about twice the Radeon's 154.5 MB (cause not looked for).
+- **Pictures** (V-125): p99 0.08 to 0.18 ms in the five scenes that load posters, under the 0.5 ms; over only the frames
+  with picture work, p99 was 0.08 to 0.20 ms. Single frames took up to 2.1 ms in the hook.
+- **Long frames.** The worst frames of `grid-wheel`, `sort-menu` and `add-sheet` (31.5, 53.0 and 46.8 ms of processor
+  time) are all in run 1, each in the first or second frame of its scene; runs 2 and 3 had none over 15 ms. Cause not
+  looked for. The long `grid-arrow` frame of the Radeon runs did not appear.
+- **Validation run.** `perf --check` under Vulkan's validation layer passed in the same kind of window: all 263 textures
+  of the first size were retired after the scale changed, the teardown was clean, and the layer reported only
+  `VUID-vkCmdPipelineBarrier-pImageMemoryBarriers-02819` (10 messages; Skia's barrier, V-140).
+
+**Comparison with the gallery**, right after, same GPU and screen: the gallery's `--measure`, three runs, UI thread p99
+in ms, median. As on the Radeon the pages differ and the wheel scenes are left out. The gallery does not print its
+window's size, so that was not checked.
+
+| `perf` scene | p99 | Gallery scene | p99 | Difference |
+|---|---|---|---|---|
+| grid-arrow | 5.08 | grid, arrow held | 4.82 | +0.26 |
+| grid-bar | 5.44 | grid, bar dragged | 5.90 | -0.46 |
+| folder-push | 3.83 | grid, pushed page | 6.15 | -2.32 |
+| tabs | 6.22 | tabs | 4.83 | **+1.39** |
+| sort-menu | 4.41 | menu over grid | 4.37 | +0.04 |
+| add-sheet | 3.20 | glass sheet over grid | 3.70 | -0.50 |
+
+An earlier attempt lost two of its three gallery runs because the owner was using the desktop and the window drew almost
+no frames; all three were made again, and only the second set is used.
+
+**Decision** (the plan's [rules](../superpowers/plans/2027-01-01-phase1-step11-9-perf.md#what-happens-with-the-result)):
+rule 2 does not hold (pictures under 0.5 ms). Rule 1, **which held on the Radeon, does not hold on the RTX 4060**: `tabs`
+is 1.39 ms above the gallery at p99 (0.63 ms against the gallery's worst run). So rule 3 applies: profile it and fix it
+in a pull request 9b, with a new ADR if the bar cannot be met. The plan put 9b before pull request 10, whose first part
+(10a) is already on `main`. Nothing was profiled or changed here; `FRAME_PICTURES` stays 16.
+
+**Not measured:** the Radeon on the 240 Hz screen, the RTX 4060 on the built-in panel, a maximised or full-screen window,
+a desktop with nothing else open, battery power, Windows and macOS.
