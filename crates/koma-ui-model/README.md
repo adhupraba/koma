@@ -71,7 +71,7 @@ Times are passed in, so no module reads a clock.
   are pull-style and return `None` while that request is in flight; `list`, `genres` and `cards` accept only an answer
   of the matching kind and visit/serial (a wrong kind is rejected without consuming the in-flight request). `genres`
   clears a chosen genre that has disappeared and asks for a new list. `visible(first, end)` clamps to the list and
-  returns `VisibleChange { cards, items, changed }`; an unchanged range keeps an in-flight cards request, a new range
+  returns `VisibleChange { cards, items }`; an unchanged range keeps an in-flight cards request, a new range
   supersedes it. `show`, `chosen`, `set_view`, `clear_filters`, `apply`, `menu_items`, `menu_choice`, `wanted` and
   `visible_items` drive what to draw and what the user asked for (`TitlesIntent`). When the list changes, `show`
   moves the focus of a `titles/N` node with its title (else the next title still there, else the one before, else

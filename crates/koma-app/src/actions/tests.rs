@@ -1488,8 +1488,7 @@ fn a_folder_answer_goes_to_its_page_and_the_grid_says_which_cards_to_draw() {
         [
             Action::RenderFolder(scope),
             Action::Want { scope: wanted, requests },
-            Action::RaiseVisible(ids),
-        ] if *scope == lower && *wanted == lower && requests.is_empty() && ids.is_empty()
+        ] if *scope == lower && *wanted == lower && requests.is_empty()
     ));
     let shown = |app: &mut AppState, scope| {
         let page = app.folder_page_mut(scope).unwrap();
@@ -1505,8 +1504,7 @@ fn a_folder_answer_goes_to_its_page_and_the_grid_says_which_cards_to_draw() {
         [
             Action::RenderFolder(scope),
             Action::Want { scope: wanted, requests },
-            Action::RaiseVisible(ids),
-        ] if *scope == lower && *wanted == lower && requests.is_empty() && *ids == [ItemId(3)]
+        ] if *scope == lower && *wanted == lower && requests.is_empty()
     ));
     assert_eq!(shown(&mut app, lower), (2, 1));
     assert_eq!(

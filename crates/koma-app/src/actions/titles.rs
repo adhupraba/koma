@@ -3,8 +3,9 @@
 //! Each change of a page asks for what the page is then missing, and each render comes before the pictures it wants, so
 //! that no picture is forgotten while a model still shows it.
 //!
-//! Only the page that is current asks the store: Films and Shows share its slots, so a request of a page that fades out
-//! would take the place of one of the page that takes over. A page loses nothing by it, as a visit asks for everything.
+//! Only the page that is current asks the store and raises jobs: Films and Shows share the store's slots, and the jobs
+//! keep the newest wish only, so a hidden page would take the place of the one on screen. A page loses nothing by it, as
+//! a visit asks for everything, and its answer raises again.
 #![forbid(unsafe_code)]
 
 use std::time::Duration;
@@ -64,7 +65,9 @@ impl AppState {
             ));
         }
         render(scope, page, &mut out);
-        out.push(Action::RaiseVisible(change.items));
+        if current {
+            out.push(Action::RaiseVisible(change.items));
+        }
         out
     }
 
@@ -212,11 +215,12 @@ impl AppState {
             if !(listed || named || carded) {
                 continue;
             }
-            if active == Some(scope) {
+            let current = active == Some(scope);
+            if current {
                 drain(page, out);
             }
             render(scope, page, out);
-            if listed {
+            if listed && current {
                 out.push(Action::RaiseVisible(page.visible_items()));
             }
         }

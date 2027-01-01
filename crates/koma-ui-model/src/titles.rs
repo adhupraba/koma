@@ -466,8 +466,6 @@ pub struct VisibleChange {
     pub cards: Option<CardsRequest>,
     /// The ids in the clamped span, in order.
     pub items: Vec<ItemId>,
-    /// Whether the span or its cells changed.
-    pub changed: bool,
 }
 
 /// One visible row of a Films or Shows page.
@@ -600,7 +598,6 @@ pub struct TitlesPage {
     /// list, visit or refresh.
     cards_gone: HashSet<ItemId>,
     span: (usize, usize),
-    visible_ids: Vec<ItemId>,
     shown: Vec<String>,
     shown_ids: Option<Rc<Vec<ItemId>>>,
 }
@@ -649,7 +646,6 @@ impl TitlesPage {
             cards_requested: Vec::new(),
             cards_gone: HashSet::new(),
             span: (0, 0),
-            visible_ids: Vec::new(),
             shown: Vec::new(),
             shown_ids: None,
         };
@@ -790,6 +786,10 @@ impl TitlesPage {
         };
         self.prune_cards(&data.ids);
         self.cards_gone.clear();
+        if data.ids.is_empty() {
+            // There is no grid: the next one says its span anew.
+            self.span = (0, 0);
+        }
         self.listed = Some(Listed {
             ids: Rc::new(data.ids),
             show: sent.show,
@@ -877,20 +877,14 @@ impl TitlesPage {
             Some(listed) => listed.ids[start..end].to_vec(),
             None => Vec::new(),
         };
-        let changed = (start, end) != self.span || items != self.visible_ids;
         self.span = (start, end);
-        self.visible_ids.clone_from(&items);
         for id in &items {
             if self.cards.contains_key(id) {
                 self.touch_card(*id);
             }
         }
         let cards = self.needs_cards();
-        VisibleChange {
-            cards,
-            items,
-            changed,
-        }
+        VisibleChange { cards, items }
     }
 
     /// What the element with this node name asks for, if anything.
@@ -917,7 +911,6 @@ impl TitlesPage {
         }
         self.mode = mode;
         self.span = (0, 0);
-        self.visible_ids.clear();
         true
     }
 

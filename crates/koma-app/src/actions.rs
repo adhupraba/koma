@@ -441,6 +441,7 @@ impl AppState {
 
     /// A visit is one page's alone. Its answer holds every card of the folder, so it is moved there, not copied.
     fn folder_data(&mut self, folder: Option<FolderData>, out: &mut Vec<Action>) {
+        let active = self.active_page;
         if let Some(folder) = folder
             && let Some((&scope, slot)) = self
                 .folders
@@ -448,7 +449,7 @@ impl AppState {
                 .find(|(_, slot)| slot.visit == folder.visit)
             && slot.page.data(folder)
         {
-            folder_changed(Scope(scope), &slot.page, out);
+            folder_changed(Scope(scope), &slot.page, active == Some(Scope(scope)), out);
         }
     }
 
@@ -516,12 +517,13 @@ impl AppState {
         first: usize,
         end: usize,
     ) -> Vec<Action> {
+        let current = self.active_page == Some(scope);
         let Some(slot) = self.folders.get_mut(&scope.0) else {
             return Vec::new();
         };
         slot.page.titles_visible(first, end);
         let mut out = Vec::new();
-        folder_changed(scope, &slot.page, &mut out);
+        folder_changed(scope, &slot.page, current, &mut out);
         out
     }
 
@@ -907,14 +909,17 @@ impl AppState {
     }
 }
 
-/// What follows when the films and shows of a folder page, or those of them near the visible part, have changed.
-fn folder_changed(scope: Scope, page: &FolderPage, out: &mut Vec<Action>) {
+/// What follows when the films and shows of a folder page, or those of them near the visible part, have changed. Only
+/// the current page raises their jobs.
+fn folder_changed(scope: Scope, page: &FolderPage, current: bool, out: &mut Vec<Action>) {
     out.push(Action::RenderFolder(scope));
     out.push(Action::Want {
         scope,
         requests: page.wanted_titles(),
     });
-    out.push(Action::RaiseVisible(page.visible_titles()));
+    if current {
+        out.push(Action::RaiseVisible(page.visible_titles()));
+    }
 }
 
 fn active_scope_of(shell: &Shell, route: &Route) -> Option<Scope> {

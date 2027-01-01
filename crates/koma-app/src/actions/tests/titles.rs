@@ -458,11 +458,7 @@ fn a_page_that_fades_out_is_drawn_and_asks_the_store_for_nothing() {
     // Still fading: a flick or a resize reports a span of Films, with a card that it does not have.
     assert_eq!(
         stage.visible(films, FILM, 0, 3),
-        [
-            format!("render {s} Film"),
-            format!("want {s} [30, 10]"),
-            "raise [30, 10, 20]".to_owned(),
-        ]
+        [format!("render {s} Film"), format!("want {s} [30, 10]"),]
     );
     assert_eq!(
         stage.chosen(films, FILM, "clear-filters"),
@@ -493,11 +489,7 @@ fn an_answer_for_a_page_that_fades_out_asks_the_store_for_nothing() {
             titles_list,
             ..Updates::default()
         }),
-        [
-            format!("render {s} Film"),
-            format!("want {s} [30]"),
-            "raise [50, 30]".to_owned(),
-        ]
+        [format!("render {s} Film"), format!("want {s} [30]"),]
     );
 }
 
@@ -511,16 +503,35 @@ fn a_covered_page_keeps_its_pictures_and_one_that_went_at_once_does_not() {
     // Its elements are still there, so a new span of it counts.
     assert_eq!(
         stage.visible(films, FILM, 0, 1),
-        [
-            format!("render {s} Film"),
-            format!("want {s} [30]"),
-            "raise [30]".to_owned(),
-        ]
+        [format!("render {s} Film"), format!("want {s} [30]")]
     );
     // A covered page cannot be seen, so the shell drops it with the tab switch and says nothing later.
     let actions = stage.tab(Tab::Files);
     assert_eq!(actions[0], format!("forget {s} Some(Film)"));
     assert_eq!(stage.visible(films, FILM, 0, 2), Vec::<String>::new());
+}
+
+/// The jobs keep the newest wish only, so a hidden page that raised its titles would put them before those on screen.
+#[test]
+fn a_films_page_under_a_folder_page_asks_for_no_card_and_raises_no_job() {
+    let (mut stage, films) = Stage::films();
+    let s = films.0;
+    stage.settle();
+    stage.library_changed();
+    let titles_list = Some(stage.list_answer(&[50, 30, 10]));
+    stage.push(Route::Folder(folder_route(S1, None)));
+    stage.settle();
+    assert_eq!(
+        stage.updates(Updates {
+            titles_list,
+            ..Updates::default()
+        }),
+        [format!("render {s} Film"), format!("want {s} [30]")]
+    );
+    assert_eq!(
+        stage.visible(films, FILM, 0, 3),
+        [format!("render {s} Film"), format!("want {s} [30, 10]")]
+    );
 }
 
 #[test]
@@ -790,10 +801,17 @@ fn a_folder_page_wants_its_cards_and_is_forgotten_when_it_is_gone() {
     let visit = stage.app.folders[&scope.0].visit;
     let mut data = folder_of_films(visit, &[7, 3]);
     data.titles = vec![title(7), title(3)];
-    stage.updates(Updates {
-        folder: Some(data),
-        ..Updates::default()
-    });
+    assert_eq!(
+        stage.updates(Updates {
+            folder: Some(data),
+            ..Updates::default()
+        }),
+        [
+            format!("folder {s}"),
+            format!("want {s} []"),
+            "raise []".to_owned(),
+        ]
+    );
     let actions = stage.app.on_folder_titles_visible(scope, 0, 2);
     assert_eq!(
         stage.brief(actions),
