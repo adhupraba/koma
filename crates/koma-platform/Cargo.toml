@@ -34,7 +34,7 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # memory/panic fix (zbus#2273).
 zbus = { version = "5.19.3", default-features = false, features = ["async-io"] }
 # Pure-Rust crypto; shares the sibling `zbus` dependency's `async-io` runtime feature.
-zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "2.0.0", features = ["crypto-rust"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # `search` (default) pulls in `regex` and enumeration APIs that Koma never uses.
