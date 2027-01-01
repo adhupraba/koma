@@ -97,7 +97,7 @@ async fn scenes(
     data: &Path,
     started: SystemTime,
 ) -> anyhow::Result<()> {
-    load(window, record).await?;
+    load(window, &|| record.quiet()).await?;
     unchanged(data, started)?;
 
     let films = tab(window, TabName::Films, PageKind::Films).await?;
@@ -199,7 +199,7 @@ async fn scenes(
 }
 
 /// Waits for the films of the seeded library and for the first scan and its effects to be over.
-async fn load(window: &AppWindow, record: &Record) -> anyhow::Result<()> {
+pub async fn load(window: &AppWindow, quiet: &dyn Fn() -> Duration) -> anyhow::Result<()> {
     let begun = Instant::now();
     let limit = Duration::from_secs(70);
     let waiting = || -> anyhow::Result<()> {
@@ -215,9 +215,7 @@ async fn load(window: &AppWindow, record: &Record) -> anyhow::Result<()> {
     }
     PageBridge::get(window).invoke_open_tab(TabName::Films);
     let total = i32::try_from(TITLES)?;
-    while TitlesBridge::get(window).get_films().total != total
-        || record.quiet() < Duration::from_secs(2)
-    {
+    while TitlesBridge::get(window).get_films().total != total || quiet() < Duration::from_secs(2) {
         waiting()?;
         sleep(Duration::from_millis(100)).await;
     }
@@ -256,14 +254,14 @@ fn unchanged(data: &Path, started: SystemTime) -> anyhow::Result<()> {
 }
 
 /// Opens a tab and gives the scope of its page.
-async fn tab(window: &AppWindow, tab: TabName, kind: PageKind) -> anyhow::Result<i32> {
+pub async fn tab(window: &AppWindow, tab: TabName, kind: PageKind) -> anyhow::Result<i32> {
     PageBridge::get(window).invoke_open_tab(tab);
     sleep(REST).await;
     current(window, kind)
 }
 
 /// The scope of the page that is shown.
-fn current(window: &AppWindow, kind: PageKind) -> anyhow::Result<i32> {
+pub fn current(window: &AppWindow, kind: PageKind) -> anyhow::Result<i32> {
     let pages = PageBridge::get(window).get_pages();
     let Some(page) = pages
         .iter()
@@ -274,14 +272,14 @@ fn current(window: &AppWindow, kind: PageKind) -> anyhow::Result<i32> {
     Ok(page.scope)
 }
 
-fn logical(window: &AppWindow) -> (f32, f32) {
+pub fn logical(window: &AppWindow) -> (f32, f32) {
     let window = window.window();
     let size = window.size().to_logical(window.scale_factor());
     (size.width, size.height)
 }
 
 /// Turns the wheel over the middle of the window.
-fn turn(window: &AppWindow, delta_y: f32) {
+pub fn turn(window: &AppWindow, delta_y: f32) {
     let (width, height) = logical(window);
     window
         .window()
@@ -420,9 +418,9 @@ async fn folder_push(window: &AppWindow, record: &Record) -> anyhow::Result<()> 
 }
 
 /// A wait on the event loop.
-struct Sleep(Rc<RefCell<(bool, Option<Waker>)>>);
+pub struct Sleep(Rc<RefCell<(bool, Option<Waker>)>>);
 
-fn sleep(time: Duration) -> Sleep {
+pub fn sleep(time: Duration) -> Sleep {
     let state = Rc::new(RefCell::new((false, None::<Waker>)));
     let done = Rc::clone(&state);
     Timer::single_shot(time, move || {

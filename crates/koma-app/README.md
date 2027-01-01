@@ -166,8 +166,10 @@ before nothing wants them. A page that another of the same kind replaces is no l
 same models. In the notifier the window also compares its scale factor: a new one draws every page of cards again and
 asks for the pictures at the new size (**[Verify]** V-139).
 
-A run with Vulkan's validation layer on 2027-01-01 (debug build, private X server, software GPU) reported nothing about
-pictures (V-124 stays open), and one message when a menu opens (**[Verify]** V-140).
+With Vulkan's validation layer (2027-01-02, `perf --check` below, on a Radeon 780M and on lavapipe) freeing the
+pictures of a covered page while the scale changed gave no message about them (V-124). The one message,
+`VUID-vkCmdPipelineBarrier-pImageMemoryBarriers-02819` when a menu opens, comes from a barrier of Skia that names host
+writes for a source stage without host access; the queue submission covers host writes, so it does no harm (V-140).
 
 ## Scanning and watching
 `koma-scan` takes one request at a time from a queue with at most one for each source: the clean-up after a removed
@@ -270,3 +272,11 @@ and runs for about 70 s: leave the desktop and the pointer alone, and close Koma
 name. The library, the logs and the samples stay below `target/perf/`. Presentation times come from Wayland only
 (`koma_platform::Presentations`); on X11 the sample holds none. A debug build aborts at exit, after the sample is
 written, as Koma's other debug programs on a virtual display do (see [progress](../../docs/progress.md)); use release.
+
+`-- --check target/perf/<name>.log` does not measure. It scrolls a folder page, opens a folder of 4,800 films over it,
+changes the window's scale, scrolls until twice the texture cache was shown at the new size, fails unless every texture
+of the first size was retired, goes back, sets the first scale again, opens and closes the sort menu, the main menu and
+a sheet, and closes the window. Every step and texture change goes to the log. Run it with Vulkan's validation layer:
+`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, and a file named by `VK_LAYER_SETTINGS_PATH` that sets
+`khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG` and a `khronos_validation.log_filename`; read both
+logs. `VK_LOADER_DEBUG=layer` shows that the layer was loaded.

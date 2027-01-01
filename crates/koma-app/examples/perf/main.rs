@@ -2,6 +2,9 @@
 //! writes what every frame took to a sample file. `cargo xtask perf` runs it three times and judges the samples; by
 //! hand, from the root of the repository: `cargo run --release -p koma-app --example perf -- <sample file>`.
 //!
+//! `--check <log file>` does not measure: it frees pictures under a covered page while the window changes its scale, and
+//! logs it; see `check.rs`.
+//!
 //! It opens a normal window and needs an untouched desktop while it runs: leave the pointer outside the window. It takes
 //! Koma's activation name on the session bus, so do not run it beside Koma. Everything it makes lies below
 //! `target/perf/`.
@@ -10,6 +13,7 @@
 #![deny(unsafe_code)]
 
 // The program's own window, so that the real wiring is measured.
+mod check;
 #[path = "../../src/gpu.rs"]
 mod gpu;
 mod record;
@@ -31,7 +35,7 @@ use koma_platform::{AppDirs, HandoverError};
 
 use record::Record;
 
-const USAGE: &str = "usage: perf <sample file>";
+const USAGE: &str = "usage: perf <sample file> | perf --check <log file>";
 
 /// Where the made-up libraries and the logs go; git ignores it.
 const FOLDER: &str = "target/perf";
@@ -55,7 +59,10 @@ fn main() -> ExitCode {
             let root = PathBuf::from(root);
             seed::seed(&root, &folders(&root)).map(|()| ExitCode::SUCCESS)
         }
-        [sample] if !sample.as_encoded_bytes().starts_with(b"-") => measure(Path::new(sample)),
+        [sample] if !sample.as_encoded_bytes().starts_with(b"-") => {
+            play(&Job::Measure(PathBuf::from(sample)))
+        }
+        [flag, log] if flag == "--check" => play(&Job::Check(PathBuf::from(log))),
         _ => {
             say(USAGE);
             return ExitCode::from(2);
@@ -67,8 +74,16 @@ fn main() -> ExitCode {
     })
 }
 
-/// Makes the library, plays the scenes over it and writes the sample, which is only written after a good run.
-fn measure(sample: &Path) -> anyhow::Result<ExitCode> {
+/// What is done in the window.
+enum Job {
+    /// Play the scenes and write the sample, which is only written after a good run.
+    Measure(PathBuf),
+    /// Check that pictures are freed, and write the log.
+    Check(PathBuf),
+}
+
+/// Makes the library and does the job over it.
+fn play(job: &Job) -> anyhow::Result<ExitCode> {
     std::fs::create_dir_all(FOLDER).context("cannot create the folder of the runs")?;
     let temporary = tempfile::Builder::new()
         .prefix("library-")
@@ -90,7 +105,14 @@ fn measure(sample: &Path) -> anyhow::Result<ExitCode> {
     ));
 
     let record = Record::new();
-    let observer = RefCell::new(Some(script::observer(&record, dirs.data.clone())));
+    let log = match job {
+        Job::Check(path) => Some(check::Log::create(path)?),
+        Job::Measure(_) => None,
+    };
+    let observer = RefCell::new(Some(match &log {
+        Some(log) => check::observer(log),
+        None => script::observer(&record, dirs.data.clone()),
+    }));
     let version = env!("CARGO_PKG_VERSION");
     let host = Host {
         dirs: &|| Ok(dirs.clone()),
@@ -101,7 +123,11 @@ fn measure(sample: &Path) -> anyhow::Result<ExitCode> {
         notify_running: &|_, _| Err(HandoverError::Unavailable),
         run_session: &|context| {
             let ended = window::run(context, observer.borrow_mut().take())?;
-            record.write(sample)?;
+            match (job, &log) {
+                (Job::Measure(sample), _) => record.write(sample)?,
+                (Job::Check(_), Some(log)) => log.outcome()?,
+                (Job::Check(_), None) => {}
+            }
             Ok(ended)
         },
         expired: || std::process::abort(),
