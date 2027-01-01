@@ -92,7 +92,8 @@ export component PosterCard inherits Control {
             accessible-role: none;
         }
     }
-    Bulbs {
+    // Created only when a bulb is lit: a grid opens with dozens of cards, and hidden bulbs cost as much to create.
+    if root.bulbs > 0: Bulbs {
         width: root.width;
         y: Size.poster-grid-height + Size.poster-texts-height + Space.card-bulbs-gap;
         height: Size.bulb-small;
@@ -100,6 +101,5 @@ export component PosterCard inherits Control {
         lit: root.bulbs;
         size: BulbSize.small;
         described: true;
-        visible: root.bulbs > 0;
     }
 }

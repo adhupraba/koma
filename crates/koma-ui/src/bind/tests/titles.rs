@@ -1,6 +1,10 @@
 //! The Films and Shows pages, their cards, rows, sort menu and pictures.
 
 use super::*;
+use i_slint_core::item_tree::ItemRc;
+use i_slint_core::window::WindowInner;
+use std::ops::ControlFlow;
+
 use crate::data::{
     PictureRequest, PictureSize, TitleData, TitlesCardsData, TitlesGenresData, TitlesListData,
 };
@@ -1963,6 +1967,60 @@ fn cards_show_their_states_and_described_bulbs() {
         .match_accessible_role(AccessibleRole::ProgressIndicator)
         .find_all();
     assert!(indicators.is_empty(), "{}", indicators.len());
+}
+
+/// How many bulbs exist, hidden ones too, which the element queries of the testing backend pass over.
+fn created_bulbs(stage: &TitlesStage) -> usize {
+    let window = WindowInner::from_pub(stage.stage.window.window()).component();
+    let mut bulbs = 0;
+    ItemRc::new_root(window).visit_descendants(|item| {
+        for element in 0..item.element_count().expect("debug info") {
+            let names = item.element_type_names_and_ids(element).unwrap_or_default();
+            bulbs += usize::from(names.iter().any(|(_, id)| id == "Bulb::light"));
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    bulbs
+}
+
+#[test]
+fn only_cards_in_progress_create_bulbs() {
+    let stage = TitlesStage::new(TitleKind::Film);
+    stage.genres(&[]);
+    stage.list(&ids(1..=3));
+    stage.show();
+    let request = stage.pending_cards().expect("cards");
+    let cards: Vec<TitleData> = request
+        .ids
+        .iter()
+        .map(|id| {
+            let mut card = rich_film(id.0, &format!("Film {}", id.0), Some("poster"));
+            match id.0 {
+                1 => {}
+                2 => {
+                    card.progress = Progress::InProgress;
+                    card.state.position = MediaTime::from_nanos(44 * MINUTE);
+                }
+                _ => card.progress = Progress::Watched,
+            }
+            data(card, None)
+        })
+        .collect();
+    stage.put_cards(&request, cards);
+    stage.show();
+    assert_eq!(created_bulbs(&stage), 12, "one row, for the card in progress");
+    let lit: Vec<bool> = stage
+        .stage
+        .find("Film 2")
+        .query_descendants()
+        .match_id("Bulb::light")
+        .find_all()
+        .iter()
+        .map(|bulb| bulb.computed_opacity() > 0.5)
+        .collect();
+    assert_eq!(lit.len(), 12);
+    assert!(lit[..6].iter().all(|lit| *lit), "{lit:?}");
+    assert!(!lit[6..].iter().any(|lit| *lit), "{lit:?}");
 }
 
 #[test]
