@@ -11,7 +11,7 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 | Area | Budget | How it is measured |
 |---|---|---|
 | UI frame pacing | zero missed vsyncs at native refresh in the S2 scenario, met by `koma-ui` on each tier-1 machine's display (the 165 Hz panel and the 240 Hz Odyssey on Linux, the Windows PC's display, the MacBook Air's panel) as the exit criterion of phase 1 step 11 ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#decision)); 120 fps floor on high-refresh displays | frame-interval histogram per OS |
-| UI-thread work | ≤ 2 ms per frame at p99 at 240 Hz **[Call]**; in phase 1 every video frame is a UI frame, so this budget also protects playback | Tracy spans around event handling, layout and rendering |
+| UI-thread work | ≤ 2 ms per frame at p99 at 240 Hz **[Call]**; in phase 1 every video frame is a UI frame, so this budget also protects playback | processor time of the UI thread per frame (`cargo xtask perf`, [definition](#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01)); time spent waiting is not in it |
 | Playback cadence | zero dropped or repeated frames beyond the display-rate policy in 10 min of 4K HEVC 10-bit | renderer statistics (the HUD's dropped-frame counter) |
 | Idle | no redraws while nothing animates and nothing plays; CPU < 1 % **[Call]** | redraw counter; OS CPU sampling |
 | Start-up | first interactive frame ≤ 1.5 s cold, ≤ 0.8 s warm **[Call]** | timestamp from process start to first presented frame |
@@ -28,11 +28,15 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 - **Conditions:** release build; mains power; display at its native refresh rate; other applications closed;
   three runs, median reported, worst run kept.
 - **Frame timing per OS:** PresentMon on Windows, Core Animation/Metal presentation timestamps on macOS, the
-  Wayland presentation-time protocol on Linux **[Verify]** each tool per OS in phase 1 step 11 (V-26); Slint's
+  Wayland presentation-time protocol on Linux (works, 2027-01-01: every frame of every run was answered); the
+  Windows and macOS tools **[Verify]** in phase 1 step 11 (V-26). Slint's
   Windows and X11 frame timer rounds the refresh period down to whole milliseconds (4 ms at 239.76 Hz, `i-slint-backend-winit-1.19.1/frame_throttle.rs:13-28, 53-61`),
   so intervals are judged against vsync, not against the timer.
-- **Tooling:** a `cargo xtask perf` command (built in phase 1) runs the scripted scenarios and writes results to a
-  committed baseline file per machine class (for example `linux-laptop-amd`), never with personal machine names.
+- **Tooling:** `cargo xtask perf [--save <class>]` ([xtask README](../../xtask/README.md), Linux only so far) runs the
+  scripted scenes three times and, with `--save`, writes the table to a committed baseline file per machine class
+  (`docs/testing/perf/<class>.md`, for example [`linux-laptop-amd`](perf/linux-laptop-amd.md)), never with personal
+  machine names. It opens a normal window and takes about 4 minutes; the desktop and the pointer are left alone, Koma
+  is closed and `DRI_PRIME` picks the GPU. Check the GPU in the table: a wrong one is not the machine class's.
 - **CPU-only benchmarks** (parser, scheduler, database queries) run in a scheduled CI job against the stored
   baseline; a regression of more than 15 % **[Call]** fails that job, not the commit gate, because shared runners
   are noisy. GitHub-hosted runners have no GPU, so GPU budgets are measured only on the hardware matrix.
@@ -566,13 +570,17 @@ parentheses, the p99 of the worst run and the longest single value of all runs.
   view draws one frame and then none until the key repeats; that pause is not counted.
 - **Drawing:** between Slint's notifications before and after rendering, without submitting and presenting.
 - **UI thread:** the processor time of the thread from the end of drawing one frame to the end of drawing the next, for
-  every frame (`/proc/thread-self/schedstat`): submitting and presenting the earlier frame, events, layout, drawing. Time
-  spent waiting, as for the display, is not in it.
+  every frame (`/proc/thread-self/schedstat` at the time): submitting and presenting the earlier frame, events, layout,
+  drawing. Time spent waiting, as for the display, is not in it.
 - **First frame:** the same for the first frame after an action, which creates the page, sheet or menu: median, and the
   longest of all runs in parentheses.
 - **Late:** intervals of more than 1.5 times the median, which stand for missed vsyncs; presentation times were not read.
   Median of the runs, and the worst run in parentheses. The wheel scenes turn the wheel every 8 ms on a display of 6.06 ms and
   draw only then, so they say nothing about missed vsyncs.
+
+Noted 2027-01-01: these figures read a processor time that the kernel brings up to date only at its scheduler tick
+(1 ms on this laptop), so the time of a single frame could be off by almost 1 ms. The gallery reads
+`CLOCK_THREAD_CPUTIME_ID` since [pull request 9](#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01).
 
 | Scene | Frames | Interval | Drawing | UI thread | First frame | Late |
 |---|---|---|---|---|---|---|
@@ -1400,3 +1408,73 @@ All runs pass the 20 files/s budget by more than 20×.
 |---|---|---|---|---|
 | 1 file (200 calls/run) | 0.09 | 0.11 | 6.31 | pass |
 | 64 files (50 calls/run, `BATCH_SIZE`) | 0.42 | 0.44 | 4.34 | pass |
+
+## Step 11, pull request 9: frame times with real cards (2027-01-01)
+The first measurement of the program's own window: `cargo xtask perf --save linux-laptop-amd`, whose table is
+[the baseline](perf/linux-laptop-amd.md). The `perf` example of `koma-app` plays nine scenes over a made-up library of
+5,000 films and 5,000 shows of one episode with 5,000 different 500 × 750 posters.
+
+**Conditions.** Linux development laptop (AMD Ryzen 7 7840HS / Radeon 780M, RADV), normal Wayland window of 1921 × 1201
+physical pixels at scale 1.33 on the built-in panel at 165 Hz (the only screen), mains power, balanced power profile,
+animations on, release build. A web browser, a terminal and the desktop's file indexer were running; load average 0.8 to
+2.4. Three runs; values are the median of the runs and, in parentheses, the worst.
+
+**UI thread** is the processor time of the thread (`CLOCK_THREAD_CPUTIME_ID`) from the end of drawing one frame to the
+end of drawing the next: submitting and presenting the earlier frame, events, layout, drawing and the script's own timer
+calls. Time spent waiting, as for a lock or the display, is not in it. **Worst** is the longest single frame, so that the
+frame that opens a menu or sheet shows. **Pictures** is the wall time of the picture hook (uploads, retired textures and
+the pictures given to the cards). **Missed vsyncs** are counted from the display's times, while something moved. **Late
+frames** are intervals over 1.5 times the scene's own median, so a scene that is slow throughout has none.
+
+| Scene | UI thread p99 (ms) | UI thread worst (ms) | Pictures p99 (ms) | Missed vsyncs | Frames |
+|---|---|---|---|---|---|
+| grid-wheel | 5.40 (5.56) | 6.24 (6.68) | 0.21 (0.22) | 4 (5) | 655 |
+| list-wheel | 5.24 (5.39) | 6.08 (6.14) | 0.12 (0.17) | 1 (1) | 659 |
+| grid-arrow | 5.46 (5.59) | 15.83 (17.81) | 0.25 (0.27) | 4 (4) | 647 |
+| grid-bar | 5.57 (5.68) | 6.74 (9.26) | 0.21 (0.21) | 2 (2) | 657 |
+| folder-push | 4.76 (4.86) | 5.01 (5.67) | 0.18 (0.19) | 0 (1) | 339 |
+| tabs | 5.89 (6.83) | 6.80 (7.09) | 0.01 (0.01) | 3 (4) | 345 |
+| sort-menu | 5.42 (5.80) | 6.90 (7.62) | 0.01 (0.01) | 1 (1) | 239 |
+| add-sheet | 4.69 (4.92) | 7.70 (10.26) | 0.01 (0.01) | 3 (4) | 363 |
+| idle | no frames | | | | 0 |
+
+- **Budgets.** UI thread p99 ≤ 2 ms: **missed** in every scene, 4.69 to 5.89 ms. Zero missed vsyncs: **missed**, 0 to 5 in
+  a scene of 239 to 659 frames. Idle: met, no frame in 5 s. Memory ≤ 400 MB browsing 10,000 items: met, 154.5 MB
+  (156.0), the largest resident size read at the ends of the scenes, not a peak during one.
+- **Pictures** (V-125): p99 0.12 to 0.25 ms in the four scenes that load posters (`grid-wheel`, `list-wheel`,
+  `grid-arrow`, `grid-bar`), under the 0.5 ms; over only the frames with picture work, p99 was 0.17 to 0.37 ms. A frame
+  held a few posters, far fewer than the 16 that V-125 allows, and one frame of one run took 11.3 ms in the hook (cause
+  not looked for). `tabs`, `sort-menu` and `add-sheet` loaded no picture (film and show *n* share a poster), so their
+  0.01 ms says nothing about the budget.
+- **One long frame** in `grid-arrow`, at the same place in all three runs (frame 258), took 13.4 to 17.8 ms of processor
+  time. The cause was not looked for.
+- **The first frame of a menu or sheet:** 6.6 to 7.6 ms of processor time for the sort menu and 5.2 to 10.3 ms for the
+  sheet (drawing took up to 16 ms of wall time).
+- **The wheel's distance** comes from the time (3 px per ms), so a slower build scrolls as far.
+- **A second set** of three runs, meant for the RTX 4060, ran on the AMD GPU because the NVIDIA driver did not load
+  (kernel module 595.112.07 against libraries 595.112.13), and its table was thrown away. Its UI-thread p99 medians were
+  3.82 to 5.73 ms, each within 0.87 ms of the first set: differences under about 1 ms between two sets are noise.
+
+**Comparison with the gallery**, on the same night, GPU and window size: `cargo run --release -p koma-ui --example gallery
+-- --measure`, three runs, UI thread p99 in ms, median. The pages differ (made-up cards in the gallery, 10,000 items), so
+only the kind of scene is the same. The wheel scenes are left out: the two turn the wheel differently.
+
+| `perf` scene | p99 | Gallery scene | p99 | Difference |
+|---|---|---|---|---|
+| grid-arrow | 5.46 | grid, arrow held | 5.14 | +0.32 |
+| grid-bar | 5.57 | grid, bar dragged | 5.31 | +0.26 |
+| folder-push | 4.76 | grid, pushed page | 8.51 | -3.75 |
+| tabs | 5.89 | tabs | 6.54 | -0.65 |
+| sort-menu | 5.42 | menu over grid | 6.35 | -0.93 |
+| add-sheet | 4.69 | glass sheet over grid | 6.16 | -1.47 |
+
+The gallery's own figures of [step 7](#step-7-the-interfaces-frames-2026-12-23) are lower (grid, arrow held 3.08); they
+were read with a coarser clock on another day, and why they differ was not looked into.
+
+**Decision** (the plan's rules, [pull request 9](../superpowers/plans/2027-01-01-phase1-step11-9-perf.md#what-happens-with-the-result)):
+rule 2 (the pictures' part over 0.5 ms at p99) does not hold, so `FRAME_PICTURES` stays 16. Rule 1 holds: the program is
+at most 0.32 ms above the gallery at p99 in scenes of the same kind (0.43 ms against the gallery's best run). So the
+result is recorded, step 11 goes on with pull request 10, and pull request 22 judges the budget. The budget stays missed.
+
+**Not measured:** the RTX 4060, the 240 Hz screen, a maximised or full-screen window, a desktop with nothing else open,
+battery power, Windows and macOS, video below the interface, shelves of Home and the 60 s run of S2.
