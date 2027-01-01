@@ -1,0 +1,188 @@
+// The player screen (UI spec §2.9): the video picture with the controls over it. It slides in from the right over the
+// page and its bar; sheets, toasts and the window buttons lie above it.
+import { FocusBridge } from "focus.slint";
+import { RoundButton, RoundKind } from "components/button.slint";
+import { Spinner } from "components/bulbs.slint";
+import { Control } from "components/control.slint";
+import { Icon } from "components/icon.slint";
+import { Label } from "components/label.slint";
+import { TooltipArea } from "components/tooltip-area.slint";
+import { CaptionStyle, WindowBridge } from "shell/bridge.slint";
+import { Strings } from "strings.slint";
+import { Easing, Icons, Motion, Palette, Radius, Size, Space, Type } from "theme/theme.slint";
+
+export global PlayerBridge {
+    in property <int> scope;
+    in property <bool> open;
+    // The video, drawn to the size of the window.
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <string> title;
+    in property <string> line;
+    in property <bool> paused;
+    in property <bool> controls;
+    in property <bool> busy;
+    callback back();
+    callback toggle();
+    // The pointer moved, or a key that is not the player's own was used.
+    callback moved();
+}
+
+// The picture and what is not a control: a click plays or pauses. It keeps the wheel from the page below.
+component PictureArea inherits TouchArea {
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.down) {
+            FocusBridge.pressed(event.button, !PlayerBridge.open);
+        }
+    }
+    clicked => {
+        // Not the second click of a double click that opened the player.
+        if (PlayerBridge.open && FocusBridge.takes-click(PlayerBridge.scope, false)) {
+            PlayerBridge.toggle();
+        }
+    }
+    scroll-event => {
+        accept
+    }
+}
+
+// While the player waits, the spinner is drawn in the button's place. The button stays, with its focus: Slint gives no
+// keys to a window whose focused element is invisible or gone.
+component PlayButton inherits Control {
+    property <string> label: PlayerBridge.paused ? Strings.player-play : Strings.player-pause;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    width: Size.play-button;
+    height: Size.play-button;
+    border-radius: Radius.pill(Size.play-button);
+    ring-radius: Radius.pill(Size.play-button);
+    background: PlayerBridge.busy ? transparent : root.hovered ? Palette.accent-hover : Palette.accent;
+    transform-scale-x: root.pressed ? Motion.press-scale : 1;
+    transform-scale-y: self.transform-scale-x;
+    animate background { duration: Motion.hover; easing: Easing.standard; }
+    animate transform-scale-x { duration: Motion.hover; easing: Easing.standard; }
+
+    TooltipArea {
+        scope: root.scope;
+        node: root.node;
+        text: root.label;
+        hovered: root.hovered;
+    }
+    if !PlayerBridge.busy: Icon {
+        size: Size.play-icon;
+        source: PlayerBridge.paused ? Icons.play-fill : Icons.pause-fill;
+        color: Palette.on-accent;
+    }
+    if PlayerBridge.busy: Spinner {
+        width: self.preferred-width;
+        height: self.preferred-height;
+        label: Strings.player-loading;
+    }
+}
+
+component PlayerContent inherits Rectangle {
+    // macOS draws its window buttons at the left.
+    property <length> start: WindowBridge.style == CaptionStyle.system ? max(Space.player-inset, WindowBridge.inset-start) : Space.player-inset;
+    property <length> end: max(Space.player-inset, WindowBridge.inset-end);
+    property <length> foot: root.height - Space.player-bottom - Size.play-button;
+    // The back button and the texts are centred on the higher of the two.
+    property <length> top-row: max(Size.icon-button, titles.preferred-height);
+
+    background: Palette.video-black;
+    init => {
+        FocusBridge.inserted(PlayerBridge.scope);
+    }
+
+    // Around everything, so that it knows of the pointer also over the controls.
+    PictureArea {
+        changed mouse-x => {
+            PlayerBridge.moved();
+        }
+        changed mouse-y => {
+            PlayerBridge.moved();
+        }
+
+        if PlayerBridge.has-picture: Image {
+            width: 100%;
+            height: 100%;
+            source: PlayerBridge.picture;
+        }
+        Rectangle {
+            opacity: PlayerBridge.controls ? 1 : 0;
+            animate opacity { duration: Motion.hud; easing: Easing.standard; }
+
+            Rectangle {
+                background: Palette.shade-player-bottom;
+            }
+            Rectangle {
+                background: Palette.shade-player-top;
+            }
+            back-button := RoundButton {
+                x: root.start;
+                y: Space.player-top + (root.top-row - self.height) / 2;
+                kind: RoundKind.bar;
+                scope: PlayerBridge.scope;
+                node: "player/back";
+                label: Strings.back;
+                icon: Icons.caret-left;
+                enabled: PlayerBridge.open;
+                clicked => {
+                    PlayerBridge.back();
+                }
+            }
+            titles := VerticalLayout {
+                x: back-button.x + back-button.width + Space.player-gap;
+                y: Space.player-top + (root.top-row - self.height) / 2;
+                width: max(0px, root.width - self.x - root.end);
+                height: self.preferred-height;
+                spacing: Space.list-line-gap;
+                Label {
+                    style: Type.player-title;
+                    text: PlayerBridge.title.to-uppercase();
+                    color: Palette.text-primary;
+                    overflow: elide;
+                }
+                Label {
+                    style: Type.list-meta;
+                    text: PlayerBridge.line;
+                    color: Palette.text-secondary;
+                    overflow: elide;
+                }
+            }
+            PlayButton {
+                x: (root.width - self.width) / 2;
+                y: root.foot;
+                scope: PlayerBridge.scope;
+                node: "player/play";
+                enabled: PlayerBridge.open;
+                clicked => {
+                    PlayerBridge.toggle();
+                }
+            }
+        }
+        // Hidden controls take no click, but keep the focus.
+        if !PlayerBridge.controls: PictureArea { }
+    }
+}
+
+export component Player inherits Rectangle {
+    // 0 away at the right, 1 over the page.
+    property <float> slide: PlayerBridge.open ? 1 : 0;
+    // Nothing below shows.
+    out property <bool> covers: PlayerBridge.open && root.slide >= 1;
+
+    x: (1 - root.slide) * root.width;
+    y: 0px;
+    animate slide { duration: Motion.player; easing: Easing.page; }
+    init => {
+        // An animation starts from a value that was read before; this may come before the first frame.
+        let read = self.slide;
+    }
+
+    // It stays while it slides out.
+    if PlayerBridge.open || root.slide > 0: PlayerContent {
+        width: 100%;
+        height: 100%;
+    }
+}

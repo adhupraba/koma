@@ -117,6 +117,8 @@ export enum CaptionStyle {
 // The window and its buttons (step 7 design §11).
 export global WindowBridge {
     in property <int> scope;
+    // The player hides them with its controls.
+    in property <bool> buttons-hidden;
     // From left to right.
     in property <[WindowAction]> buttons: [WindowAction.minimise, WindowAction.maximise, WindowAction.close];
     in-out property <CaptionStyle> style;

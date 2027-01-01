@@ -183,7 +183,7 @@ at every fixed size (computed; measured for page titles).
 | `round-button` | 48 | detail actions |
 | `icon-button` | 40 | top bar, player top bar and the buttons of a row |
 | `player-inset` | 40 | player margins |
-| `player-top`, `player-bottom` | 26, 30 | player: above the top row, below the controls |
+| `player-top`, `player-bottom`, `player-gap` | 26, 30, 16 | player: above the top row, below the controls, between back and title |
 | `play-button` | 64 | player play/pause |
 | `play-icon` | 28 | the icon of play/pause |
 | `chapters-panel` | 380 wide | player chapters |

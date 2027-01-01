@@ -10,6 +10,7 @@ import { CaptionStyle, PageBridge, WindowBridge } from "shell/bridge.slint";
 import { Page } from "shell/page.slint";
 import { Splash } from "shell/splash.slint";
 import { Screen } from "pages/screen.slint";
+import { Player } from "player.slint";
 import { TopBar } from "shell/top-bar.slint";
 import { WindowButtons } from "shell/window-buttons.slint";
 import { Label } from "components/label.slint";
@@ -25,6 +26,7 @@ export { RestoreBridge, SheetAction } from "overlays/sheet.slint";
 export { AddFilesBridge } from "overlays/add-files.slint";
 export { ConfirmBridge } from "overlays/confirm.slint";
 export { NoticeBridge } from "overlays/notice.slint";
+export { PlayerBridge } from "player.slint";
 export { CrumbCell, FilesBridge, FilesState, FolderCell, FolderState, LibraryBridge, LibraryFolderCell, LibraryGroupCell, LibraryState, SettingsBridge, SourceCell, TitleCardCell, TitleKindUi, TitleStateUi, TitlesBridge, TitlesState, VideoCell } from "pages/bridge.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "shell/bridge.slint";
 
@@ -68,14 +70,19 @@ export component AppWindow inherits ShellWindow {
     preferred-width: 1.5 * Size.window-min-width;
     preferred-height: 1.5 * Size.window-min-height;
 
-    for state in PageBridge.pages: shown := Page {
-        page: state;
-        Screen {
+    // Not drawn while the player hides all of it.
+    Rectangle {
+        visible: !player.covers;
+        for state in PageBridge.pages: shown := Page {
             page: state;
-            viewport: shown.height;
+            Screen {
+                page: state;
+                viewport: shown.height;
+            }
         }
+        TopBar { }
     }
-    TopBar { }
+    player := Player { }
     for state in OverlayBridge.sheets: Rectangle {
         width: 100%;
         height: 100%;

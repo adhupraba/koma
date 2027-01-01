@@ -254,5 +254,8 @@ duration-hours-minutes = { $hours }h { $minutes }m
 title-rating = { $rating }%
 
 ## Player
+player-play = Play
+player-pause = Pause
+player-loading = Loading
 player-episode = Season { $season }, episode { $episode }: { $title }
 player-episode-number = Episode { $episode }: { $title }

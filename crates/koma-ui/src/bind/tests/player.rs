@@ -1,0 +1,303 @@
+//! The player screen in a window.
+
+use super::*;
+use crate::focus::PLAYER;
+use crate::input::PlayerKey;
+use crate::nav::Tab;
+use crate::player::{PLAY_NODE, PlayerView};
+
+const TOGGLE: Event = Event::Player(PlayerKey::Toggle);
+
+/// A window at Home with the player open over it.
+struct Screen {
+    stage: Stage,
+    /// How often the screen said that it was used.
+    moved: Rc<Cell<u32>>,
+}
+
+fn view() -> PlayerView {
+    PlayerView {
+        title: "Tide".into(),
+        line: "2024, Drama".into(),
+        paused: false,
+        controls: true,
+        busy: false,
+    }
+}
+
+impl Screen {
+    /// The page below: not the player yet.
+    fn closed() -> Self {
+        let stage = Stage::new();
+        stage
+            .bridge
+            .update(|shell, now| shell.open_tab(Tab::Home, now));
+        stage.settle();
+        let moved = Rc::new(Cell::new(0));
+        let count = moved.clone();
+        ui::PlayerBridge::get(&stage.window).on_moved(move || count.set(count.get() + 1));
+        Self { stage, moved }
+    }
+
+    fn open() -> Self {
+        let screen = Self::closed();
+        screen.show(&view());
+        screen
+    }
+
+    /// Shows the view and lets the slide end.
+    fn show(&self, view: &PlayerView) {
+        self.stage.bridge.show_player(Some(view));
+        self.stage.settle();
+        self.stage.pass(500);
+        self.stage.settle();
+    }
+
+    fn close(&self) {
+        self.stage.bridge.show_player(None);
+        self.stage.settle();
+        self.stage.pass(500);
+        self.stage.settle();
+    }
+
+    fn back_button(&self) -> Option<ElementHandle> {
+        ElementHandle::find_by_element_id(&self.stage.window, "PlayerContent::back-button").next()
+    }
+
+    /// The middle of the window, which is the picture.
+    fn click_picture(&self) {
+        self.stage.click_at(300.0, 250.0);
+    }
+}
+
+#[test]
+fn the_player_covers_the_page_and_its_bar() {
+    let screen = Screen::closed();
+    let stage = &screen.stage;
+    assert!(
+        screen.back_button().is_none(),
+        "nothing of it before it opens"
+    );
+    let tab = Stage::middle(&stage.find("Films"));
+    screen.show(&view());
+    assert_eq!(stage.focus(), (PLAYER.0, PLAY_NODE.to_owned()));
+    stage.click_at(tab.0, tab.1);
+    assert_eq!(stage.events(), [TOGGLE], "the tab below is not reached");
+    assert!(stage.exists("TIDE") && stage.exists("2024, Drama"));
+}
+
+#[test]
+fn play_and_pause_have_their_labels() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    assert!(stage.exists("Pause") && !stage.exists("Play"));
+    assert!(!stage.exists("Loading"));
+    stage.click("Pause");
+    assert_eq!(stage.events(), [TOGGLE]);
+
+    screen.show(&PlayerView {
+        paused: true,
+        ..view()
+    });
+    assert!(stage.exists("Play") && !stage.exists("Pause"));
+
+    screen.show(&PlayerView {
+        busy: true,
+        ..view()
+    });
+    assert!(stage.exists("Loading"));
+    stage.press(' ');
+    assert_eq!(stage.events(), [TOGGLE], "keys arrive while it loads");
+    screen.show(&view());
+    assert_eq!(stage.focus(), (PLAYER.0, PLAY_NODE.to_owned()));
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), [TOGGLE], "the button has the focus again");
+}
+
+#[test]
+fn hidden_controls_hide_the_window_buttons_too() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    let window = ui::WindowBridge::get(&stage.window);
+    assert!(!window.get_buttons_hidden());
+    let close = Stage::middle(&stage.find("Close"));
+    let back = Stage::middle(&screen.back_button().unwrap());
+
+    screen.show(&PlayerView {
+        controls: false,
+        ..view()
+    });
+    assert!(window.get_buttons_hidden());
+    for (x, y) in [close, back] {
+        stage.click_at(x, y);
+        assert_eq!(stage.events(), [TOGGLE], "hidden controls take no click");
+        stage.pass(1000);
+    }
+
+    screen.show(&view());
+    stage.click_at(back.0, back.1);
+    assert_eq!(stage.events(), [Event::ClosePlayer]);
+    screen.show(&PlayerView {
+        controls: false,
+        ..view()
+    });
+    screen.close();
+    assert!(!window.get_buttons_hidden());
+}
+
+#[test]
+fn keys_still_arrive_after_a_focused_window_button_hid() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    for _ in 0..3 {
+        stage.press(SlintKey::Tab);
+        if stage.focus().0 == WINDOW.0 {
+            break;
+        }
+    }
+    assert_eq!(stage.focus().0, WINDOW.0, "Tab reaches them");
+    screen.show(&PlayerView {
+        controls: false,
+        ..view()
+    });
+    stage.press(' ');
+    assert_eq!(stage.events(), [TOGGLE]);
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), [], "a hidden button does not act");
+}
+
+#[test]
+fn a_click_on_the_picture_toggles() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    screen.click_picture();
+    assert_eq!(stage.events(), [TOGGLE]);
+    stage.click_with(PointerEventButton::Back, 300.0, 250.0);
+    assert_eq!(stage.events(), [Event::ClosePlayer]);
+    stage.click_with(PointerEventButton::Right, 300.0, 250.0);
+    assert_eq!(stage.events(), []);
+}
+
+#[test]
+fn a_moved_pointer_and_other_keys_wake_the_player() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    stage.move_pointer(300.0, 250.0);
+    let before = screen.moved.get();
+    stage.move_pointer(310.0, 250.0);
+    assert!(screen.moved.get() > before, "sideways");
+    let before = screen.moved.get();
+    stage.move_pointer(310.0, 260.0);
+    assert!(screen.moved.get() > before, "down");
+
+    // A key of the player reaches its owner as an event; the others only wake.
+    let before = screen.moved.get();
+    stage.press(' ');
+    assert_eq!(stage.events(), [TOGGLE]);
+    assert_eq!(screen.moved.get(), before);
+    stage.press(SlintKey::UpArrow);
+    assert_eq!(screen.moved.get(), before + 1);
+    assert_eq!(stage.events(), []);
+
+    // Hidden controls must not keep the pointer from waking them, over the picture or over where they were.
+    let back = Stage::middle(&screen.back_button().unwrap());
+    screen.show(&PlayerView {
+        controls: false,
+        ..view()
+    });
+    for (x, y) in [(300.0, 250.0), back] {
+        let before = screen.moved.get();
+        stage.move_pointer(x, y);
+        stage.move_pointer(x + 1.0, y);
+        assert!(screen.moved.get() > before, "hidden, at {x}, {y}");
+    }
+
+    screen.close();
+    let before = screen.moved.get();
+    stage.press(SlintKey::UpArrow);
+    assert_eq!(screen.moved.get(), before);
+}
+
+#[test]
+fn the_back_button_asks_to_close() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    screen
+        .back_button()
+        .unwrap()
+        .mock_single_click(PointerEventButton::Left);
+    stage.settle();
+    assert_eq!(stage.events(), [Event::ClosePlayer]);
+    stage.press(SlintKey::Escape);
+    assert_eq!(stage.events(), [Event::ClosePlayer]);
+
+    // Closed, it slides out, takes nothing, and then its elements are gone.
+    stage.bridge.show_player(None);
+    stage.pass(100);
+    stage.settle();
+    assert!(screen.back_button().is_some(), "it still slides");
+    assert!(!ui::PlayerBridge::get(&stage.window).get_open());
+    stage.pass(500);
+    stage.settle();
+    assert!(screen.back_button().is_none());
+    assert_ne!(stage.focus().0, PLAYER.0);
+    stage.press(' ');
+    assert_eq!(stage.events(), []);
+}
+
+#[test]
+fn reduced_motion_opens_without_a_slide() {
+    let inset = |screen: &Screen| screen.back_button().unwrap().absolute_position().x;
+    let screen = Screen::closed();
+    screen.stage.bridge.show_player(Some(&view()));
+    screen.stage.settle();
+    screen.stage.pass(50);
+    assert!(
+        inset(&screen) > 100.0,
+        "still on its way: {}",
+        inset(&screen)
+    );
+    screen.close();
+
+    screen.stage.bridge.set_reduced_motion(true);
+    screen.stage.bridge.show_player(Some(&view()));
+    screen.stage.settle();
+    let space = ui::Space::get(&screen.stage.window).get_player_inset();
+    assert!(near(inset(&screen), space), "{}", inset(&screen));
+    screen.stage.bridge.show_player(None);
+    screen.stage.settle();
+    assert!(screen.back_button().is_none());
+}
+
+#[test]
+fn a_sheet_lies_over_the_player() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    stage.open_sheet("Glass sheet");
+    stage.settle();
+    stage.pass(300);
+    stage.click("Fine");
+    assert_eq!(stage.used(), ["Glass sheet"]);
+    assert_eq!(stage.events(), []);
+    stage.press(SlintKey::Escape);
+    assert_eq!(
+        stage.events(),
+        [Event::SheetClosed("Glass sheet".to_owned())]
+    );
+}
+
+#[test]
+fn the_picture_is_shown_until_it_is_taken_away() {
+    let screen = Screen::open();
+    let bridge = ui::PlayerBridge::get(&screen.stage.window);
+    assert!(!bridge.get_has_picture());
+    screen.stage.bridge.show_video(Some(picture()));
+    assert!(bridge.get_has_picture());
+    assert_eq!(bridge.get_picture().size().width, picture().size().width);
+    // It stays while the screen slides out.
+    screen.stage.bridge.show_player(None);
+    assert!(bridge.get_has_picture());
+    screen.stage.bridge.show_video(None);
+    assert!(!bridge.get_has_picture());
+    assert_eq!(bridge.get_picture().size().width, 0);
+}
