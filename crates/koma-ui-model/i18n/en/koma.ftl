@@ -252,3 +252,7 @@ title-episodes =
     }
 duration-hours-minutes = { $hours }h { $minutes }m
 title-rating = { $rating }%
+
+## Player
+player-episode = Season { $season }, episode { $episode }: { $title }
+player-episode-number = Episode { $episode }: { $title }

@@ -16,6 +16,7 @@ pub mod nav;
 pub mod notice;
 pub mod overlay;
 pub mod pages;
+pub mod player;
 pub mod restore;
 pub mod scroll;
 pub mod settings;
