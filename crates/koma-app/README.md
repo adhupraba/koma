@@ -274,8 +274,9 @@ name. The library, the logs and the samples stay below `target/perf/`. Presentat
 written, as Koma's other debug programs on a virtual display do (see [progress](../../docs/progress.md)); use release.
 
 With `KOMA_PERF_FULLSCREEN` set, also through `cargo xtask perf`, the window is full screen on the screen it opens on, in
-that screen's mode, and a run in which it did not go full screen fails. Save such a table under a class of its own (for
-example `linux-laptop-amd-fullscreen`).
+that screen's mode, and a run that Slint does not report as full screen fails. Slint 1.19.1 reports the request until the
+window's next resize or occlusion event, so check the window's size in the table too. Save such a table under a class of
+its own (for example `linux-laptop-amd-fullscreen`).
 
 `-- --check target/perf/<name>.log` does not measure. It scrolls a folder page, opens a folder of 4,800 films over it,
 changes the window's scale, scrolls until twice the texture cache was shown at the new size, fails unless every texture
