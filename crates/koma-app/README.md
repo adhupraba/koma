@@ -113,6 +113,9 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   `NetClient`.
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
   teardown, and future video/artwork hooks.
+- `observe::{Observer, TextureChange, PhaseHook, TextureHook, ReadyHook}` — what the `perf` example is told by the window:
+  hooks before and after the picture hook, each texture handed to Slint or let go of with its width, and the wired
+  window just before the event loop. The program passes none, and then nothing is registered or measured.
 - `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT,
   join_workers, end_workers, outcome_of, settle, close_databases, ended_with}` — missing-GPU dialog text, restore-question request/reply bridge, async
   `koma-startup` worker thread with post-first-frame gate and bounded join, the one limit that it and the artwork

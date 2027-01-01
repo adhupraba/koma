@@ -17,6 +17,7 @@ use koma_app::lifecycle::{
     outcome_of, settle,
 };
 use koma_app::notifier::{Notifier, RenderPhase};
+use koma_app::observe::{Observer, PhaseHook, TextureChange, TextureHook};
 use koma_app::online::Online;
 use koma_app::outbox::Outbox;
 use koma_app::pictures::Wants;
@@ -254,8 +255,22 @@ fn make_outbox(window: &ui::AppWindow) -> Arc<Outbox> {
 }
 
 /// Opens Koma's first window, runs async database start-up behind the splash, and shuts down in
-/// the stage order of ADR-0066.
-pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
+/// the stage order of ADR-0066. `observer` is a measuring program's; Koma passes none.
+#[allow(clippy::too_many_lines)] // the wiring of one window, in the order in which it happens
+pub fn run(context: SessionContext<'_>, observer: Option<Observer>) -> anyhow::Result<Ended> {
+    let (around, textures, ready) = match observer {
+        Some(Observer {
+            before,
+            after,
+            textures,
+            ready,
+        }) => (
+            Some((before, after)),
+            Some(RefCell::new(textures)),
+            Some(ready),
+        ),
+        None => (None, None, None),
+    };
     let gpu = gpu::init()?;
     let window = ui::AppWindow::new().context("cannot create the main window")?;
     let start = Instant::now();
@@ -334,7 +349,14 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         &driver_cell,
         gpu.device.clone(),
         Rc::clone(&pictures_done),
-        upload_pictures(&env, bridge.clone(), gpu.device.clone(), gpu.queue),
+        around,
+        upload_pictures(
+            &env,
+            bridge.clone(),
+            gpu.device.clone(),
+            gpu.queue,
+            textures,
+        ),
     );
 
     let close_early = run_early_shutdown.clone();
@@ -343,6 +365,9 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         CloseRequestResponse::HideWindow
     });
 
+    if let Some(ready) = ready {
+        ready(&window, &bridge, &gpu.device);
+    }
     let run_result = window.run().context("cannot run the main window");
     // Ensure stages 1 to 3 run even when the event loop exited without a close request.
     run_early_shutdown();
@@ -741,6 +766,8 @@ fn upload_pictures(
     bridge: Bridge,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    // In a cell, as both closures of the artwork service tell it; they never run inside one another.
+    observer: Option<RefCell<TextureHook>>,
 ) -> impl FnMut(RenderPhase) + 'static {
     // Only what the hook uses. The whole of `env` still lives as long as the window, as the bridge's event callback
     // holds it; it holds the window weakly, so this is no cycle.
@@ -754,12 +781,30 @@ fn upload_pictures(
         }
         let mut arrived = Vec::new();
         if let (Some(pictures), Some(bin)) = (pictures.borrow_mut().as_mut(), &bin) {
+            let tell = |change: TextureChange| {
+                if let Some(observer) = &observer {
+                    (observer.borrow_mut())(change);
+                }
+            };
             arrived = pictures.on_phase(
                 phase,
-                |staged| upload(&device, &queue, bin.clone(), staged),
+                |staged| {
+                    let shown = upload(&device, &queue, bin.clone(), staged);
+                    for (_, texture) in shown.iter().flatten() {
+                        tell(TextureChange::Shown {
+                            width: texture.width(),
+                        });
+                    }
+                    shown
+                },
                 |retired| {
                     let textures: Vec<wgpu::Texture> =
                         retired.into_iter().map(|(_, texture)| texture).collect();
+                    for texture in &textures {
+                        tell(TextureChange::Retired {
+                            width: texture.width(),
+                        });
+                    }
                     drop_when_drawn(&queue, bin.clone(), textures);
                 },
             );
@@ -827,15 +872,24 @@ fn drop_when_drawn<V: Send + 'static>(queue: &wgpu::Queue, bin: Bin, values: V) 
     queue.on_submitted_work_done(move || bin.drop_later(Box::new(values)));
 }
 
+#[allow(clippy::too_many_arguments)] // passes each owned resource into the notifier
 fn install_notifier(
     window: &ui::AppWindow,
     driver_cell: &Rc<RefCell<Option<StartupDriver>>>,
     device: wgpu::Device,
     pictures_done: Rc<Cell<bool>>,
+    // The observer's hooks before and after the pictures.
+    around: Option<(PhaseHook, PhaseHook)>,
     pictures: impl FnMut(RenderPhase) + 'static,
 ) {
     let notifier = Rc::new(RefCell::new(Notifier::new()));
-    notifier.borrow_mut().register(pictures);
+    if let Some((before, after)) = around {
+        notifier.borrow_mut().register(before);
+        notifier.borrow_mut().register(pictures);
+        notifier.borrow_mut().register(after);
+    } else {
+        notifier.borrow_mut().register(pictures);
+    }
     let weak = window.as_weak();
     let driver_for_frame = Rc::clone(driver_cell);
     let notifier_cb = Rc::clone(&notifier);
