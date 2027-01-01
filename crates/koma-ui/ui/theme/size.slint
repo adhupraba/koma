@@ -18,6 +18,8 @@ export global Size {
     out property <length> poster-shelf-height: 225px;
     out property <length> poster-grid-width: 168px;
     out property <length> poster-grid-height: 252px;
+    // The texts below the picture of a big poster card.
+    out property <length> poster-texts-height: 50px;
     out property <length> shelf-tile-width: 172px;
     out property <length> shelf-tile-height: 91px;
     out property <length> genre-sign-width: 330px;
@@ -37,6 +39,16 @@ export global Size {
     out property <length> list-row-height: 64px;
     out property <length> list-row-icon: 44px;
     out property <length> icon-list-row: 20px;
+    out property <length> title-row-height: 92px;
+    out property <length> list-poster-width: 48px;
+    out property <length> list-poster-height: 72px;
+    // Between the unwatched bulb and its label in a titles list row.
+    out property <length> list-status-gap: 6px;
+    // The columns of a titles list row.
+    out property <length> title-list-year: 120px;
+    out property <length> title-list-length: 120px;
+    out property <length> title-list-score: 72px;
+    out property <length> title-list-status: 150px;
     // The widest that the text of an empty page or folder runs.
     out property <length> note-width: 560px;
     out property <length> source-tile-height: 120px;
@@ -124,6 +136,8 @@ export global Size {
     out property <length> bulb-large: 10px;
     // Hero rotation bulbs and the corner bulb of unwatched posters.
     out property <length> bulb-corner: 9px;
+    // The ring around the corner bulb of an unwatched poster card.
+    out property <length> bulb-corner-ring: 13px;
     // Below the active tab.
     out property <length> tab-dot: 6px;
     out property <length> bulb-frame-pitch: 15px;

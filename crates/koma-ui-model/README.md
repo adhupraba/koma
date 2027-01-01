@@ -55,10 +55,30 @@ Times are passed in, so no module reads a clock.
   was not seen and no other sheet is open; the owner asks again after a sheet closed. `acted` and `closed` give
   `NoticeClosed` once, with `open_settings` for the button that leads there; `look` gives it too when the sheet is gone
   and nobody said so (UI spec §3).
-- `data` — what `koma-app` gives the Files, folder, Library and Settings pages: `SourceKind`, `SourceTile`, `FilesData`,
-  `FolderData` (the folders below it that the library knows, `TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary` (including
-  `returned`), over types of `koma-core`. The data of a page carries the number of its `visit`. `Debug` leaves out names,
-  titles and paths (ADR-0028).
+- `data` — what `koma-app` gives the Files, folder, Library, Settings and Films and Shows pages: `SourceKind`, `SourceTile`, `FilesData`,
+  `FolderData` (the folders below it that the library knows, `TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData`, `ScanSummary` (including
+  `returned`), and for titles `TitleData` (`Card` with the optional dark `placeholder` from `room_from(wash)`), `TitlesListData`,
+  `TitlesGenresData`, `TitlesCardsData`, `PictureSize` (`Grid` or `Row`) and `PictureRequest`. The data of a page carries
+  the number of its `visit`. `Debug` leaves out names, titles, genres, paths and picture keys (ADR-0028).
+- `titles` — the pure view-model of one Films or Shows page (UI spec §2.2): `TitlesPage` holds its order, Show and Genre
+  filters, view mode, accepted list, genres, card cache, visible span and focus entries. `new(kind, visit)` asks for the
+  list and genres; `visit(&mut self, visit)` starts a new visit (all request serials move on, the old grid, note and
+  cards stay for display, and cached cards are marked stale to be read again), `visit_number()` returns the visit, and
+  `refresh()` asks again in the same visit and marks cached cards stale. `needs_list`, `needs_genres` and `needs_cards`
+  are pull-style and return `None` while that request is in flight; `list`, `genres` and `cards` accept only an answer
+  of the matching kind and visit/serial (a wrong kind is rejected without consuming the in-flight request). `genres`
+  clears a chosen genre that has disappeared and asks for a new list. `visible(first, end)` clamps to the list and
+  returns `VisibleChange { cards, items, changed }`; an unchanged range keeps an in-flight cards request, a new range
+  supersedes it. `show`, `chosen`, `set_view`, `clear_filters`, `apply`, `menu_items`, `menu_choice`, `wanted` and
+  `visible_items` drive what to draw and what the user asked for (`TitlesIntent`). When the list changes, `show`
+  moves the focus of a `titles/N` node with its title (else the next title still there, else the one before, else
+  the sort button). Cards live in an LRU cache capped at
+  `CARD_CACHE = 512`, which never evicts an id in the current span. The formatting and menu helpers follow D1 to D8 and
+  D11 to D12: `query`, `state` (the 12-bulb rule of D5), `subtitle` (D4), `length_label`, `score_label`, `genres_label`
+  (`", "`), `count_label` (no order parameter; active filters in lowercase, genre then Show), `sort_label`, `state_label`,
+  `description_card`, `description_row`, `picture_request`, `menu_items`/`menu_choice` (orders `0..=4` keep the menu open,
+  Show `10..=12`, Genre `100+`), `TitlesMode`, `ShowFilter`, `TitleState` and `TitlesChoice`. `TitleKind` is re-exported
+  from `koma-core`. Every data and view type has a redacted `Debug`; `Card.blurhash` stays unused (D1).
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
 - `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
   what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing; `sheet_is_open` tells an
@@ -70,7 +90,9 @@ Times are passed in, so no module reads a clock.
 
 ## Invariants
 - No Slint and no IO. A module that names a Slint type belongs in `koma-ui`.
-- `#![forbid(unsafe_code)]` at the root.
+- `titles` is pure: no Slint type, no database, no file, no thread and no clock; every answer is passed in.
+- Data and view types redact titles, genres, names, paths and picture keys in `Debug` (ADR-0028).
+- `#![forbid(unsafe_code)]` at the root and in every module.
 - The last of the active focus scopes is the main one; it gets the focus when it changes. Report the focus of an opener
   (`FocusEngine::gained`) before opening its layer, so that it gets the focus back.
 - Each message of `i18n/en/koma.ftl` without variables has a property in `koma-ui`'s `ui/strings.slint`, in the same order
@@ -80,4 +102,5 @@ Times are passed in, so no module reads a clock.
 
 ## How to test
 `cargo test -p koma-ui-model`: plain unit tests that need no window, no GPU and no clock. The tests of `koma-ui`'s bridge
-do not run for this crate's mutants, so each behaviour needs a test here.
+do not run for this crate's mutants, so each behaviour needs a test here. The `titles` tests in `src/titles/tests.rs`
+drive `TitlesPage` through its pull-style requests and stale answers without a window.

@@ -1,0 +1,26 @@
+// A text button in the accent colour, such as Clear filters.
+import { Palette, Radius, Type } from "../theme/theme.slint";
+import { Control } from "control.slint";
+import { Label } from "label.slint";
+
+export component LinkButton inherits Control {
+    in property <string> text;
+
+    accessible-role: button;
+    accessible-label: root.text;
+    width: label.preferred-width;
+    height: label.preferred-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    ring-radius: Radius.badge;
+
+    label := Label {
+        width: root.width;
+        height: root.height;
+        style: Type.button-small;
+        text: root.text;
+        color: Palette.accent;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}

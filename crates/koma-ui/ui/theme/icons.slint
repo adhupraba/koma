@@ -27,6 +27,10 @@ export global Icons {
     out property <image> arrow-clockwise-bold: @image-url("../../assets/icons/arrow-clockwise-bold.svg");
     out property <image> star: @image-url("../../assets/icons/star.svg");
     out property <image> star-fill: @image-url("../../assets/icons/star-fill.svg");
+    out property <image> squares-four: @image-url("../../assets/icons/squares-four.svg");
+    out property <image> list: @image-url("../../assets/icons/list.svg");
+    out property <image> funnel: @image-url("../../assets/icons/funnel.svg");
+    out property <image> tag: @image-url("../../assets/icons/tag.svg");
 
     // The icon of a menu item, which Rust gives by name; an unknown name gives no picture.
     pure public function named(name: string) -> image {
@@ -47,6 +51,12 @@ export global Icons {
         }
         if (name == "info") {
             return root.info;
+        }
+        if (name == "funnel") {
+            return root.funnel;
+        }
+        if (name == "tag") {
+            return root.tag;
         }
         @image-url("")
     }

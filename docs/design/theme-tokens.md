@@ -28,6 +28,7 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `scroll-bar` | `ivory` @ 18% | — | scroll bar of pages, sheets and menus |
 | `line` | `ivory` @ 12% | `--line` | hairline borders and separators |
 | `line-strong` | `ivory` @ 22% | `--line-2` | stronger outlines, scrub rail base |
+| `corner-bulb-ring` | `house` @ 55% | — | ring around the corner bulb of an unwatched poster card |
 | `text-primary` | #F4E9D8 (ivory) | `--ivory` | titles, labels |
 | `text-body` | #E8DCCB | `--ivory-2` | descriptions and long text |
 | `text-secondary` | #B9A796 (dust) | `--dust` | meta, subtitles, captions |
@@ -149,6 +150,8 @@ at every fixed size (computed; measured for page titles).
 | `type-meta` | Sans 500 | 15 | 1 | facts row |
 | `type-card-title` | Sans 600 | 15 | 1 | card titles |
 | `type-menu` | Sans 500 | 14.5 | 1 | menu items; the line that goes back from a submenu is 600 (`type-menu-back`) |
+| `type-list-meta` | Sans 400 | 14 | 1 | year and length columns of a titles list row |
+| `type-list-score` | Display 700 | 20 | 1 | score column of a titles list row |
 | `type-field` | Sans 400 | 15 | 1 | text and placeholder of a field |
 | `type-card-subtitle` | Sans 400 | 13 | 1 | card subtitles, hints |
 | `type-label` | Sans 500 | 13 | 1 | field labels; spec labels are Sans 400 at 12.5 |
@@ -241,12 +244,27 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `icon-*` | round 20, bar 19, menu 18, field 17, button label 16 (14 small), tick 15, check 14, caret 13, breadcrumb caret 15 (`icon-crumb`), window buttons 15 flat and 12 round (drawn as the next odd number of display pixels, so that their thin lines are sharp) | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
 | `icon-source`, `icon-tile`, `icon-list-row`, `icon-note` | 30, 38, 20, 64 | on a source's tile, a folder's tile, in a list row, above an empty folder's words |
 
+Title cards and lists (added in step 11):
+
+| Token | Value | Use |
+|---|---|---|
+| `poster-texts-height` | 50 | title and line below a big poster card's picture |
+| `title-row-height` | 92 | a row of a titles list |
+| `list-poster-width`, `list-poster-height` | 48 × 72 | poster in a titles list row |
+| `title-list-year`, `title-list-length`, `title-list-score`, `title-list-status` | 120, 120, 72, 150 | columns of a titles list row |
+| `card-bulbs-gap` | 8 | between a big poster card's texts and its progress bulbs |
+| `bulb-corner-inset` | 9 | from the top right corner of a poster card to its corner bulb (the ring extends 2 past it) |
+| `list-top` | 24 | above the rows of a titles list |
+| `bulb-corner-ring` | 13 | ring around the corner bulb of an unwatched poster card |
+| `list-status-gap` | 6 | between the unwatched bulb and its label in a titles list row |
+
 ## 7. Radius and elevation
 
 | Token | Value | Use |
 |---|---|---|
 | `radius-print` | 4 | artwork, tiles, genre signs (printed one-sheets have near-square corners) |
 | `radius-badge` | 3 | badges |
+| `radius-list-poster` | 3 | poster in a titles list row |
 | `radius-check-box` | 6 | check boxes |
 | `radius-tooltip` | 8 | tooltips |
 | `radius-menu-row` | 9 | menu lines |
@@ -259,6 +277,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `shadow-menu` | 0 18 40 #000 @ 45% | menus |
 | `shadow-knob` | 0 1 4 #000 @ 40% | knob of a slider |
 | `glow-bulb` | 0 0 6–10 `accent` | lit bulbs, active tab dot (10; 9 in code, which Slint draws closest to the mock-up) |
+| `glow-corner` | 0 0 10 `accent` | corner bulb of an unwatched poster card |
 
 Slint draws a shadow with the opacity of its panel. The colours in code for menus and glass sheets are therefore 45% / 62% and
 55% / 82% black, which gives the values above beside the panel. Unlike CSS, Slint also draws the shadow under the glass.
@@ -324,5 +343,6 @@ buttons and the arrow of **Try again**; **fill** for play/pause, transport and a
 `speaker-high`, `subtitles`, `list-numbers`, `gear-six`, `picture-in-picture`, `corners-out`, `check-circle`,
 `heart`, `list-plus`, `film-strip`, `folder-simple`, `folder-star`, `books`, `film-slate`, `television-simple`.
 Controls, menus and window buttons also use `caret-right`, `caret-down`, `check`, `x`, `minus`, `square`, `copy`,
-`sliders-horizontal`, `plus`, `keyboard`, `info`, `desktop`, `file-video`, `prohibit` and `star`. Bundled so far are the ones that `koma-ui` uses
-([README](../../crates/koma-ui/README.md#fonts-and-icons)).
+`sliders-horizontal`, `plus`, `keyboard`, `info`, `desktop`, `file-video`, `prohibit` and `star`. The Films and Shows
+pages use `squares-four` and `list` for the view buttons, and `funnel` and `tag` for the Show and Genre filters. Bundled
+so far are the ones that `koma-ui` uses ([README](../../crates/koma-ui/README.md#fonts-and-icons)).

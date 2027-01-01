@@ -91,10 +91,14 @@ export component RoundButton inherits Control {
     in property <image> icon;
     // Shows the icon in the accent colour, as for a favourite.
     in property <bool> lit;
+    // One of a set of view toggles that show which is chosen.
+    in property <bool> checkable: false;
     property <length> size: root.kind == RoundKind.detail ? Size.round-button : root.kind == RoundKind.close ? Size.close-button : Size.icon-button;
 
     accessible-role: button;
     accessible-label: root.label;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.lit;
     width: root.size;
     height: root.size;
     border-radius: Radius.pill(root.size);
