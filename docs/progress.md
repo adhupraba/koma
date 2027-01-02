@@ -154,6 +154,8 @@ Step 11, pull request 10c-2 (`feat/playback-step11-10c2`, 2027-01-02, positions 
 - For 10c-3: the page has no length yet. A pause is not saved yet, and a pause or a seek at or after the mark must save nothing and not finish the film, so `Watching::save` needs to be told not to.
 - A film that is shorter than the position saved under its key (another version, or a part gone) starts at zero when that position is at or after its mark. Playing it on does replace the position of the other one.
 - Without a known length there is no mark and the saved position is taken as it is. When the file is shorter than that, the engine ends at once and the film counts as watched; nothing can tell the two apart.
+- Ruling (2027-01-02, review of 10c-2): when the data ends, a film with a known length is marked as watched only if the position got to the mark. An incomplete copy that claims its full length ends as soon as it is opened past its data; finishing there lost the saved position, also for the whole file. Before the mark the position is saved as at any stop, so it moves by what the engine reports before the end (some 10 ms).
+- Limit of that ruling: a file that claims so much more than it holds that its data ends before the mark is never marked by playing it. Its position stays at the end of the data, and opening it again closes at once, without a message. Only marking it by hand (pull request 13) changes that.
 - For 10c-3: `PlayerEvents` (Task 10 of the plan) moved there, so that this part stays within 45 mutants.
 - For 10d: after `quit` send `Stop` once the store has finished; the session gives none.
 

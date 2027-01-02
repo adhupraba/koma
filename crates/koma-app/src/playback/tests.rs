@@ -748,9 +748,10 @@ fn the_end_finishes_and_closes() {
         "playing none",
         "hide",
     ];
-    // Also before the mark, and nothing is saved after it.
+    // At the mark, before the next save, and nothing is saved after it.
     let mut playback = playing_film(keyed(1));
-    position(&mut playback, 7000);
+    position(&mut playback, 89_000);
+    position(&mut playback, 90_000);
     assert_eq!(state(&mut playback, PlayerState::Ended, 0), expected);
     assert_eq!(
         tick(&mut playback, 450),
@@ -763,6 +764,59 @@ fn the_end_finishes_and_closes() {
     let actions = state(&mut playback, PlayerState::Ended, 0);
     let expected = ["redraw", "player Pause", "cancel", "playing none", "hide"];
     assert_eq!(actions, expected);
+}
+
+#[test]
+fn an_end_without_a_length_finishes() {
+    let film = OpenedFilm {
+        length: None,
+        ..keyed(1)
+    };
+    let mut playback = playing_film(film);
+    position(&mut playback, 7000);
+    let expected = [
+        "redraw",
+        "finish 7",
+        "player Pause",
+        "cancel",
+        "playing none",
+        "hide",
+    ];
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0), expected);
+}
+
+#[test]
+fn an_end_before_the_mark_saves_as_a_stop_does() {
+    // A copy whose data stops early ends at once at the saved position. The position stays.
+    let film = || OpenedFilm {
+        position: at(60_000),
+        ..keyed(1)
+    };
+    let mut playback = playing_film(film());
+    assert_eq!(position(&mut playback, 60_010), NOTHING);
+    let expected = [
+        "redraw",
+        "player Pause",
+        &saved(60_010),
+        "cancel",
+        "playing none",
+        "hide",
+    ];
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0), expected);
+
+    // Nothing moved, so nothing is written.
+    let mut playback = playing_film(film());
+    let expected = ["redraw", "player Pause", "cancel", "playing none", "hide"];
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0), expected);
+
+    // Just before the mark.
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 89_000);
+    position(&mut playback, 89_999);
+    assert_eq!(
+        state(&mut playback, PlayerState::Ended, 0)[2],
+        saved(89_999)
+    );
 }
 
 #[test]

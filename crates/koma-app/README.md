@@ -234,8 +234,11 @@ runs it yet. It holds one film at a time, from the wish for it until the screen 
 - With a key and a last file, the position is saved every 10 s of film, on close, on error, before another film and at
   `quit`, and never the same one twice. The position that a film starts at counts as saved.
 - A film counts as watched from its last chapter named for the credits in the second half, else from nine tenths of its
-  length. A save at or after that mark finishes the film instead, once; below it, positions are saved again. The end
-  finishes the film also without a mark. A saved position at or after the mark starts the film at zero.
+  length. A save at or after that mark finishes the film instead, once; below it, positions are saved again. A saved
+  position at or after the mark starts the film at zero.
+- At the end of the data a film is finished only at or after the mark, or without one. Before the mark the data stopped
+  early, as in a copy that is not complete: the position is saved as at any stop, so that opening such a copy does not
+  wipe what the whole file saved.
 - `quit` pauses and saves, sends no `Stop`, and makes every later call give nothing.
 
 ## Damaged databases

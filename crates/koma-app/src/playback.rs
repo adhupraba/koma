@@ -132,9 +132,12 @@ impl Watching {
         }
     }
 
-    /// The film played to its end: it is watched, also without a mark, and nothing is saved after this.
-    fn finish(&mut self, out: &mut Vec<PlaybackAction>) {
-        if let Some((_, file)) = self.saves.take()
+    /// The data of the film ran out. At or after the mark, or without one, the film is watched and nothing is saved
+    /// after this. Before the mark the data stopped early, as in a copy that is not complete: this does nothing, and the
+    /// position is saved like at any other stop.
+    fn end(&mut self, out: &mut Vec<PlaybackAction>) {
+        if self.mark.is_none_or(|mark| self.position >= mark)
+            && let Some((_, file)) = self.saves.take()
             && self.saved.is_some()
         {
             out.push(PlaybackAction::Change(Change::Finish(file)));
@@ -358,7 +361,7 @@ impl Playback {
                 out.push(PlaybackAction::Redraw);
                 match state {
                     PlayerState::Ended => {
-                        watching.finish(out);
+                        watching.end(out);
                         self.leave(now, out);
                     }
                     PlayerState::Error(error) => {
