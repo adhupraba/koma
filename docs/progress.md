@@ -155,6 +155,7 @@ Step 11, pull request 10c-4 (`feat/media-thread-step11-10c4`, 2027-01-02, the th
 - For 10d: send `PlaybackAction::Media` to `MediaThread::set`, and end the thread with `join_within` inside the limit of the workers.
 - For 10d, not settled here (review of 10c-3): each seek of the media keys writes a position, one change for `koma-store`, where 256 may wait before changes are refused, and a system panel can send a seek for each move of its slider. The commands come in through the port, which does not exist yet: where it hands them to the interface, let a waiting seek give way to a newer one. `SeekRelative` steps have to be added up, not dropped.
 - A media service that fails is tried again only with the next film, sleep inhibition also at the next resume.
+- For 10d (review of 10c-4): after a film is closed the port is given an empty `NowPlaying` and `Stopped`, and `koma-platform` still answers that it can play, so GNOME's panel probably keeps an entry "Unknown title", with a play button that does nothing, until Koma quits. Read in GNOME Shell's `mpris.js` and seen on a private bus, not on a desktop: check it with V-142. The cause is in `koma-platform`, and nobody meets it before the port exists: either `CanPlay` and the other flags follow the status, or the port lets go of the controls when no film is left.
 - Found by the review of 10c-4 and fixed: a panic in a call of the port ended `koma-media` until the next start, so later
   films had no media keys and did not keep the computer awake. It now ends only that state.
 
