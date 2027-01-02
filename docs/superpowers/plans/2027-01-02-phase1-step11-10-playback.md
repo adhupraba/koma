@@ -23,13 +23,21 @@
 
 **10b-2 came in two as well (2027-01-02):** as one pull request (#200, 110 mutants) the Windows shard of `gate / windows-x64` took 985 s of 900 for its 55 mutants. 10b-2a (`feat/prepare-step11-10b2a`, merged, #201) holds Task 7 and the types that Task 8 starts from (`film.rs`), 10b-2b (`feat/prepare-step11-10b2b`, on top of it) the thread `koma-open`. `sidecars::discover` and `film::path_in_sources` are public in 10b-2a only, because their one caller is in 10b-2b.
 
-**10c came in four (2027-01-02):** counted on a sketch of its three files it was about 143 mutants, all but one in `koma-app`. 10c-1 (`feat/playback-step11-10c1`) is the session that opens, plays, fails and closes a film (Task 9 in part); 10c-2 adds positions, the watched mark, quitting and `PlayerEvents` (the rest of the saving in Task 9, Task 10 without `tests/playback.rs`); 10c-3 the keys, the media commands and the test with a real player; 10c-4 the thread `koma-media` (Task 11 without `media_port.rs`, which moves to 10d, because only `main.rs` can declare it). Each holds at most 45 mutants. Changed in 10c-1:
+**10c came in four (2027-01-02):** counted on a sketch of its three files it was about 143 mutants, all but one in `koma-app`. 10c-1 (`feat/playback-step11-10c1`) is the session that opens, plays, fails and closes a film (Task 9 in part); 10c-2 adds positions, the watched mark and quitting (the rest of the saving in Task 9); 10c-3 `PlayerEvents` (Task 10), the keys, the media commands and the test with a real player; 10c-4 the thread `koma-media` (Task 11 without `media_port.rs`, which moves to 10d, because only `main.rs` can declare it). Each holds at most 45 mutants. Changed in 10c-1:
 - `play` takes `&Strings` too: while the film opens, the screen shows its file name. `PlayerPage::set_texts` puts the title in when the answer has come.
 - `PlaybackAction::Media` comes with 10c-4, `key`, `toggle`, `wake`, `on_media` and `set_slide` with 10c-3, `quit` with 10c-2.
 - `Render` says that `view` gives something else; `Redraw` asks for a video picture, after each accepted state, picture and subtitle report. While the screen slides out, `view` gives its last look, so no `Render` comes then.
 - `play` first ends the film before: `Stop` if the player has it, `ForgetFilm`, `CancelOpen`, `Change::Play { item: None }`. The last three are sent also when nothing played. `CancelOpen` comes before the change, so that the note of the old wish is undone whatever `koma-open` was doing. An answer with an old number therefore sends nothing; an error that answers the current wish closes the player, and that sends the change.
 - `Error(Failed)` is never ignored, unlike what D5 says of other reports: a crashed engine answers no `Stop`. The player is replaced, and a `Stop` is counted only when the player has a film.
 - The toast is a key, `toast-cannot-play`, a new message.
+
+Changed in 10c-2:
+- `quit` takes `now`. It pauses and saves an open film and gives no `Stop`, which 10d sends after the store has answered. No later call gives anything.
+- A saved position at or after the watched mark starts the film at zero: another version, or a film with a part gone, can be shorter than the position saved under its key. The position that a film starts at counts as saved, so nothing is written until the film moves.
+- "Every 10 s of playing" (D9) is film time: 10 s past the position saved last, or past the start. No position is saved twice; after a `finish`, the next position before the mark is always saved.
+- Positions are saved, and films finished, only with a key and a last file. `Finish` comes before `Change::Play { item: None }`, because `koma-store` reads the keys of the file when it comes to it. The end of a film finishes it also before the mark, and saves nothing.
+- Saving on pause comes with 10c-3, which brings the keys: nothing pauses a film before that.
+- `PlayerEvents` moves to 10c-3: with it this part counted 51 mutants by `cargo mutants --list --in-diff`, above the limit of 45, and without it 39.
 
 **Written:** 2027-01-02 at `main` `ff0d4ed`. Names and signatures were read in the code. One thing was compiled: `Player`, `Renderer`, `HwDecodeCap` and `wgpu::Texture` are `Send`. Nothing was measured; the mutant counts are estimates.
 
