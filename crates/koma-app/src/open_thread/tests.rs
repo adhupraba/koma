@@ -541,19 +541,25 @@ fn a_launched_file_plays_when_the_databases_cannot_be_read() {
     }
 }
 
+/// The wish that waits. Without one, `next` would wait without end, and the test would hang instead of failing.
+fn waiting(inbox: &OpenInbox) -> Wish {
+    assert!(lock(&inbox.state).wish.is_some(), "no wish waits");
+    inbox.next().unwrap()
+}
+
 #[test]
 fn a_newer_wish_interrupts_the_older() {
     let inbox = OpenInbox::default();
     let target = || PlayTarget::File(PathBuf::from("a"));
     inbox.ask(1, target());
-    let first = inbox.next().unwrap();
+    let first = waiting(&inbox);
     assert_eq!(first.number, 1);
     assert!(!first.interrupt.is_triggered());
     inbox.ask(2, target());
     assert!(first.interrupt.is_triggered());
     inbox.ask(3, target());
     // The newest only.
-    let third = inbox.next().unwrap();
+    let third = waiting(&inbox);
     assert_eq!(third.number, 3);
     assert!(!third.interrupt.is_triggered());
     inbox.cancel();
