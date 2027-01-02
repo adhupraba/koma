@@ -30,6 +30,7 @@ koma-library = { path = "../koma-library" }
 koma-metadata = { path = "../koma-metadata" }
 koma-net = { path = "../koma-net" }
 koma-platform = { path = "../koma-platform" }
+koma-player = { path = "../koma-player" }
 koma-render = { path = "../koma-render" }
 koma-sources = { path = "../koma-sources" }
 koma-subs = { path = "../koma-subs" }

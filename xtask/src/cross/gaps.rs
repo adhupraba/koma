@@ -54,6 +54,18 @@ pub const GAPS: &[Gap] = &[
         reason: LINK,
     },
     Gap {
+        test: "sidecars::tests::a_linked_subs_folder_is_followed",
+        file: "crates/koma-app/src/sidecars.rs",
+        also: &[],
+        reason: LINK,
+    },
+    Gap {
+        test: "sidecars::tests::links_to_folders_are_left_out",
+        file: "crates/koma-app/src/sidecars.rs",
+        also: &[],
+        reason: LINK,
+    },
+    Gap {
         test: "sidecars::tests::discover_follows_a_linked_subs_folder",
         file: "crates/koma-viewer/src/sidecars.rs",
         also: &[],
@@ -215,7 +227,7 @@ pub(crate) mod tests {
         let tests: BTreeSet<&str> = GAPS.iter().map(|gap| gap.test).collect();
         assert_eq!(tests.len(), GAPS.len());
         assert!(GAPS.iter().all(|gap| !gap.reason.is_empty()));
-        assert_eq!(GAPS.len(), 17);
+        assert_eq!(GAPS.len(), 19);
     }
 
     #[test]
@@ -232,6 +244,7 @@ pub(crate) mod tests {
         assert_eq!(
             files(),
             [
+                "crates/koma-app/src/sidecars.rs",
                 "crates/koma-app/tests/library.rs",
                 "crates/koma-library/src/watch.rs",
                 "crates/koma-player/src/frames.rs",

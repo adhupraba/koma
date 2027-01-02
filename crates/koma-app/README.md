@@ -89,6 +89,12 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   worker thread, notes a damaged database for the next start and tells the user once; `first_frame_drawn(sound)` calls
   it when the check after the first frame found damage, and lets the threads that read the folders start.
 - `threads::ThreadGroup` — starts and joins a group of named worker threads under one shared limit.
+- `film::{PlayTarget, OpenedFilm, OpenError, FilmSources}` — what a film is asked by (a video of the library, or a file by
+  its path), what the answer holds, and the one opener of the player, which reads from the sources of the open film
+  only; `film::path_in_sources` — the path inside a source for a file on this computer. The thread that answers comes
+  next.
+- `sidecars::discover` — the subtitle files that lie next to a film, in its folder and its `Subs` folder, read through
+  the source. A triggered interrupt ends the search between two calls.
 - `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
 - `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
