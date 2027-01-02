@@ -130,6 +130,14 @@ struct Bench {
 }
 
 impl Bench {
+    /// Marks the shown picture as one of a hardware decoder.
+    fn fake_surface(&mut self) {
+        let frame = self.player.shown.frame.as_mut().unwrap();
+        frame.set_fake_hw_surface();
+    }
+}
+
+impl Bench {
     fn new() -> Self {
         Self::on(OneThread::default(), VideoConfig::default()).unwrap()
     }
@@ -1293,4 +1301,47 @@ fn player_with_video_stages_frames_and_defers_release() {
         spare_before + 1,
         "the deferred shown frame returns to the spare pool"
     );
+}
+
+#[test]
+fn a_drawn_surface_is_held_until_the_gpu_is_done() {
+    let gpu = shared_gpu();
+    let mut bench = Bench::new();
+    bench.command(open("mp4", 0, true));
+    assert_eq!(bench.look(), Some(0));
+    bench.fake_surface();
+    let drawn = bench.player.draw_surface((3, 2), &gpu.queue, |surface| {
+        assert_eq!(surface.sample_aspect, (3, 2));
+        Ok::<(), ()>(())
+    });
+    assert_eq!(drawn, Some(Ok(())));
+    assert_eq!(bench.player.frames.in_flight_len(), 1);
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    assert_eq!(bench.player.frames.in_flight_len(), 0);
+}
+
+#[test]
+fn a_surface_that_was_not_drawn_is_not_held() {
+    let gpu = shared_gpu();
+    let mut bench = Bench::new();
+    bench.command(open("mp4", 0, true));
+    assert_eq!(bench.look(), Some(0));
+    bench.fake_surface();
+    let drawn = bench.player.draw_surface((1, 1), &gpu.queue, |_| Err(7));
+    assert_eq!(drawn, Some(Err(7)));
+    assert_eq!(bench.player.frames.in_flight_len(), 0);
+}
+
+#[test]
+fn a_software_picture_has_no_surface() {
+    let gpu = shared_gpu();
+    let mut bench = Bench::new();
+    let draw = |_: &GpuFrame<'_>| -> Result<(), ()> { panic!("nothing to draw") };
+    assert_eq!(bench.player.draw_surface((1, 1), &gpu.queue, draw), None);
+    bench.command(open("mp4", 0, true));
+    assert_eq!(bench.look(), Some(0));
+    assert_eq!(bench.player.draw_surface((1, 1), &gpu.queue, draw), None);
+    assert_eq!(bench.player.frames.in_flight_len(), 0);
 }

@@ -98,6 +98,36 @@ pub const GAPS: &[Gap] = &[
         reason: GPU,
     },
     Gap {
+        test: "player::tests::a_drawn_surface_is_held_until_the_gpu_is_done",
+        file: "crates/koma-player/src/player/tests.rs",
+        also: &[
+            "crates/koma-player/src/frames.rs",
+            "crates/koma-player/src/player.rs",
+            "crates/koma-player/src/test_media.rs",
+        ],
+        reason: GPU,
+    },
+    Gap {
+        test: "player::tests::a_surface_that_was_not_drawn_is_not_held",
+        file: "crates/koma-player/src/player/tests.rs",
+        also: &[
+            "crates/koma-player/src/frames.rs",
+            "crates/koma-player/src/player.rs",
+            "crates/koma-player/src/test_media.rs",
+        ],
+        reason: GPU,
+    },
+    Gap {
+        test: "player::tests::a_software_picture_has_no_surface",
+        file: "crates/koma-player/src/player/tests.rs",
+        also: &[
+            "crates/koma-player/src/frames.rs",
+            "crates/koma-player/src/player.rs",
+            "crates/koma-player/src/test_media.rs",
+        ],
+        reason: GPU,
+    },
+    Gap {
         test: "subtitles::queue::tests::a_staged_canvas_comes_with_the_take_that_shows_it",
         file: "crates/koma-player/src/subtitles/queue.rs",
         also: &[],
@@ -227,7 +257,7 @@ pub(crate) mod tests {
         let tests: BTreeSet<&str> = GAPS.iter().map(|gap| gap.test).collect();
         assert_eq!(tests.len(), GAPS.len());
         assert!(GAPS.iter().all(|gap| !gap.reason.is_empty()));
-        assert_eq!(GAPS.len(), 19);
+        assert_eq!(GAPS.len(), 22);
     }
 
     #[test]

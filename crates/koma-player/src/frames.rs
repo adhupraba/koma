@@ -292,6 +292,12 @@ impl FrameQueue {
         lock(&self.state).spare.len()
     }
 
+    /// How many pictures the GPU may still read, for tests.
+    #[cfg(test)]
+    pub(crate) fn in_flight_len(&self) -> usize {
+        lock(&self.state).in_flight.len()
+    }
+
     /// Registers an in-flight GPU reference to the currently shown frame, returning a ticket to
     /// complete once the GPU finishes reading it. Returns `None` when no picture is shown.
     pub(crate) fn defer_release(self: &Arc<Self>, shown: &mut Shown) -> Option<ReleaseTicket> {

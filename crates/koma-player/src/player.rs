@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use koma_audio::Backend;
 use koma_core::{Command, Interrupt, MediaTime, PlaybackError, PlayerEvent, PlayerState, Speed};
 use koma_ffmpeg::{HardwareDevice, VideoFrame};
+use koma_render::frame::GpuFrame;
 use koma_render::{Slot, SubtitleSlot, wgpu};
 use koma_subs::SubtitleCanvas;
 
@@ -19,6 +20,7 @@ use crate::core::Input;
 use crate::demux::Opener;
 use crate::engine::{Engine, Events, GpuExit, Message, SharedBackend, Tools};
 use crate::frames::{FrameQueue, ReleaseTicket, Shown};
+use crate::picture::gpu_frame;
 use crate::subtitles::{CanvasQueue, Visible};
 use crate::video::TimeSource;
 use crate::worker::{Handle, OwnThreads, Threads, lock, spawn};
@@ -229,6 +231,25 @@ impl Player {
             fresh_subtitles,
             staged_subtitles,
         }
+    }
+
+    /// Lets `draw` submit the shown hardware picture, and keeps its surface until the GPU is done with the
+    /// submissions made so far. `None` without a hardware picture; after an error of `draw` nothing is held.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the video view calls it"))]
+    pub(crate) fn draw_surface<E>(
+        &mut self,
+        sample_aspect: (u32, u32),
+        queue: &wgpu::Queue,
+        draw: impl FnOnce(&GpuFrame<'_>) -> Result<(), E>,
+    ) -> Option<Result<(), E>> {
+        let frame = self.shown.frame.as_ref()?;
+        let drawn = draw(&gpu_frame(frame, sample_aspect)?);
+        if drawn.is_ok()
+            && let Some(ticket) = self.defer_release()
+        {
+            queue.on_submitted_work_done(move || ticket.complete());
+        }
+        Some(drawn)
     }
 
     /// Keeps the currently shown [`VideoFrame`] alive until the returned [`ReleaseTicket`] completes,
