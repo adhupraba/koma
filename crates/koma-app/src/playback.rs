@@ -364,8 +364,9 @@ impl Playback {
     pub fn on_media(&mut self, command: MediaCommand, now: Duration) -> Vec<PlaybackAction> {
         match command {
             MediaCommand::Play | MediaCommand::Pause => {
-                let pause = command == MediaCommand::Pause;
-                if self.view(now).is_some_and(|view| view.paused != pause) {
+                let play = matches!(command, MediaCommand::Play);
+                // Only a paused film is to play, and only one that plays is to pause.
+                if self.view(now).is_some_and(|view| view.paused == play) {
                     self.toggle(now)
                 } else {
                     Vec::new()
