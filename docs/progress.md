@@ -153,7 +153,10 @@ Open owner rows of the [verify register](verify-register.md):
 Step 11, pull request 10b-2 (`feat/prepare-step11-10b`, 2027-01-02), for pull request 10c:
 - `koma-open` gives a video without a key its fingerprint only while nothing is noted as playing. Send `Stop` and `Change::Play { item: None }` for the film before asking for the next one. `koma-store` does that change in its own time, so a fingerprint can still be refused, and that video then saves no position. It must not be `koma-open` that ends the old film.
 - A wish that is cancelled after its answer was put into the outbox leaves its item noted as playing: whoever drops an answer by its number, or cancels, sends `Change::Play { item: None }`.
-- A launched file that the library does not know has no item, so scans, watcher renewals and jobs do not pause while it plays.
+- A launched file that the library does not know has no item, so scans, watcher renewals and jobs do not pause while it plays. The same holds for a launched file that plays because the databases cannot be read.
+- Deferred from the review, because only the session of 10c takes answers: an error that replaces an answer nobody took leaves the film of that answer noted as playing: when an error is the answer, send `Change::Play { item: None }` too. A panic after the note ends the same way.
+- Deferred from the review, because only the session of 10c seeks and finishes: a film in parts with a part gone, or another version of it, can be shorter than the position saved under the same key. A position at or beyond the length must neither finish the film nor be taken as it is.
+- Process (review of 10b): no failing run was made before the code of Tasks 7 and 8. It cannot be made up afterwards; the fixes of that review each had one, and the mutation gate checks the tests.
 - A call that hangs in a dead mount cannot be interrupted on `koma-open`: later wishes wait behind it, and at the end of the program the thread is late, so the databases stay open (ADR-0066). The other threads that read sources behave the same.
 
 Step 11, pull request 10a (`feat/playback-step11-10`, 2027-01-02):
