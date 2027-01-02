@@ -10,6 +10,7 @@ use std::time::Duration;
 use koma_core::{
     Chapter, Command, FileId, ItemKey, MediaTime, PlaybackError, PlayerEvent, PlayerState, SourceId,
 };
+use koma_platform::MediaCommand;
 use koma_ui::input::PlayerKey;
 use koma_ui::player::{PlayerIntent, PlayerPage, PlayerView, title_lines};
 use koma_ui::strings::Strings;
@@ -87,6 +88,8 @@ struct Watching {
     /// From here on the film counts as watched.
     mark: Option<MediaTime>,
     position: MediaTime,
+    /// `None` when a part does not say how long it is.
+    length: Option<MediaTime>,
     /// The position saved last, at first the one that the film starts at; `None` once the film was finished.
     saved: Option<MediaTime>,
     /// The next save is due [`SAVE_EVERY`] after this: the position saved last, the start, or where a seek went.
@@ -107,6 +110,7 @@ impl Watching {
             saves: film.key.clone().zip(film.last_file),
             mark,
             position,
+            length: film.length,
             saved: Some(position),
             from: position,
             dragging: false,
@@ -341,6 +345,35 @@ impl Playback {
         self.slide = slide;
     }
 
+    /// A command of the media keys or of the system's media panel. There is nothing yet for `Next` and `Previous` to go
+    /// to, and `Raise` and `Quit` are the window's.
+    pub fn on_media(&mut self, command: MediaCommand, now: Duration) -> Vec<PlaybackAction> {
+        match command {
+            MediaCommand::Play | MediaCommand::Pause => {
+                let pause = command == MediaCommand::Pause;
+                if self.view(now).is_some_and(|view| view.paused != pause) {
+                    self.toggle(now)
+                } else {
+                    Vec::new()
+                }
+            }
+            MediaCommand::TogglePlayPause => self.toggle(now),
+            MediaCommand::Stop => self.close(now),
+            MediaCommand::SeekRelative(micros) => {
+                let by = micros.saturating_mul(1000);
+                self.seek(|from| from.as_nanos().saturating_add(by), now)
+            }
+            MediaCommand::SeekAbsolute(to) => {
+                let to = i64::try_from(to.as_nanos()).unwrap_or(i64::MAX);
+                self.seek(|_| to, now)
+            }
+            MediaCommand::Next
+            | MediaCommand::Previous
+            | MediaCommand::Raise
+            | MediaCommand::Quit => Vec::new(),
+        }
+    }
+
     /// Time went by. `held` says that a menu or sheet is open.
     pub fn tick(&mut self, held: bool, now: Duration) -> Vec<PlaybackAction> {
         self.step(now, |it, out| {
@@ -380,6 +413,20 @@ impl Playback {
             Stage::Opening(page) | Stage::Open(page, _) => Some(page.view(now)),
             Stage::Closing { .. } | Stage::Quit => self.shown.clone(),
         }
+    }
+
+    /// Goes to the time that `to` makes of the position, in nanoseconds, kept inside the film.
+    fn seek(&mut self, to: impl FnOnce(MediaTime) -> i64, now: Duration) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| {
+            if let Stage::Open(page, watching) = &mut it.stage {
+                let to = MediaTime::from_nanos(to(watching.position)).max(MediaTime::ZERO);
+                // Without a length the engine sets the limit.
+                let to = watching.length.map_or(to, |length| to.min(length));
+                page.wake(now);
+                page.position(to);
+                watching.obey(PlayerIntent::Seek(to), out);
+            }
+        })
     }
 
     /// Runs one call and tells when the screen looks different after it.

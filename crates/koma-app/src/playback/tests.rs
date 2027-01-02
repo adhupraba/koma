@@ -8,6 +8,7 @@ use koma_core::{
     PlaybackError, PlayerEvent, PlayerState, Progress, Segment, SourceError, SourceId, TrackId,
     VPath,
 };
+use koma_platform::MediaCommand;
 use koma_ui::input::PlayerKey;
 use koma_ui::player::PlayerIntent;
 use koma_ui::strings::Strings;
@@ -1156,4 +1157,91 @@ fn the_slide_can_change() {
     let mut playback = playing();
     playback.set_slide(STOP_AT_ONCE);
     assert!(close(&mut playback, 10).contains(&"player Stop".to_owned()));
+}
+
+fn media(playback: &mut Playback, command: MediaCommand, now: u64) -> Vec<String> {
+    texts(&playback.on_media(command, ms(now)))
+}
+
+/// A media seek by this many milliseconds.
+fn by(millis: i64) -> MediaCommand {
+    MediaCommand::SeekRelative(millis * 1000)
+}
+
+fn to(millis: u64) -> MediaCommand {
+    MediaCommand::SeekAbsolute(ms(millis))
+}
+
+#[test]
+fn media_commands_do_what_the_keys_do() {
+    use MediaCommand::{Next, Pause, Play, Previous, Quit, Raise, Stop, TogglePlayPause};
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    assert_eq!(media(&mut playback, Play, 0), NOTHING, "it plays already");
+    let paused = ["player Pause", &saved(7000), "render"];
+    assert_eq!(media(&mut playback, Pause, 0), paused);
+    assert_eq!(media(&mut playback, Pause, 0), NOTHING, "paused already");
+    assert_eq!(media(&mut playback, Play, 0), ["player Play", "render"]);
+    assert_eq!(
+        media(&mut playback, TogglePlayPause, 0),
+        ["player Pause", "render"]
+    );
+    assert_eq!(
+        media(&mut playback, TogglePlayPause, 0),
+        ["player Play", "render"]
+    );
+    for command in [Next, Previous, Raise, Quit] {
+        assert_eq!(media(&mut playback, command, 0), NOTHING, "{command:?}");
+    }
+    let forward = [seek(12_000), saved(12_000)];
+    assert_eq!(media(&mut playback, by(5000), 0), forward);
+    assert_eq!(
+        media(&mut playback, by(-1500), 0),
+        [seek(10_500), saved(10_500)]
+    );
+    assert_eq!(tick(&mut playback, 6000), ["render"], "the controls hide");
+    assert_eq!(
+        media(&mut playback, to(40_000), 7000),
+        [seek(40_000), saved(40_000), "render".to_owned()]
+    );
+    assert_eq!(media(&mut playback, Stop, 7000), CLOSED);
+    assert_eq!(media(&mut playback, Play, 7000), NOTHING);
+    assert_eq!(media(&mut playback, by(5000), 7000), NOTHING);
+}
+
+#[test]
+fn media_seeks_stay_inside_the_film() {
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(media(&mut playback, by(-60_000), 0), [seek(0), saved(0)]);
+    // Past the mark, so nothing is saved, and nothing is marked by it.
+    let end = MediaCommand::SeekRelative(i64::MAX);
+    assert_eq!(media(&mut playback, end, 0), [seek(100_000)]);
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0), ENDED);
+
+    let mut playback = playing_film(keyed(1));
+    let start = MediaCommand::SeekRelative(i64::MIN);
+    assert_eq!(media(&mut playback, start, 0), [seek(0), saved(0)]);
+    let far = MediaCommand::SeekAbsolute(Duration::MAX);
+    assert_eq!(media(&mut playback, far, 0), [seek(100_000)]);
+
+    // Without a length the engine sets the limit.
+    let mut playback = playing_film(OpenedFilm {
+        length: None,
+        ..keyed(1)
+    });
+    assert_eq!(
+        media(&mut playback, to(200_000), 0),
+        [seek(200_000), saved(200_000)]
+    );
+}
+
+#[test]
+fn media_keys_while_a_film_opens_only_pause_and_play() {
+    let mut playback = Playback::new(SLIDE);
+    assert_eq!(media(&mut playback, MediaCommand::Pause, 0), NOTHING);
+    play(&mut playback, "a.mkv", 0);
+    assert_eq!(media(&mut playback, by(5000), 0), NOTHING);
+    assert_eq!(media(&mut playback, MediaCommand::Pause, 0), ["render"]);
+    let open = "player open a.mkv at 5000 paused true";
+    assert_eq!(opened(&mut playback, 1, 0)[2], open);
 }
