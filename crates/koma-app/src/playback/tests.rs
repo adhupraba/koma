@@ -1288,3 +1288,15 @@ fn a_seek_that_is_never_answered_holds_saving_up_for_four_reports() {
     }
     assert_eq!(position(&mut playback, 26_000), [saved(26_000)]);
 }
+
+#[test]
+fn a_media_seek_ends_a_run_of_skips() {
+    let mut playback = playing_film(keyed_at(50_000));
+    toggle(&mut playback, 0);
+    forward(&mut playback, 0);
+    assert_eq!(forward(&mut playback, 100), [scrub(70_000)]);
+    let sought = media(&mut playback, to(20_000), 200);
+    assert_eq!(sought, [seek(20_000), saved(20_000)]);
+    assert_eq!(tick(&mut playback, 600), NOTHING, "the skips do not win");
+    assert_eq!(forward(&mut playback, 1000), [seek(30_000), saved(30_000)]);
+}

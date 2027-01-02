@@ -243,7 +243,8 @@ runs it yet. It holds one film at a time, from the wish for it until the screen 
   wipe what the whole file saved.
 - `quit` pauses and saves, sends no `Stop`, and makes every later call give nothing.
 - Keys, the button and the media keys steer the film. While it opens only play and pause count. Skips in a run scrub and
-  end in one exact seek; what the player reports meanwhile is not taken. A pause and a seek save.
+  end in one exact seek; what the player reports meanwhile is not taken. A seek of the media keys ends such a run. A
+  pause and a seek save.
 - A position reported before a seek can be taken after it. So after a seek or scrub, reports of another place are taken
   neither for saving nor by the page until the player reports that place or a state, and four of them at most: a seek
   that is never answered holds saving up for about a second.

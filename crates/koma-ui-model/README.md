@@ -48,7 +48,7 @@ Times are passed in, so no module reads a clock.
   for the listing again. `FolderView::start` is where the focus goes when the page opens. `Debug` of
   `FilesIntent` has no paths (ADR-0028). Names are drawn as they are, on one line.
 - `player` — `PlayerPage`, the view-model of the player screen (UI spec §2.9): `key` and `toggle` give a
-  `PlayerIntent`, `state` and `position` take the player's reports, `set_texts` the title once the film's card is
+  `PlayerIntent`, `seek` takes a seek from elsewhere and ends a run of skips, `state` and `position` take the player's reports, `set_texts` the title once the film's card is
   known, `tick` runs at `next_wake` (it ends a run of skips with the exact `Seek`, hides the controls, shows the
   spinner) and `view` gives what to draw. The wish to play or pause is the viewer's and no report changes it. `title_lines` makes the title and the line below it.
   `input::player_key` is the key map of the player.

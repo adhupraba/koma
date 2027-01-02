@@ -432,8 +432,7 @@ impl Playback {
                 let to = MediaTime::from_nanos(to(watching.position)).max(MediaTime::ZERO);
                 // Without a length the engine sets the limit.
                 let to = watching.length.map_or(to, |length| to.min(length));
-                page.wake(now);
-                page.position(to);
+                page.seek(to, now);
                 watching.obey(Some(PlayerIntent::Seek(to)), out);
             }
         })
