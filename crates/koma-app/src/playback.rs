@@ -1,5 +1,5 @@
-//! The playback session (step 11 design 4.4): a pure state machine. What the viewer, `koma-open` and the player report
-//! goes in, and what has to be done comes out as actions. Time is passed in.
+//! The playback session (UI spec 2.9; step 11 design 4.1): a pure state machine. What the viewer, `koma-open` and the
+//! player report goes in, and what has to be done comes out as actions. Time is passed in.
 #![forbid(unsafe_code)]
 
 use std::borrow::Cow;
