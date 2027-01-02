@@ -93,6 +93,9 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `film::{PlayTarget, OpenedFilm, OpenError, FilmSources}` — what is asked of `koma-open` (a video of the library, or a
   file by its path), what it answers, and the one opener of the player, which reads from the sources of the open film
   only.
+- `playback::{Playback, PlaybackAction}` — the session of the film on the screen, a state machine without threads or
+  clocks: `play`, `opened` (the answer of `koma-open`), `on_player`, `close` and `tick` each give what has to be done;
+  `view` is what the player screen draws and `next_wake` when `tick` is due.
 - `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
 - `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
@@ -212,6 +215,20 @@ program trigger the interrupt of the one before, which then gets no answer. The 
 - Then the item is noted as playing through `koma-store`, which gives its key, and the saved position is read. When
   that cannot be read, the film has no key, so that no save writes over the position. A wish that ends after the note
   notes that nothing plays again.
+
+## Playback session
+`playback::Playback` takes events and gives actions in the order in which they have to be done; nothing in the program
+runs it yet. It holds one film at a time, from the wish for it until the screen has slid out.
+
+- `play` shows the player at once, with the file name, and asks `koma-open` for the film. Before that it ends the film
+  before: `Stop`, `ForgetFilm`, `CancelOpen` and `Change::Play { item: None }`. `CancelOpen` comes before the change, so
+  that the note of an old wish is undone whatever `koma-open` was doing.
+- Only the answer to the newest wish counts; any other sends nothing.
+- `close`, the end of the film and an error pause, take the wish back and hide the player. `Stop` and `ForgetFilm`
+  follow when the screen has slid out. An error also gives the toast `toast-cannot-play`.
+- A player answers each `Stop` of a film with `State(Idle)`; until every `Stop` is answered, its reports tell of a film
+  before and are ignored. `Error(Failed)` is the exception: the engine has crashed and answers nothing any more, so the
+  player is replaced.
 
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
