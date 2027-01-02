@@ -154,6 +154,13 @@ impl PlayerPage {
         }
     }
 
+    /// The viewer went to this time by another way than a skip, which ends a run of skips.
+    pub fn seek(&mut self, to: MediaTime, now: Duration) {
+        self.wake(now);
+        self.skip = None;
+        self.position = to;
+    }
+
     /// A key of the player was pressed.
     pub fn key(&mut self, key: PlayerKey, now: Duration) -> Option<PlayerIntent> {
         match key {
@@ -483,6 +490,22 @@ mod tests {
         page.position(at(200));
         let next = skip(&mut page, PlayerKey::Back10, 1000);
         assert_eq!(next, Some(PlayerIntent::Seek(at(190))));
+    }
+
+    #[test]
+    fn a_seek_from_elsewhere_ends_a_run_of_skips() {
+        let mut page = playing(50);
+        skip(&mut page, PlayerKey::Forward10, 0);
+        skip(&mut page, PlayerKey::Forward10, 100);
+        page.seek(at(20), ms(200));
+        assert_eq!(page.tick(false, ms(400)), None, "no seek of the run is due");
+        let next = skip(&mut page, PlayerKey::Forward10, 250);
+        assert_eq!(next, Some(PlayerIntent::Seek(at(30))));
+
+        // It is an input, so the controls show.
+        page.tick(false, ms(5000));
+        page.seek(at(20), ms(5000));
+        assert!(page.view(ms(7999)).controls);
     }
 
     #[test]

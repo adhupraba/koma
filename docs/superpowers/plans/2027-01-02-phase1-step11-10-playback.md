@@ -39,6 +39,12 @@ Changed in 10c-2:
 - Saving on pause comes with 10c-3, which brings the keys: nothing pauses a film before that.
 - `PlayerEvents` moves to 10c-3: with it this part counted 51 mutants by `cargo mutants --list --in-diff`, above the limit of 45, and without it 39.
 
+Changed in 10c-3:
+- While a film opens only play and pause count; skips are ignored, because there is no position or length yet.
+- A seek or drag from before the watched mark to it or past it counts only once the film has played 1 s on from there (ruling 2027-01-02, D10). The 10 s of D9 count from the position saved last, the start, or where the last seek went. While a run of skips goes on, its reports are not taken. After a seek or scrub, reports of another place are older than it and are not taken until the player reports that place or a state, and four at most (review of 10c-3: a report from before a skip back marked a film as watched).
+- `Play` and `Pause` of the media keys toggle only when that changes something. `SeekRelative` counts from the position of the session; both seeks are kept inside the film, then go the way of a key. `Next`, `Previous`, `Raise` and `Quit` do nothing here.
+- The test with a real player is `crates/koma-app/tests/playback.rs`. It probes the sample file, builds the `Playable` with `koma_player::playable` and uses a sound backend without a device.
+
 **Written:** 2027-01-02 at `main` `ff0d4ed`. Names and signatures were read in the code. One thing was compiled: `Player`, `Renderer`, `HwDecodeCap` and `wgpu::Texture` are `Send`. Nothing was measured; the mutant counts are estimates.
 
 ## Global Constraints
@@ -66,7 +72,7 @@ All are **[Call]** made by Claude under the owner's delegation of 2026-12-28.
 | D7 | The version that holds the chosen file is played, all its parts in order. | The row names one file. |
 | D8 | A launched file is looked up in the sources by its canonical path. Found, it is played like its row; else it plays from the start, without a position, and its subtitles are found too. | The same film must not have two behaviours. |
 | D9 | **Saving:** every 10 s of playing (position events come four times a second), on pause, seek, close, end and quit. | ADR-0031. |
-| D10 | **Watched:** the mark is the start of the last chapter named "credits", "end credits", "closing credits" or "ending" (any case) in the second half, else 90 %. Without a known length only the end counts. `finish` replaces the save when a 10 s save, close, end or quit happens at or after the mark. With a known length the end of the data before the mark finishes nothing and saves like a close (ruling 2027-01-02, review of 10c-2: an incomplete copy must not wipe the position). A pause or seek there saves nothing. Below the mark again, positions are saved again. | Decision 7 of the design, without marking a film for one wrong seek. |
+| D10 | **Watched:** the mark is the start of the last chapter named "credits", "end credits", "closing credits" or "ending" (any case) in the second half, else 90 %. Without a known length only the end counts. `finish` replaces the save when a 10 s save, close, end or quit happens at or after the mark. With a known length the end of the data before the mark finishes nothing and saves like a close (ruling 2027-01-02, review of 10c-2: an incomplete copy must not wipe the position). A pause or seek there saves nothing. A position that a seek or drag brought there from before the mark does not count, neither at a close nor at the end, until the film has played 1 s on from it (ruling 2027-01-02, 10c-3). Below the mark again, positions are saved again. | Decision 7 of the design, without marking a film for one wrong seek. |
 | D11 | **Skipping:** the first press seeks at once. Another within 300 ms adds 10 s to the target and scrubs; 300 ms after the last one the exact seek follows. | Single presses are exact, held keys stay fast, and no key release is needed, which the bridge does not have. |
 | D12 | Closing pauses and saves at once; the last picture slides out with the screen; `Stop` follows after `Motion.player` (450 ms; at once with reduced motion). | The screen must not turn black while it moves. |
 | D13 | Ambient light is Balanced and dynamic peak on. No glass texture is drawn, because nothing of glass lies over the video yet; V-70 moves to pull request 11. | No GPU work without use. |

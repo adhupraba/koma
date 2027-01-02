@@ -8,6 +8,7 @@ use koma_core::{
     PlaybackError, PlayerEvent, PlayerState, Progress, Segment, SourceError, SourceId, TrackId,
     VPath,
 };
+use koma_platform::MediaCommand;
 use koma_ui::input::PlayerKey;
 use koma_ui::player::PlayerIntent;
 use koma_ui::strings::Strings;
@@ -950,4 +951,352 @@ fn after_quit_nothing_happens() {
     assert_eq!(position(&mut playback, 30_000), NOTHING);
     assert_eq!(close(&mut playback, 20), NOTHING);
     assert_eq!(quit(&mut playback, 20), NOTHING);
+}
+
+fn key(playback: &mut Playback, key: PlayerKey, now: u64) -> Vec<String> {
+    texts(&playback.key(key, ms(now)))
+}
+
+fn forward(playback: &mut Playback, now: u64) -> Vec<String> {
+    key(playback, PlayerKey::Forward10, now)
+}
+
+fn back(playback: &mut Playback, now: u64) -> Vec<String> {
+    key(playback, PlayerKey::Back10, now)
+}
+
+fn toggle(playback: &mut Playback, now: u64) -> Vec<String> {
+    texts(&playback.toggle(ms(now)))
+}
+
+fn wake(playback: &mut Playback, now: u64) -> Vec<String> {
+    texts(&playback.wake(ms(now)))
+}
+
+fn seek(time: i64) -> String {
+    format!("player {:?}", Command::Seek(at(time)))
+}
+
+fn scrub(time: i64) -> String {
+    format!("player {:?}", Command::Scrub(at(time)))
+}
+
+const CLOSED: [&str; 4] = ["player Pause", "cancel", "playing none", "hide"];
+const ENDED: [&str; 5] = ["redraw", "player Pause", "cancel", "playing none", "hide"];
+
+/// [`keyed`] from `time` on.
+fn keyed_at(time: i64) -> OpenedFilm {
+    OpenedFilm {
+        position: at(time),
+        ..keyed(1)
+    }
+}
+
+#[test]
+fn pause_seek_and_close_save() {
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    let paused = ["player Pause", &saved(7000), "render"];
+    assert_eq!(toggle(&mut playback, 0), paused);
+    assert_eq!(toggle(&mut playback, 0), ["player Play", "render"]);
+    // Nothing is saved twice.
+    assert_eq!(toggle(&mut playback, 0), ["player Pause", "render"]);
+    assert_eq!(
+        key(&mut playback, PlayerKey::Toggle, 0),
+        ["player Play", "render"]
+    );
+    assert_eq!(forward(&mut playback, 1000), [seek(17_000), saved(17_000)]);
+    // The 10 s count from where the seek went.
+    tick(&mut playback, 1300);
+    position(&mut playback, 17_000);
+    assert_eq!(position(&mut playback, 26_999), NOTHING);
+    assert_eq!(position(&mut playback, 27_000), [saved(27_000)]);
+    assert_eq!(back(&mut playback, 2000), [seek(17_000), saved(17_000)]);
+    position(&mut playback, 17_000);
+    position(&mut playback, 19_000);
+    tick(&mut playback, 2300);
+    position(&mut playback, 19_000);
+    assert_eq!(close(&mut playback, 2400)[1], saved(19_000));
+    // A film that is closing takes no keys.
+    assert_eq!(toggle(&mut playback, 2500), NOTHING);
+    assert_eq!(forward(&mut playback, 2500), NOTHING);
+}
+
+#[test]
+fn a_film_paused_while_opening_opens_paused() {
+    for (presses, paused) in [(1, true), (2, false)] {
+        let mut playback = Playback::new(SLIDE);
+        play(&mut playback, "a.mkv", 0);
+        for _ in 0..presses {
+            assert_eq!(toggle(&mut playback, 0), ["render"]);
+        }
+        let open = format!("player open a.mkv at 5000 paused {paused}");
+        assert_eq!(opened(&mut playback, 1, 0)[2], open);
+    }
+}
+
+#[test]
+fn skips_wait_for_the_film() {
+    let mut playback = Playback::new(SLIDE);
+    assert_eq!(toggle(&mut playback, 0), NOTHING, "no film");
+    play(&mut playback, "a.mkv", 0);
+    assert_eq!(forward(&mut playback, 0), NOTHING);
+    assert_eq!(back(&mut playback, 0), NOTHING);
+    assert_eq!(tick(&mut playback, 300), NOTHING, "no seek is due");
+    let open = "player open a.mkv at 5000 paused false";
+    assert_eq!(opened(&mut playback, 1, 300)[2], open);
+}
+
+#[test]
+fn held_skips_end_in_one_seek() {
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(forward(&mut playback, 0), [seek(15_000), saved(15_000)]);
+    assert_eq!(forward(&mut playback, 100), [scrub(25_000)]);
+    assert_eq!(forward(&mut playback, 200), [scrub(35_000)]);
+    assert_eq!(playback.next_wake(), Some(ms(500)));
+    assert_eq!(tick(&mut playback, 499), NOTHING);
+    assert_eq!(tick(&mut playback, 500), [seek(35_000), saved(35_000)]);
+    assert_eq!(tick(&mut playback, 900), NOTHING);
+}
+
+#[test]
+fn nothing_is_saved_while_skips_run() {
+    let mut playback = playing_film(keyed_at(60_000));
+    back(&mut playback, 0);
+    assert_eq!(back(&mut playback, 100), [scrub(40_000)]);
+    assert_eq!(back(&mut playback, 200), [scrub(30_000)]);
+    // Reports of places on the way, also one from before the skips.
+    assert_eq!(position(&mut playback, 60_000), NOTHING);
+    assert_eq!(position(&mut playback, 40_000), NOTHING);
+    assert_eq!(tick(&mut playback, 500), [seek(30_000), saved(30_000)]);
+    assert_eq!(position(&mut playback, 30_000), NOTHING);
+    assert_eq!(position(&mut playback, 40_000), [saved(40_000)]);
+
+    // A close during a run saves where the run went.
+    let mut playback = playing_film(keyed(1));
+    forward(&mut playback, 0);
+    forward(&mut playback, 100);
+    position(&mut playback, 24_000);
+    assert_eq!(close(&mut playback, 200)[1], saved(25_000));
+}
+
+#[test]
+fn a_seek_past_the_mark_marks_nothing() {
+    let mut playback = playing_film(keyed_at(85_000));
+    assert_eq!(forward(&mut playback, 0), [seek(95_000)]);
+    assert_eq!(toggle(&mut playback, 0), ["player Pause", "render"]);
+    toggle(&mut playback, 0);
+    assert_eq!(position(&mut playback, 95_000), NOTHING);
+    assert_eq!(position(&mut playback, 95_999), NOTHING);
+    assert_eq!(close(&mut playback, 400), CLOSED);
+
+    // An incomplete copy ends as soon as it is sought past its data.
+    let mut playback = playing_film(keyed_at(85_000));
+    forward(&mut playback, 0);
+    assert_eq!(position(&mut playback, 95_010), NOTHING);
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0), ENDED);
+
+    // Also after another skip behind the mark, here as a drag up to the end.
+    let mut playback = playing_film(keyed_at(85_000));
+    forward(&mut playback, 0);
+    assert_eq!(forward(&mut playback, 100), [scrub(100_000)]);
+    assert_eq!(tick(&mut playback, 400), [seek(100_000)]);
+    assert_eq!(state(&mut playback, PlayerState::Ended, 400), ENDED);
+
+    let mut playback = playing_film(keyed_at(85_000));
+    forward(&mut playback, 0);
+    forward(&mut playback, 400);
+    assert_eq!(quit(&mut playback, 500), ["player Pause"]);
+}
+
+#[test]
+fn playing_on_after_a_seek_past_the_mark_counts() {
+    let sought = || {
+        let mut playback = playing_film(keyed_at(85_000));
+        forward(&mut playback, 0);
+        tick(&mut playback, 300);
+        assert_eq!(position(&mut playback, 95_000), NOTHING);
+        assert_eq!(position(&mut playback, 96_000), NOTHING);
+        playback
+    };
+    assert_eq!(close(&mut sought(), 400)[1], "finish 7");
+    let mut playback = sought();
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0)[1], "finish 7");
+    let mut playback = sought();
+    assert_eq!(position(&mut playback, 104_999), NOTHING);
+    assert_eq!(position(&mut playback, 105_000), ["finish 7"]);
+}
+
+#[test]
+fn a_seek_inside_the_credits_takes_nothing_back() {
+    // It played past the mark before the skip.
+    let mut playback = playing_film(keyed_at(85_000));
+    position(&mut playback, 91_000);
+    assert_eq!(forward(&mut playback, 0), [seek(100_000)]);
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0)[1], "finish 7");
+
+    // A skip to just before the mark counts as soon as the mark is there.
+    let mut playback = playing_film(keyed_at(79_500));
+    assert_eq!(forward(&mut playback, 0), [seek(89_500), saved(89_500)]);
+    tick(&mut playback, 300);
+    position(&mut playback, 89_500);
+    position(&mut playback, 90_200);
+    assert_eq!(close(&mut playback, 400)[1], "finish 7");
+}
+
+#[test]
+fn waking_shows_the_controls() {
+    let mut playback = Playback::new(SLIDE);
+    assert_eq!(wake(&mut playback, 0), NOTHING, "no film");
+    play(&mut playback, "a.mkv", 0);
+    assert_eq!(wake(&mut playback, 2000), ["render"], "the spinner is due");
+    opened(&mut playback, 1, 2000);
+    state(&mut playback, PlayerState::Playing, 2000);
+    assert_eq!(tick(&mut playback, 6000), ["render"]);
+    assert_eq!(wake(&mut playback, 7000), ["render"]);
+    assert!(playback.view(ms(7000)).unwrap().controls);
+}
+
+#[test]
+fn the_slide_can_change() {
+    let mut playback = playing();
+    playback.set_slide(STOP_AT_ONCE);
+    assert!(close(&mut playback, 10).contains(&"player Stop".to_owned()));
+}
+
+fn media(playback: &mut Playback, command: MediaCommand, now: u64) -> Vec<String> {
+    texts(&playback.on_media(command, ms(now)))
+}
+
+/// A media seek by this many milliseconds.
+fn by(millis: i64) -> MediaCommand {
+    MediaCommand::SeekRelative(millis * 1000)
+}
+
+fn to(millis: u64) -> MediaCommand {
+    MediaCommand::SeekAbsolute(ms(millis))
+}
+
+#[test]
+fn media_commands_do_what_the_keys_do() {
+    use MediaCommand::{Next, Pause, Play, Previous, Quit, Raise, Stop, TogglePlayPause};
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    assert_eq!(media(&mut playback, Play, 0), NOTHING, "it plays already");
+    let paused = ["player Pause", &saved(7000), "render"];
+    assert_eq!(media(&mut playback, Pause, 0), paused);
+    assert_eq!(media(&mut playback, Pause, 0), NOTHING, "paused already");
+    assert_eq!(media(&mut playback, Play, 0), ["player Play", "render"]);
+    assert_eq!(
+        media(&mut playback, TogglePlayPause, 0),
+        ["player Pause", "render"]
+    );
+    assert_eq!(
+        media(&mut playback, TogglePlayPause, 0),
+        ["player Play", "render"]
+    );
+    for command in [Next, Previous, Raise, Quit] {
+        assert_eq!(media(&mut playback, command, 0), NOTHING, "{command:?}");
+    }
+    let forward = [seek(12_000), saved(12_000)];
+    assert_eq!(media(&mut playback, by(5000), 0), forward);
+    assert_eq!(
+        media(&mut playback, by(-1500), 0),
+        [seek(10_500), saved(10_500)]
+    );
+    assert_eq!(tick(&mut playback, 6000), ["render"], "the controls hide");
+    assert_eq!(
+        media(&mut playback, to(40_000), 7000),
+        [seek(40_000), saved(40_000), "render".to_owned()]
+    );
+    assert_eq!(media(&mut playback, Stop, 7000), CLOSED);
+    assert_eq!(media(&mut playback, Play, 7000), NOTHING);
+    assert_eq!(media(&mut playback, by(5000), 7000), NOTHING);
+}
+
+#[test]
+fn media_seeks_stay_inside_the_film() {
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(media(&mut playback, by(-60_000), 0), [seek(0), saved(0)]);
+    // Past the mark, so nothing is saved, and nothing is marked by it.
+    let end = MediaCommand::SeekRelative(i64::MAX);
+    assert_eq!(media(&mut playback, end, 0), [seek(100_000)]);
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0), ENDED);
+
+    let mut playback = playing_film(keyed(1));
+    let start = MediaCommand::SeekRelative(i64::MIN);
+    assert_eq!(media(&mut playback, start, 0), [seek(0), saved(0)]);
+    let far = MediaCommand::SeekAbsolute(Duration::MAX);
+    assert_eq!(media(&mut playback, far, 0), [seek(100_000)]);
+
+    // Without a length the engine sets the limit.
+    let mut playback = playing_film(OpenedFilm {
+        length: None,
+        ..keyed(1)
+    });
+    assert_eq!(
+        media(&mut playback, to(200_000), 0),
+        [seek(200_000), saved(200_000)]
+    );
+}
+
+#[test]
+fn media_keys_while_a_film_opens_only_pause_and_play() {
+    let mut playback = Playback::new(SLIDE);
+    assert_eq!(media(&mut playback, MediaCommand::Pause, 0), NOTHING);
+    play(&mut playback, "a.mkv", 0);
+    assert_eq!(media(&mut playback, by(5000), 0), NOTHING);
+    assert_eq!(media(&mut playback, MediaCommand::Pause, 0), ["render"]);
+    let open = "player open a.mkv at 5000 paused true";
+    assert_eq!(opened(&mut playback, 1, 0)[2], open);
+}
+
+#[test]
+fn a_report_from_before_a_seek_does_not_count() {
+    // Past the mark and back: a report that still waited lies 10 s ahead of where the seek went.
+    let mut playback = playing_film(keyed_at(85_000));
+    assert_eq!(forward(&mut playback, 0), [seek(95_000)]);
+    tick(&mut playback, 300);
+    position(&mut playback, 95_000);
+    assert_eq!(back(&mut playback, 400), [seek(85_000)]);
+    assert_eq!(position(&mut playback, 95_500), NOTHING);
+    assert_eq!(close(&mut playback, 500), CLOSED);
+
+    // Before the mark it would write the old place over the new one, and the next skip would start from it.
+    let mut playback = playing_film(keyed_at(60_000));
+    assert_eq!(back(&mut playback, 0), [seek(50_000), saved(50_000)]);
+    assert_eq!(position(&mut playback, 60_100), NOTHING);
+    tick(&mut playback, 300);
+    assert_eq!(back(&mut playback, 1000), [seek(40_000), saved(40_000)]);
+}
+
+#[test]
+fn a_state_ends_the_wait_for_the_place_of_a_seek() {
+    // A newer report can take the place of the one of the seek before it is taken.
+    let mut playback = playing_film(keyed(1));
+    forward(&mut playback, 0);
+    state(&mut playback, PlayerState::Playing, 0);
+    assert_eq!(position(&mut playback, 25_000), [saved(25_000)]);
+}
+
+#[test]
+fn a_seek_that_is_never_answered_holds_saving_up_for_four_reports() {
+    let mut playback = playing_film(keyed(1));
+    forward(&mut playback, 0);
+    for time in [25_000, 25_250, 25_500, 25_750] {
+        assert_eq!(position(&mut playback, time), NOTHING, "{time}");
+    }
+    assert_eq!(position(&mut playback, 26_000), [saved(26_000)]);
+}
+
+#[test]
+fn a_media_seek_ends_a_run_of_skips() {
+    let mut playback = playing_film(keyed_at(50_000));
+    toggle(&mut playback, 0);
+    forward(&mut playback, 0);
+    assert_eq!(forward(&mut playback, 100), [scrub(70_000)]);
+    let sought = media(&mut playback, to(20_000), 200);
+    assert_eq!(sought, [seek(20_000), saved(20_000)]);
+    assert_eq!(tick(&mut playback, 600), NOTHING, "the skips do not win");
+    assert_eq!(forward(&mut playback, 1000), [seek(30_000), saved(30_000)]);
 }

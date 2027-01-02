@@ -94,8 +94,10 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   file by its path), what it answers, and the one opener of the player, which reads from the sources of the open film
   only.
 - `playback::{Playback, PlaybackAction}` — the session of the film on the screen, a state machine without threads or
-  clocks: `play`, `opened` (the answer of `koma-open`), `on_player`, `close`, `quit` and `tick` each give what has to be
-  done; `view` is what the player screen draws and `next_wake` when `tick` is due.
+  clocks: `play`, `opened` (the answer of `koma-open`), `on_player`, `key`, `toggle`, `wake`, `on_media`, `close`,
+  `quit` and `tick` each give what has to be done; `view` is what the player screen draws, `next_wake` when `tick` is
+  due, and `set_slide` how long the screen takes to leave.
+- `player_events::PlayerEvents` — carries the events of one player to the interface.
 - `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
 - `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
@@ -240,6 +242,17 @@ runs it yet. It holds one film at a time, from the wish for it until the screen 
   early, as in a copy that is not complete: the position is saved as at any stop, so that opening such a copy does not
   wipe what the whole file saved.
 - `quit` pauses and saves, sends no `Stop`, and makes every later call give nothing.
+- Keys, the button and the media keys steer the film. While it opens only play and pause count. Skips in a run scrub and
+  end in one exact seek; what the player reports meanwhile is not taken. A seek of the media keys ends such a run. A
+  pause and a seek save.
+- A position reported before a seek can be taken after it. So after a seek or scrub, reports of another place are taken
+  neither for saving nor by the page until the player reports that place or a state, and four of them at most: a seek
+  that is never answered holds saving up for about a second.
+- A seek or drag from before the mark to it or past it counts for nothing until the film has played 1 s on: no mark
+  and no save, also at a close or at the end of the data, so that an incomplete copy sought past its data marks nothing.
+- `PlayerEvents` wakes the interface once until it takes what waits. A new position, picture or subtitle report takes
+  the place of the waiting one, unless a state came between; states are never dropped. Each player gets its own, which
+  is closed when the player is replaced.
 
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
@@ -308,7 +321,8 @@ set aside, written or removed is logged and does not stop the start.
 ## How to test
 `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-app`; `cargo test -p koma-app --test library` runs the full
 source-to-picture lifecycle with real files, databases, watchers, caches and a fake HTTP provider (skipped under Wine
-10.0 in `xtask/src/cross/gaps.rs` due to its subfolder-watching gap); `cargo test -p koma-app --test titles` runs the
+10.0 in `xtask/src/cross/gaps.rs` due to its subfolder-watching gap); `cargo test -p koma-app --test playback` runs the
+session with a real player and no sound device; `cargo test -p koma-app --test titles` runs the
 Films page model against the jobs, `koma-store` and the artwork service; `cargo run -p koma-app -- --check-runtime`
 checks the loaded FFmpeg, libass and audio backend. To try a run without touching your own data, set `XDG_DATA_HOME`,
 `XDG_CACHE_HOME` and `XDG_STATE_HOME` to empty folders (Linux). Packages: `cargo xtask package`.
