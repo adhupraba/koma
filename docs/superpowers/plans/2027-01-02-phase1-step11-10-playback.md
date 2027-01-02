@@ -45,6 +45,14 @@ Changed in 10c-3:
 - `Play` and `Pause` of the media keys toggle only when that changes something. `SeekRelative` counts from the position of the session; both seeks are kept inside the film, then go the way of a key. `Next`, `Previous`, `Raise` and `Quit` do nothing here.
 - The test with a real player is `crates/koma-app/tests/playback.rs`. It probes the sample file, builds the `Playable` with `koma_player::playable` and uses a sound backend without a device.
 
+Changed in 10c-4:
+- `media_port.rs` and its row in the coverage exclusions move to 10d (Task 14): until `main.rs` declares it, no compiler, clippy or test would see it. `MediaState` is defined in `media_thread.rs`.
+- `show`, `status` and `position` of `MediaPort` give `Result<(), MediaControlsError>`: swallowed, a lost connection would leave the keys dead until the next start. After an error the thread counts as not connected, and the next film connects again; all three are then told.
+- "Another film" is a `now` that is there and differs from the one before. `stay_awake` is called when `awake` changes and for another film that plays. A film that went is told as an empty `NowPlaying`.
+- Nothing is logged only once: tries come only with a film or a resume. `Unsupported` is logged at `debug`, all else at `warn`.
+- `awake` is "a film is open and the viewer did not pause". While a film opens, slides out or after `quit`, the session tells the default state.
+- The seeks of the media keys are not folded here: they come in through the port, which 10d writes, so that is where a waiting seek can give way to a newer one.
+
 **Written:** 2027-01-02 at `main` `ff0d4ed`. Names and signatures were read in the code. One thing was compiled: `Player`, `Renderer`, `HwDecodeCap` and `wgpu::Texture` are `Send`. Nothing was measured; the mutant counts are estimates.
 
 ## Global Constraints

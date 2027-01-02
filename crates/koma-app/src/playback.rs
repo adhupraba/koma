@@ -11,12 +11,13 @@ use std::time::Duration;
 use koma_core::{
     Chapter, Command, FileId, ItemKey, MediaTime, PlaybackError, PlayerEvent, PlayerState, SourceId,
 };
-use koma_platform::MediaCommand;
+use koma_platform::{MediaCommand, NowPlaying, PlaybackStatus};
 use koma_ui::input::PlayerKey;
 use koma_ui::player::{PlayerIntent, PlayerPage, PlayerView, title_lines};
 use koma_ui::strings::Strings;
 
 use crate::film::{OpenError, OpenedFilm, PlayTarget};
+use crate::media_thread::MediaState;
 use crate::open_thread::file_name;
 use crate::source_root::SourceRoot;
 use crate::store_thread::Change;
@@ -61,6 +62,8 @@ pub enum PlaybackAction {
     ShowPlayer,
     /// Close the player screen. It keeps its look while it slides out.
     HidePlayer,
+    /// Tell the system what plays.
+    Media(MediaState),
     /// What [`Playback::view`] gives has changed.
     Render,
     /// Draw a video picture.
@@ -235,6 +238,8 @@ pub struct Playback {
     stops: u32,
     /// What the screen shows, as far as the owner was told.
     shown: Option<PlayerView>,
+    /// What the system was told last.
+    media: MediaState,
 }
 
 impl Playback {
@@ -248,6 +253,7 @@ impl Playback {
             loaded: false,
             stops: 0,
             shown: None,
+            media: MediaState::default(),
         }
     }
 
@@ -439,7 +445,7 @@ impl Playback {
         })
     }
 
-    /// Runs one call and tells when the screen looks different after it.
+    /// Runs one call and tells when the screen looks different after it, and the system when what plays did.
     fn step(
         &mut self,
         now: Duration,
@@ -451,11 +457,40 @@ impl Playback {
         }
         act(self, &mut out);
         let view = self.view(now);
+        let media = self.media_state(view.as_ref());
+        if media != self.media {
+            self.media = media.clone();
+            out.push(PlaybackAction::Media(media));
+        }
         if view != self.shown {
             self.shown = view;
             out.push(PlaybackAction::Render);
         }
         out
+    }
+
+    /// What the system is to know, with the screen looking like this. Only an open film plays: one that
+    /// `koma-open` still prepares, one whose screen slides out and one at the end of the program do not.
+    fn media_state(&self, view: Option<&PlayerView>) -> MediaState {
+        let (Stage::Open(_, watching), Some(view)) = (&self.stage, view) else {
+            return MediaState::default();
+        };
+        MediaState {
+            now: Some(NowPlaying {
+                title: Some(view.title.clone()),
+                // No line is no artist, not an artist without a name.
+                subtitle: (!view.line.is_empty()).then(|| view.line.clone()),
+                duration: watching.length.map(duration),
+                ..NowPlaying::default()
+            }),
+            status: if view.paused {
+                PlaybackStatus::Paused
+            } else {
+                PlaybackStatus::Playing
+            },
+            position: duration(watching.position),
+            awake: !view.paused,
+        }
     }
 
     /// Gives the film that was prepared to the player.
@@ -573,6 +608,11 @@ impl Playback {
         }
         out.push(PlaybackAction::ForgetFilm);
     }
+}
+
+/// A time of a film, which is never before its start.
+fn duration(time: MediaTime) -> Duration {
+    Duration::from_nanos(u64::try_from(time.as_nanos()).unwrap_or_default())
 }
 
 /// From where on a film counts as watched (D10 of the plan): the last chapter in its second half that is named for the

@@ -83,6 +83,8 @@ Standard threads with a name and channels, no Tokio: [ADR-0066](../../adr/0066-n
 | `koma-watch-<n>` | one for each local source: waits for changes in its folder | `Interrupt` |
 | `koma-art-1`, `koma-art-2` | decode and scale pictures into upload memory **[Call]** | `Interrupt` |
 | `koma-online` | requests a person waits for: Fix match, update check | `Interrupt` |
+| `koma-open` | prepares the film that is to play, one at a time (since 2027-01-02) | `Interrupt` |
+| `koma-media` | media keys, the system's media panel and sleep inhibition (since 2027-01-02) | is told to end, and drops its port, which lets go of sleep and of the media keys |
 | `koma-log` | writes the log files | last, when all lines are written |
 | `koma-watchdog` | from the first stage of the shutdown on | never disarmed; aborts the process after 3 s |
 

@@ -98,6 +98,8 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   `quit` and `tick` each give what has to be done; `view` is what the player screen draws, `next_wake` when `tick` is
   due, and `set_slide` how long the screen takes to leave.
 - `player_events::PlayerEvents` — carries the events of one player to the interface.
+- `media_thread::{MediaThread, MediaState, MediaPort}` — the thread `koma-media`, which tells the system what plays
+  and keeps the computer awake, through a port that the program gives it.
 - `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
 - `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
@@ -253,6 +255,22 @@ runs it yet. It holds one film at a time, from the wish for it until the screen 
 - `PlayerEvents` wakes the interface once until it takes what waits. A new position, picture or subtitle report takes
   the place of the waiting one, unless a state came between; states are never dropped. Each player gets its own, which
   is closed when the player is replaced.
+- `PlaybackAction::Media` gives the state for the system whenever it changes: the title, the line below it and the length
+  of the open film, whether it plays, where it is and whether the computer has to stay awake, which it does unless the
+  viewer paused. Without an open film, also while one opens or slides out, it is the default state.
+
+## Media keys and sleep
+`media_thread::MediaThread` owns the port to the system on a thread of its own, because its calls can wait for D-Bus.
+Only the newest state waits. Nothing runs it yet; the port to the system comes with pull request 10d.
+
+- The media keys are claimed with the first film, and what plays, whether it does and where are then told as far as they
+  changed. After a claim that failed, or a call that did, the next film claims again and is told all three.
+- Sleep is prevented or allowed when that changes, and asked for again for another film that plays.
+- A system without one of the services is logged at `debug`, any other failure at `warn`, both without a title.
+- A panic in a call ends only that state (ADR-0066): it is logged at `error` without a title, and the next film claims
+  the media keys again.
+- `join_within` ends the thread, which drops the port and so lets go of sleep and of the keys. A service that hangs does
+  not hold the end of the program.
 
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
