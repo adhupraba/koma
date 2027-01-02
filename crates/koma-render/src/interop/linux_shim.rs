@@ -775,8 +775,8 @@ mod linux {
                     // SAFETY: `raw_image` belongs to `device`. `wgpu-hal` needs it valid until the drop callback
                     // runs, that is until this texture is dropped. FFmpeg's frame pool keeps it alive while the
                     // pool lives; the import cache drops a pool's textures when the next pool's first frame
-                    // arrives, so the caller must drop the `Renderer` (or draw the next pool) before the old pool
-                    // is freed. `koma-viewer` drops its renderer before the `Player`.
+                    // arrives, so before the old pool is freed the caller must call `Renderer::forget_film`, drop
+                    // the `Renderer` or draw the next pool. `koma-viewer` drops its renderer before the `Player`.
                     // Both `Some(drop_callback)` (prevents `vkDestroyImage`) and `TextureMemory::External`
                     // (prevents `vkFreeMemory`) are required by `wgpu-hal` so FFmpeg retains ownership.
                     unsafe {
