@@ -1,6 +1,6 @@
 //! The thread `koma-media`: it tells the system what plays, for the media keys and the system's media panel, and keeps
-//! the computer awake while a film plays (step 11 design 4.4). Both can wait for D-Bus, so the interface only leaves
-//! the newest state here, and a newer one replaces one that still waits.
+//! the computer awake while a film plays (ADR-0013, ADR-0031). Both can wait for D-Bus, so the interface only leaves the
+//! newest state here, and a newer one replaces one that still waits.
 #![forbid(unsafe_code)]
 
 use std::io;
