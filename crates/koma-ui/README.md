@@ -257,9 +257,9 @@ player on 2027-01-02, the rest on 2026-12-23.
 - `WindowMoveArea` takes over a press once the pointer has moved 8 px, also one on a control inside it, which then is not
   clicked (`i-slint-core-1.19.1/items/drag_n_drop.rs`; headless test). The testing backend counts the moves only with its
   `internal` feature, which changes its other functions, so the tests check the click alone.
-- Slint calls `double-clicked` by the count of clicks, also when an earlier click of the run went to another item: after
-  a click on a page's tab, the second click on the player's title strip was a double click (headless test, 2027-01-02).
-  So the strip asks `takes-click`, as controls do.
+- A double click can be made with a click that opened the screen: after a click on a page's tab, two more clicks at the
+  same place on the player's title strip call `double-clicked` there (headless test, 2027-01-02). So the strip asks
+  `takes-click`, as controls do.
 - On Wayland winit does not know whether a window is minimised (`is_minimized` gives `None`,
   `winit-0.30.13/src/platform_impl/linux/wayland/window/mod.rs:368`), so Slint's `minimized` stays true after the window is back.
   Then a second request to minimise does nothing, and Slint no longer follows the desktop's maximised state
