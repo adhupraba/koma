@@ -118,8 +118,11 @@ impl Watching {
         }
     }
 
-    /// Does what the viewer asked for.
-    fn obey(&mut self, intent: PlayerIntent, out: &mut Vec<PlaybackAction>) {
+    /// Does what the viewer asked for, when that is something for the player.
+    fn obey(&mut self, intent: Option<PlayerIntent>, out: &mut Vec<PlaybackAction>) {
+        let Some(intent) = intent else {
+            return;
+        };
         match intent {
             PlayerIntent::Play => out.push(PlaybackAction::Player(Command::Play)),
             PlayerIntent::Pause => {
@@ -316,11 +319,7 @@ impl Playback {
             (Stage::Opening(page), PlayerKey::Toggle) => {
                 page.toggle(now);
             }
-            (Stage::Open(page, watching), _) => {
-                if let Some(intent) = page.key(key, now) {
-                    watching.obey(intent, out);
-                }
-            }
+            (Stage::Open(page, watching), _) => watching.obey(page.key(key, now), out),
             (Stage::Opening(_), PlayerKey::Back10 | PlayerKey::Forward10)
             | (Stage::Closed | Stage::Closing { .. } | Stage::Quit, _) => {}
         })
@@ -383,11 +382,7 @@ impl Playback {
                     page.tick(held, now);
                 }
                 // The seek that ends a run of skips.
-                Stage::Open(page, watching) => {
-                    if let Some(intent) = page.tick(held, now) {
-                        watching.obey(intent, out);
-                    }
-                }
+                Stage::Open(page, watching) => watching.obey(page.tick(held, now), out),
                 Stage::Closed | Stage::Closing { .. } | Stage::Quit => {}
             }
             it.finish_slide(now, out);
@@ -424,7 +419,7 @@ impl Playback {
                 let to = watching.length.map_or(to, |length| to.min(length));
                 page.wake(now);
                 page.position(to);
-                watching.obey(PlayerIntent::Seek(to), out);
+                watching.obey(Some(PlayerIntent::Seek(to)), out);
             }
         })
     }
