@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use koma_core::{
-    FileId, Interrupt, ItemFile, ItemId, ItemKey, LibraryFile, MediaTime, Playable, Source,
+    Card, FileId, Interrupt, ItemFile, ItemId, ItemKey, LibraryFile, MediaTime, Playable, Source,
     SourceError, SourceId, StoreError, TrackKind, VPath,
 };
 use koma_db::{Databases, DbError};
@@ -120,6 +120,8 @@ struct Found {
     /// The parts that are played, in order.
     parts: Vec<VPath>,
     last_file: Option<FileId>,
+    /// Of the item.
+    card: Option<Card>,
 }
 
 /// What the preparing of a film needs.
@@ -202,16 +204,13 @@ impl Opening {
                 tracks.iter().any(|track| track.kind != TrackKind::Subtitle)
             })
             .ok_or(OpenError::NotPlayable)?;
-        // Cards answer for any id, so there is one for an item.
-        let items: Vec<ItemId> = found.item.into_iter().collect();
-        let card = self.read(self.databases.cards(&items))?.pop();
         let (film_size, sample_aspect) = picture(parts.first().map(|(_, info)| info));
         Ok(OpenedFilm {
             number: wish.number,
             length: known_length(&parts, &playable),
             playable,
             sources: vec![(found.path.source(), found.root)],
-            card,
+            card: found.card,
             file_name: file_name(&found.path).to_owned(),
             source_name: found.source_name,
             item: found.item,
@@ -223,14 +222,16 @@ impl Opening {
         })
     }
 
-    /// A file that Koma was asked to open: the one of the library when a source holds it.
+    /// A file that Koma was asked to open: the one of the library when a source holds it. When the databases cannot be
+    /// read, it plays as one from outside the library, because playing matters more than the position (D6).
     fn launched(&self, file: &Path, interrupt: &Interrupt) -> Result<Found, OpenError> {
         let file =
             fs::canonicalize(file).map_err(|error| OpenError::from(SourceError::from(error)))?;
-        if let Some(known) = self.read(self.known(&file))?
+        if let Ok(Some(known)) = self.read(self.known(&file))
             && let Some(root) = self.workers.root(known.path.source())
+            && let Ok(found) = self.in_library(root, &known, None, interrupt)
         {
-            return self.in_library(root, &known, None, interrupt);
+            return Ok(found);
         }
         loose(&file)
     }
@@ -267,7 +268,11 @@ impl Opening {
         let file = self
             .read(self.databases.file_at(&file.path))?
             .ok_or(OpenError::Missing)?;
-        self.read(self.version_of(root, &file, wished))
+        let mut found = self.read(self.version_of(root, &file, wished))?;
+        // Cards answer for any id, so there is one for an item.
+        let items: Vec<ItemId> = found.item.into_iter().collect();
+        found.card = self.read(self.databases.cards(&items))?.pop();
+        Ok(found)
     }
 
     /// The item of `file`, `wished` when it still holds it, and the parts of the version that holds it. A file that no
@@ -343,6 +348,7 @@ fn found(
         item,
         parts,
         last_file: ids.last().copied(),
+        card: None,
     }
 }
 
@@ -360,6 +366,7 @@ fn loose(file: &Path) -> Result<Found, OpenError> {
         source_name: String::new(),
         item: None,
         last_file: None,
+        card: None,
     })
 }
 

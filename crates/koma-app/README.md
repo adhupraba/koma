@@ -206,8 +206,8 @@ program trigger the interrupt of the one before, which then gets no answer. The 
   fingerprint fails, it plays all the same and has no key.
 - The item of the row plays when it still holds the file, else the first one that does, in the version that holds the
   file, all its parts. A file that no item shows, as one in a folder that is left out, plays alone.
-- A file that Koma was asked to open plays like its row when a source holds it and the library knows it. Else its
-  folder is its source (`SourceId(-1)`), and it has no key.
+- A file that Koma was asked to open plays like its row when a source holds it and the library knows it. Else, and
+  when the databases cannot be read, its folder is its source (`SourceId(-1)`), and it has no key.
 - Subtitle files beside a film of one file are added, from its folder and its `Subs` folder.
 - Then the item is noted as playing through `koma-store`, which gives its key, and the saved position is read. When
   that cannot be read, the film has no key, so that no save writes over the position. A wish that ends after the note

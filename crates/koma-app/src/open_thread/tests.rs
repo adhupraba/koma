@@ -519,6 +519,28 @@ fn a_launched_file_elsewhere_has_no_key() {
     assert!(root.media().open(&file, Interrupt::new()).is_ok());
 }
 
+/// It plays as one from outside the library (D6).
+#[test]
+fn a_launched_file_plays_when_the_databases_cannot_be_read() {
+    // The sources, the files, and for a file that both know its item and its card.
+    for (file, what) in [
+        (DbFile::User, "ALTER TABLE sources DROP COLUMN name"),
+        (DbFile::Library, "DROP TABLE files"),
+        (DbFile::Library, "DROP TABLE item_genres"),
+    ] {
+        let (_films, path) = disk("a.mp4");
+        let fixture = Fixture::at(path.to_str().unwrap());
+        fixture.read_film("a.mp4", 1);
+        fixture.holds(&[("a.mp4", CLIP)]);
+        fixture.drop_from(file, what);
+        let (opened, noted) = fixture.open(PlayTarget::File(path.join("a.mp4")));
+        let shown = opened.unwrap();
+        assert_eq!(noted, [None]);
+        assert_eq!((shown.item, shown.key.as_ref()), (None, None));
+        assert_eq!((shown.card.as_ref(), shown.sources[0].0), (None, LOOSE));
+    }
+}
+
 #[test]
 fn a_newer_wish_interrupts_the_older() {
     let inbox = OpenInbox::default();
@@ -650,7 +672,7 @@ fn a_database_that_cannot_be_read_is_an_error() {
         item,
         path: fixture.path("a.mp4"),
     };
-    // The card, the names of the sources, which the file's item and a launched file need.
+    // The card, and the names of the sources, which the file's item needs.
     for (file, what) in [
         (DbFile::Library, "DROP TABLE item_genres"),
         (DbFile::User, "ALTER TABLE sources DROP COLUMN name"),
@@ -661,11 +683,6 @@ fn a_database_that_cannot_be_read_is_an_error() {
         fixture.drop_from(file, what);
         assert_eq!(fixture.error(video(&fixture, item)), OpenError::Unreadable);
     }
-    let (_films, path) = disk("a.mp4");
-    let fixture = Fixture::new();
-    fixture.drop_from(DbFile::User, "ALTER TABLE sources DROP COLUMN name");
-    let file = PlayTarget::File(path.join("a.mp4"));
-    assert_eq!(fixture.error(file), OpenError::Unreadable);
     let fixture = Fixture::new();
     let (item, _, _) = fixture.read_film("a.mp4", 1);
     fixture.drop_from(DbFile::Library, "DROP TABLE files");
