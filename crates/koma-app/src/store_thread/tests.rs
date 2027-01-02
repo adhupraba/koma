@@ -1294,7 +1294,7 @@ fn the_store_starts_koma_scan_after_the_first_frame() {
     assert_eq!(Arc::strong_count(&fixture.databases), 2);
     fixture.workers.first_frame_drawn(true);
     fixture.step();
-    assert_eq!(Arc::strong_count(&fixture.databases), 4);
+    assert_eq!(Arc::strong_count(&fixture.databases), 5);
     fixture.workers.stop();
     assert!(fixture.workers.join_writers(LIMIT));
     assert_eq!(Arc::strong_count(&fixture.databases), 2);

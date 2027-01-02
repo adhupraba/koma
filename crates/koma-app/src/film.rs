@@ -124,8 +124,7 @@ impl FilmSources {
 }
 
 /// The path inside a source, for a canonical `file`. The source with the longest root wins.
-#[must_use]
-pub fn path_in_sources(file: &Path, sources: &[Source]) -> Option<VPath> {
+pub(crate) fn path_in_sources(file: &Path, sources: &[Source]) -> Option<VPath> {
     sources
         .iter()
         .filter_map(|source| Some((source, file.strip_prefix(&source.root).ok()?)))
