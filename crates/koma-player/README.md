@@ -137,7 +137,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - `VideoView` draws nothing without a film, and after `film` nothing until the first picture of another epoch: until the engine has handled `Stop`,
   the player still gives the picture of the film before. A seek of that film which was not drawn yet counts as another epoch until then.
 - A draw without a film still asks the player for its picture. The player lets go of the picture it showed, and of its decoder surface, only when it
-  is asked for one: after `Stop`, one more `draw` is needed.
+  is asked for one: after `Stop`, one more `draw` is needed, and again while `Drawn::again`, which it is when the queue of pictures was in use.
 - The screen keeps its picture when the player's is gone, and when a draw into a new texture fails.
 - `VideoView::forget_film` comes before the player stops or goes, so that the renderer holds no imported surface when FFmpeg frees its frame pool
   ([ADR-0066](../../docs/adr/0066-named-threads-instead-of-tokio.md)). It does not touch the texture, so a screen that still shows it keeps the last

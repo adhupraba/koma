@@ -328,6 +328,24 @@ fn a_closed_film_leaves_no_picture_in_the_player() {
 }
 
 #[test]
+fn a_closed_film_is_asked_for_again_while_the_pictures_are_in_use() {
+    let (mut stage, _) = Stage::showing("mp4", 0);
+    // A hardware picture that the GPU may still read: it does not go while the queue is in use.
+    stage.fake_hardware();
+    stage.draw(OTHER_SIZE);
+    stage.view.forget_film();
+    stage.command(Command::Stop);
+    let frames = stage.bench.frames();
+    let held = frames.hold();
+    let at = stage.bench.at();
+    assert!(stage.view.draw(&mut stage.bench.player, SIZE, at).again);
+    assert!(stage.bench.shows_a_picture());
+    drop(held);
+    assert!(!stage.draw(SIZE).again);
+    assert!(!stage.bench.shows_a_picture());
+}
+
+#[test]
 fn an_old_picture_does_not_show_in_the_next_film() {
     let (mut stage, _) = Stage::showing("mp4", 0);
     stage.view.film((1, 1));

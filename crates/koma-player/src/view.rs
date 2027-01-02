@@ -116,13 +116,16 @@ impl VideoView {
     /// Draws the picture for the instant `at` when there is something new to see. `size` is the size of the screen
     /// that shows the film, in physical pixels; nothing is drawn while one side is zero, without a film, or when the
     /// player no longer has a picture. Without a film the player is still asked for one, so that after a
-    /// [`Command::Stop`](koma_core::Command::Stop) it lets go of the last: draw once more when the player is idle.
-    /// Call it on the thread that submits to the queue.
+    /// [`Command::Stop`](koma_core::Command::Stop) it lets go of the last: draw once more when the player is idle,
+    /// and again while [`Drawn::again`] says so. Call it on the thread that submits to the queue.
     pub fn draw(&mut self, player: &mut Player, size: (u32, u32), at: Instant) -> Drawn {
         let Some(film) = self.film.as_mut() else {
-            // The player lets go of a picture, and of its decoder surface, only when it is asked for one.
-            player.frame_at(at);
-            return Drawn::default();
+            // The player lets go of a picture, and of its decoder surface, only when it is asked for one, and keeps a
+            // hardware one while the queue of pictures is in use.
+            return Drawn {
+                again: player.frame_at(at).busy,
+                ..Drawn::default()
+            };
         };
         if size.0 == 0 || size.1 == 0 {
             return Drawn::default();

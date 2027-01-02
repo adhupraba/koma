@@ -236,6 +236,12 @@ pub const GAPS: &[Gap] = &[
         reason: GPU,
     },
     Gap {
+        test: "view::tests::a_closed_film_is_asked_for_again_while_the_pictures_are_in_use",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
         test: "view::tests::an_old_picture_does_not_show_in_the_next_film",
         file: "crates/koma-player/src/view/tests.rs",
         also: VIEW,
@@ -419,7 +425,7 @@ pub(crate) mod tests {
         let tests: BTreeSet<&str> = GAPS.iter().map(|gap| gap.test).collect();
         assert_eq!(tests.len(), GAPS.len());
         assert!(GAPS.iter().all(|gap| !gap.reason.is_empty()));
-        assert_eq!(GAPS.len(), 48);
+        assert_eq!(GAPS.len(), 49);
     }
 
     #[test]

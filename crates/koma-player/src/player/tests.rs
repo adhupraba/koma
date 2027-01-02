@@ -153,6 +153,11 @@ impl Bench {
         self.player.frames.in_flight_len()
     }
 
+    /// The queue of the pictures, to keep it in use.
+    pub(crate) fn frames(&self) -> Arc<FrameQueue> {
+        self.player.frames.clone()
+    }
+
     /// The queue of the subtitles, to keep it in use.
     pub(crate) fn canvases(&self) -> Arc<CanvasQueue> {
         self.player.canvases.clone()

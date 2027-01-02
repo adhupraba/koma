@@ -292,6 +292,12 @@ impl FrameQueue {
         lock(&self.state).spare.len()
     }
 
+    /// Keeps the queue in use until the guard goes, for tests.
+    #[cfg(test)]
+    pub(crate) fn hold(&self) -> impl Drop + '_ {
+        lock(&self.state)
+    }
+
     /// How many pictures the GPU may still read, for tests.
     #[cfg(test)]
     pub(crate) fn in_flight_len(&self) -> usize {
