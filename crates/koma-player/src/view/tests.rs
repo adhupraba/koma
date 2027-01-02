@@ -335,6 +335,8 @@ fn a_closed_film_is_asked_for_again_while_the_pictures_are_in_use() {
     stage.draw(OTHER_SIZE);
     stage.view.forget_film();
     stage.command(Command::Stop);
+    // With a film still there, the draw below would wait for the lock that this thread holds, and never end.
+    assert!(stage.view.film.is_none());
     let frames = stage.bench.frames();
     let held = frames.hold();
     let at = stage.bench.at();

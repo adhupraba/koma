@@ -207,5 +207,7 @@ The tests that need a GPU take it from `test_media::shared_gpu()`, which opens o
 They wait with `poll(wait_indefinitely)` and set no deadline of their own, because a software GPU can take seconds for one wait.
 They must not call `open_device()` themselves: a second Vulkan instance can crash the loader
 ([ADR-0057](../../docs/adr/0057-one-test-device-from-open-device.md)).
+A test that holds a queue while it draws first asserts that the draw cannot wait for it: a test that hangs with the shared GPU holds up every other
+GPU test, and a mutant then shows as a timeout in one run and as caught in another, by which test got the GPU first (2027-01-02).
 The tests of `view` share one renderer too, and draw a fake hardware surface through a fake in place of `Renderer::draw_gpu`, because such a surface
 must never reach a driver.
