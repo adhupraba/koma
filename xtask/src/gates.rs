@@ -276,6 +276,10 @@ fn host_mutants(
 ) -> anyhow::Result<Verdict> {
     mutants_on_diff(sys, base, |sys| {
         runner::install(os, sys)?;
+        // CI runs in place in a throwaway checkout on a throwaway disk, so it keeps its settings.
+        if !in_place {
+            write_less(sys);
+        }
         Ok(mutants_args(
             os,
             Some(DIFF_PATH),
@@ -284,6 +288,11 @@ fn host_mutants(
             exclusions,
         ))
     })
+}
+
+/// Makes the builds of a local mutation run write less to the disk: no debug information (ADR-0078).
+pub(crate) fn write_less(sys: &mut dyn System) {
+    sys.set_child_env("CARGO_PROFILE_DEV_DEBUG", "0");
 }
 
 /// Tests the mutants of the diff against `base` within [`MUTATION_BUDGET`]. `arguments` sets up the test runner and
@@ -592,6 +601,7 @@ pub(crate) mod tests {
                 INSTALL_RUNNER[1],
                 INSTALL_RUNNER[2],
                 INSTALL_RUNNER[3],
+                LEAN,
                 "[remove] mutants.out",
                 MUTANTS,
             ]
@@ -1017,6 +1027,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn local_mutants_write_less_and_in_place_runs_keep_their_environment() {
+        for (in_place, expected) in [(false, &[LEAN][..]), (true, &[])] {
+            let mut sys = passing_system(RUST_DIFF);
+            assert!(
+                super::mutants(
+                    HostOs::Linux,
+                    &mut sys,
+                    &mut Vec::new(),
+                    "HEAD",
+                    None,
+                    in_place
+                )
+                .unwrap()
+            );
+            let set: Vec<&str> = sys
+                .commands
+                .iter()
+                .map(String::as_str)
+                .filter(|command| {
+                    command.starts_with("[env] CARGO_") && !command.contains("_RUNNER=")
+                })
+                .collect();
+            assert_eq!(set, expected, "in place: {in_place}");
+        }
+    }
+
+    const LEAN: &str = "[env] CARGO_PROFILE_DEV_DEBUG=0";
+
+    #[test]
     fn mutants_runs_only_the_mutation_gate() {
         let mut sys = passing_system(RUST_DIFF);
         let mut out = Vec::new();
@@ -1032,6 +1071,7 @@ pub(crate) mod tests {
                 INSTALL_RUNNER[1],
                 INSTALL_RUNNER[2],
                 INSTALL_RUNNER[3],
+                LEAN,
                 "[remove] mutants.out",
                 SHARD,
             ]

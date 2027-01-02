@@ -120,6 +120,9 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - A row of `cross::gaps::GAPS` whose test is gone fails `windows`. Add a row only for something Wine does not do, never
   for a test that fails on Windows too.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
+- Without `--in-place`, the mutation gate (and the Windows mutants of `windows`) builds with no debug information, to
+  write less to the disk
+  ([ADR-0078](../docs/adr/0078-local-mutation-runs-write-less.md)).
 - `--in-place` is off by default so local runs mutate a copy rather than tracked files. CI passes it only in its
   throwaway checkout, where cargo-mutants restores each file after its scenario; with in-place mode the shared
   target folder keeps matching the workspace path, so the baseline does not rebuild workspace crates under a
