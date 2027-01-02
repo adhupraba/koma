@@ -153,10 +153,12 @@ Open owner rows of the [verify register](verify-register.md):
 Step 11, pull request 10c-3 (`feat/playback-step11-10c3`, 2027-01-02, keys, media commands and `PlayerEvents`):
 - Ruling (2027-01-02, from the review of 10c-2): a seek or drag from before the watched mark to it or past it counts for nothing until the film has played 1 s on from there. Until then a close, another film, quitting and the end of the data neither mark the film nor save that position. So the end of an incomplete copy that is sought past its data marks nothing. This narrows "a close or end at or after the mark finishes" of D10.
 - Limit of that ruling: a viewer who skips from before the mark straight to the end, or into the last second, does not get the film marked; only marking it by hand (pull request 13) does. Without a known length there is no mark, so a seek past the end of the data still marks the film.
-- Limit: events carry no seek number, so a position reported before a seek and taken after it is believed until the next report. A stop in that moment saves the old place.
-- A seek of the media keys within 300 ms of held skips is followed by the seek that ends the skips, so the skips win.
+- Found by the review of 10c-3 and fixed: a position reported before a skip back and taken after it could mark the film as watched. After a seek or scrub the session takes no report of another place, for saving or the page, until the player reports that place or a state, and four of them at most.
+- Limits of that: events carry no seek number, so a state that was already waiting when the viewer sought ends the wait early, and an old position behind it is believed until the next report. If the report of the place is replaced and no state follows, four reports are dropped, which holds saving up for about a second.
+- Also fixed after the review: a seek of the media keys within 300 ms of a skip ends the run of skips, so the skips neither override it nor start from their old target.
+- For 10c-4 or 10d: each seek of the media keys writes a position, one change for `koma-store`, where 256 may wait before changes are refused. A system panel can send a seek for each move of its slider: pass on only the newest one that waits.
 - For 10d: each player gets its own `PlayerEvents`, and replacing the player closes the old one; that is the gate for its late reports. Call `set_slide` when reduced motion changes and `wake` when the pointer moves.
-- 10c-3 counts 43 mutants by `cargo mutants --list --in-diff`, 12 of them in `PlayerEvents`.
+- 10c-3 counts 47 mutants by `cargo mutants --list --in-diff`, 12 of them in `PlayerEvents`; the fixes after the review took it past the plan's 45.
 
 Step 11, pull request 10c-2 (merged #204, 2027-01-02, positions and the watched mark):
 - Limit: the engine tells no position past the length that a file claims. With a header that claims too little, the film is finished once from nine tenths of the claim on, and no position is saved for the rest.
