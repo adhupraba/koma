@@ -28,8 +28,8 @@ export global PlayerBridge {
     callback moved();
 }
 
-// The picture and what is not a control: a click plays or pauses. It keeps the wheel from the page below.
-component PictureArea inherits TouchArea {
+// What takes a press where no control is.
+component ScreenArea inherits TouchArea {
     pointer-event(event) => {
         // It says where a click began, as a control does: else the click before it, on the page, would judge it.
         if (event.kind == PointerEventKind.down
@@ -38,6 +38,10 @@ component PictureArea inherits TouchArea {
             FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
         }
     }
+}
+
+// The picture: a click plays or pauses. It keeps the wheel from the page below.
+component PictureArea inherits ScreenArea {
     clicked => {
         // Not the second click of a double click that opened the player.
         if (PlayerBridge.open && FocusBridge.takes-click(PlayerBridge.scope, false)) {
@@ -46,6 +50,22 @@ component PictureArea inherits TouchArea {
     }
     scroll-event => {
         accept
+    }
+}
+
+// The top of the screen acts as the title bar (UI spec §2.9): dragging it moves the window, and a double click maximises
+// or restores it. A click does nothing, so that a double click does not also play and pause.
+component TitleStrip inherits WindowMoveArea {
+    height: Size.topbar-height;
+    enabled: !WindowBridge.full-screen;
+
+    ScreenArea {
+        double-clicked => {
+            // Not clicks that began on the page: those that opened the player.
+            if (PlayerBridge.open && FocusBridge.takes-click(PlayerBridge.scope, false)) {
+                WindowBridge.toggle-maximised();
+            }
+        }
     }
 }
 
@@ -111,7 +131,7 @@ component PlayerContent inherits Rectangle {
             height: 100%;
             source: PlayerBridge.picture;
         }
-        Rectangle {
+        shown := Rectangle {
             opacity: PlayerBridge.controls ? 1 : 0;
             animate opacity { duration: Motion.hud; easing: Easing.standard; }
 
@@ -120,19 +140,6 @@ component PlayerContent inherits Rectangle {
             }
             Rectangle {
                 background: Palette.shade-player-top;
-            }
-            back-button := RoundButton {
-                x: root.start;
-                y: Space.player-top + (root.top-row - self.height) / 2;
-                kind: RoundKind.bar;
-                scope: PlayerBridge.scope;
-                node: "player/back";
-                label: Strings.back;
-                icon: Icons.caret-left;
-                enabled: PlayerBridge.open;
-                clicked => {
-                    PlayerBridge.back();
-                }
             }
             titles := VerticalLayout {
                 x: back-button.x + back-button.width + Space.player-gap;
@@ -166,6 +173,27 @@ component PlayerContent inherits Rectangle {
         }
         // Hidden controls take no click, but keep the focus.
         if !PlayerBridge.controls: PictureArea { }
+        // One for both states: a drag wakes the controls, and must not lose the area that it began on.
+        TitleStrip {
+            y: 0px;
+            width: 100%;
+        }
+        // Above the strip, and so by itself.
+        back-button := RoundButton {
+            x: root.start;
+            y: Space.player-top + (root.top-row - self.height) / 2;
+            opacity: shown.opacity;
+            kind: RoundKind.bar;
+            scope: PlayerBridge.scope;
+            node: "player/back";
+            label: Strings.back;
+            icon: Icons.caret-left;
+            enabled: PlayerBridge.open;
+            takes-pointer: PlayerBridge.controls;
+            clicked => {
+                PlayerBridge.back();
+            }
+        }
     }
 }
 

@@ -18,6 +18,8 @@ export component Control inherits Rectangle {
     in property <bool> takes-focus: true;
     // A shortcut for the pointer to what keys reach in another way: no key goes to it, and it never has the focus.
     in property <bool> pointer-only;
+    // False leaves the pointer to what lies below, as for a control that has faded out; the focus and the keys stay.
+    in property <bool> takes-pointer: true;
     // Whether the control can be used: it is enabled and no layer covers it.
     out property <bool> active: root.pointer-only ? root.enabled && FocusBridge.active(root.scope, FocusBridge.revision) : link.active;
     out property <bool> focused: focus-scope.has-focus;
@@ -88,7 +90,7 @@ export component Control inherits Rectangle {
     // In a sheet or menu that leaves, it does nothing but keep the press from what is below. It asks for that and not for
     // `active`: Undo in a fading toast and the window buttons above a sheet work without being active.
     touch := TouchArea {
-        enabled: root.enabled;
+        enabled: root.enabled && root.takes-pointer;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
                 if (FocusBridge.pressed(event.button, false)) {

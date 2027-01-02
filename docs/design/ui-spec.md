@@ -292,6 +292,10 @@ grouped rows (title, one-line explanation, control on the right).
 - **Top:** round back button, title in `type-section` upper case with a subtitle line (year and genres, or
   "Season 2, episode 4: Interference"); right: **Subtitles**, **Audio**, **Chapters**, **Playback settings** (gear).
   The row leaves room for the window buttons (§1).
+- **Title bar:** the top 68 px of the player (the height of the top bar) move the window as the top bar does, also
+  while the controls are hidden: dragging moves it and a double click maximises or restores it; in full screen neither
+  does anything. A single click there does nothing, so that a double click never also plays and pauses. The back button
+  and the window buttons lie on it and work as elsewhere, and the pointer over it wakes the controls.
 - **Bottom:** scrub bar (2 px rail, 4 px while hovered or dragged; buffered part lighter; played part brass; ivory
   knob) with **chapter bulbs** that light once passed; elapsed time and "−remaining" below. Controls row:
   volume (icon; slider opens on hover or focus) at the left; back 10 s, previous chapter, **play/pause** (64 px
@@ -326,8 +330,8 @@ grouped rows (title, one-line explanation, control on the right).
 - **Controls:** the back button, the title and subtitle line, and play/pause, in the places given above. Everything
   else of this section stays hidden. Play/pause has the focus when the player opens.
 - **Input:** Space or K plays or pauses, ← and → skip 10 s, Esc or Backspace closes the player, and ↑ and ↓ move
-  the focus (they change the volume once it is there). A click on the picture plays or pauses, also while the
-  controls are hidden. Hidden controls take no click. A held Space or K plays or pauses once and a held arrow goes
+  the focus (they change the volume once it is there). A click on the picture below the title bar plays or pauses,
+  also while the controls are hidden. Hidden controls take no click. A held Space or K plays or pauses once and a held arrow goes
   on skipping; a held Esc or Backspace goes back once from the player, not on through the pages below.
 - **Window buttons** (§1) hide and show with the controls. A tooltip of a control goes when the controls hide,
   and the focus goes from the back button to play/pause, so that Enter does not close the player unseen.

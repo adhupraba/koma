@@ -107,5 +107,5 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 
 - Procedural poster art (`mockup/data.js`) stands in for real artwork images.
 - The "Mock-up" button (top right) is a navigation aid for reviewing screens.
-- Window caption buttons do nothing.
+- Window caption buttons do nothing, and the title bar (the top bar, and the top of the player) moves no window.
 - Picture in picture is simulated inside the page; in the app it is a separate OS window.

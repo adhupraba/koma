@@ -1204,7 +1204,9 @@ document.addEventListener('fullscreenchange', () => { $('#fsIcon').className = '
 PEL.addEventListener('click', e => {
   const b = e.target.closest('[data-p]'); 
   if (!b) {
-    const onPicture = e.target === V || e.target.classList.contains('p-ui') || e.target.classList.contains('p-shade');
+    // The top 68 px are the title bar (the app moves the window there): a click does nothing.
+    const onPicture = e.clientY - PEL.getBoundingClientRect().top >= 68 &&
+      (e.target === V || e.target.classList.contains('p-ui') || e.target.classList.contains('p-shade'));
     // A click on the picture closes the chapters panel first; otherwise it plays or pauses.
     if (onPicture && $('#drawer').classList.contains('in')) closeDrawer();
     else if (onPicture) V.paused ? V.play() : V.pause();
