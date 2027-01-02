@@ -6,7 +6,7 @@ use crate::exclusions::{self, Exclusion};
 use crate::ffmpeg::{self, recipe::INSTALL};
 use crate::gates::{
     CLIPPY_ARGS, DIFF_PATH, DOC_TEST_ARGS, Verdict, cargo, mutants_args, mutants_on_diff, report,
-    run_gate, strings,
+    run_gate, strings, write_less,
 };
 use crate::runner::{self, WINE};
 use crate::system::{System, stdout_of};
@@ -158,6 +158,7 @@ fn test_args() -> Vec<String> {
 /// Puts the test runner of the mutation gate between cargo and Wine and gives the arguments of cargo-mutants.
 fn mutant_run(sys: &mut dyn System, table: &[Exclusion]) -> anyhow::Result<Vec<String>> {
     let test_runner = runner::copy(HostOs::Linux, sys)?;
+    write_less(sys);
     sys.set_child_env(
         &runner::variable(WINDOWS_TARGET),
         &format!("{test_runner} {WINE}"),
@@ -272,6 +273,7 @@ mod tests {
                 DIFF,
                 "[remove] target/xtask/runner",
                 "[copy] /ws/target/debug/xtask target/xtask/runner/xtask",
+                "[env] CARGO_PROFILE_DEV_DEBUG=0",
                 "[env] CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER=/ws/target/xtask/runner/xtask test-runner wine",
                 "[remove] mutants.out",
                 &mutants_command(),

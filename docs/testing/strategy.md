@@ -36,7 +36,8 @@ but the blocking gates run on the pinned stable toolchain.
 lint-tokens, check-docs, check-identity, check-features, check-os-files, deny, coverage, doc tests, mutants. Doc tests run on their own because `cargo llvm-cov`
 measures them only on nightly. In its default copy mode (local runs), cargo-mutants copies only files git does not
 ignore (`.cargo/mutants.toml`), so `spikes/` and its build output stay out of its scratch tree; CI runs in place in a
-checkout that contains only tracked files. The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
+checkout that contains only tracked files. Local mutants of `ci`, `mutants` and `windows` are built with no debug
+information ([ADR-0078](../adr/0078-local-mutation-runs-write-less.md)). The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
 CI passes the pull request's base branch) to the working tree: untracked `.rs` files fail the gate, so stage new
 files first; a diff without Rust files skips it; a run over 15 minutes fails, meaning the change should be split.
 In CI the mutants are split in two shards ([ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md),

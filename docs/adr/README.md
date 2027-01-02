@@ -88,3 +88,4 @@ Claude with the owner's delegation.
 | [0075](0075-interface-logic-without-slint.md) | Interface logic without Slint in a crate of its own, `koma-ui-model`; supersedes 0019 in part | Accepted (2026-12-30, Claude under the owner's delegation) |
 | [0076](0076-fair-mutex-for-library-db-writer.md) | Fair mutex for the `library.db` writer; refines 0027 and 0066 | Accepted (2026-12-30, Claude under the owner's delegation) |
 | [0077](0077-linux-and-windows-arm64-support.md) | Linux and Windows arm64 builds, tests and packages | Accepted (2026-12-31, owner decision 2026-12-31; details under the owner's delegation) |
+| [0078](0078-local-mutation-runs-write-less.md) | Local mutation runs build without debug information; refines 0050 and 0069 | Accepted (2027-01-02, Claude under the owner's delegation) |
