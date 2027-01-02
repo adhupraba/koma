@@ -116,6 +116,12 @@ impl<T> ImportCache<T> {
             .find_map(|(handle, value)| (*handle == id.handle).then_some(value))
     }
 
+    /// Drops every entry and forgets the pool they came from.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.active_pool = None;
+    }
+
     /// Inserts `value` for `id`, evicting all prior entries if `id.pool_id` changed, and returns a reference to it.
     pub(crate) fn insert(&mut self, id: SurfaceId, value: T) -> &T {
         if self.active_pool != Some(id.pool_id) {
@@ -634,6 +640,22 @@ mod tests {
         );
         assert_eq!(match_render_node(&nodes, 226, 130), None);
         assert_eq!(match_render_node(&nodes, 227, 129), None);
+    }
+
+    #[test]
+    fn a_cleared_import_cache_holds_nothing_and_no_pool() {
+        let mut cache = ImportCache::<u32>::default();
+        let a = SurfaceId {
+            pool_id: 1,
+            handle: 10,
+        };
+        cache.insert(a, 100);
+        cache.clear();
+        assert_eq!(cache.get(a), None);
+        assert_eq!((cache.len(), cache.active_pool()), (0, None));
+        // The same pool is taken up again.
+        assert_eq!(*cache.insert(a, 101), 101);
+        assert_eq!((cache.len(), cache.active_pool()), (1, Some(1)));
     }
 
     #[test]

@@ -59,6 +59,8 @@ pub fn open_device() -> Result<SharedGpu, RenderError> {
 }
 
 pub(crate) use linux_shim::GpuImportCache;
+#[cfg(test)]
+pub(crate) use linux_shim::cache_stand_in;
 
 #[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and convert work to the shim
 pub(crate) fn draw_gpu_surface(

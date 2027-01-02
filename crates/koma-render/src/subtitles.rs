@@ -193,6 +193,12 @@ impl SubtitleLayer {
         Ok(())
     }
 
+    /// Shows none, and drops a staged image that waits.
+    pub(crate) fn forget(&mut self) {
+        self.pending = None;
+        self.shown = None;
+    }
+
     /// Takes a staged image for the next draw to copy; see [`crate::Renderer::set_subtitles_staged`].
     pub(crate) fn set_staged(&mut self, device: &wgpu::Device, slot: SubtitleSlot) {
         self.canvas_of(device, slot.canvas);

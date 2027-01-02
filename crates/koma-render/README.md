@@ -65,6 +65,10 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Renderer::new(device)` builds the planar and semi-planar convert compute pipelines, the ambient sum, scale, output,
     glass and subtitle pipelines, the 48 × 24 `Rgba16Float` ambient copy, the 4 KiB histogram and its ring of three
     mappable readback buffers once per device.
+  - `Renderer::forget_film()` lets go of the film shown: the uploaded picture, every imported hardware surface and the
+    subtitles, shown or waiting; the next `draw` clears to black. Call it before the decoder of the film frees its frame
+    pool. Pipelines, buffers, plane textures and the peak tracker stay; a film's first picture resets the tracker
+    through `FrameTiming::discontinuity`.
   - `Renderer::upload(device, queue, frame)` validates and uploads planar YUV directly; on failure it forgets the last frame so
     `draw` clears to opaque black.
   - `Renderer::upload_semi_planar(device, queue, frame)` validates and uploads a semi-planar `NV12`/`P010` frame with

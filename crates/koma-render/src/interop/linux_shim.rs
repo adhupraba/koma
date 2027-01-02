@@ -114,6 +114,22 @@ pub(crate) type GpuImportCache = ImportCache<linux::ImportedSurface>;
 #[cfg(not(target_os = "linux"))]
 pub(crate) type GpuImportCache = ImportCache<()>;
 
+/// Puts an entry that no driver made into `cache`, for the tests of what a renderer lets go of.
+#[cfg(test)]
+pub(crate) fn cache_stand_in(
+    cache: &mut GpuImportCache,
+    device: &wgpu::Device,
+    id: koma_core::hw::SurfaceId,
+) {
+    #[cfg(target_os = "linux")]
+    cache.insert(id, linux::ImportedSurface::stand_in(device));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = device;
+        cache.insert(id, ());
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and convert work on
 pub(crate) fn draw_gpu_surface(
     renderer: &mut Renderer,
@@ -1127,6 +1143,38 @@ mod linux {
     }
 
     impl ImportedSurface {
+        /// A surface of no driver: an ordinary texture and a bind group with nothing in it.
+        #[cfg(test)]
+        pub(crate) fn stand_in(device: &wgpu::Device) -> Self {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("koma stand-in surface"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("koma stand-in surface"),
+                entries: &[],
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("koma stand-in surface"),
+                layout: &layout,
+                entries: &[],
+            });
+            Self::Vulkan {
+                _texture: texture,
+                bind_group,
+            }
+        }
+
         pub(crate) fn bind_group(&self) -> &wgpu::BindGroup {
             match self {
                 Self::Vulkan { bind_group, .. } | Self::DmaBuf { bind_group, .. } => bind_group,
