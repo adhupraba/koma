@@ -1,11 +1,26 @@
 //! Describes a decoded [`VideoFrame`] as a [`SourceFrame`] or [`GpuFrame`], and a [`SubtitleCanvas`] as a
-//! [`SubtitleImage`], for [`koma_render`].
+//! [`SubtitleImage`], for [`koma_render`], and tells when a picture drawn now is on the screen.
+
+use std::time::{Duration, Instant};
 
 use koma_ffmpeg::VideoFrame;
 use koma_render::SubtitleImage;
 use koma_render::frame::{GpuFrame, Plane, SourceFrame};
 use koma_render::layout::Rect;
 use koma_subs::SubtitleCanvas;
+
+/// The refresh rate taken for a monitor that does not tell its own, in millihertz.
+const DEFAULT_REFRESH_MHZ: u32 = 60_000;
+
+/// When a picture that is drawn at `now` is expected on the screen: one refresh period of the monitor later, and of
+/// 60 Hz when `refresh_millihertz` is `None` or zero. It is the moment to ask [`crate::Player::frame_at`] for.
+#[must_use]
+pub fn display_time(now: Instant, refresh_millihertz: Option<u32>) -> Instant {
+    let millihertz = refresh_millihertz
+        .filter(|&rate| rate > 0)
+        .unwrap_or(DEFAULT_REFRESH_MHZ);
+    now + Duration::from_nanos(1_000_000_000_000 / u64::from(millihertz))
+}
 
 /// Borrows `frame`'s zero-copy hardware surface and colour/HDR metadata as a [`GpuFrame`], or returns
 /// `None` when `frame` is a software picture or empty.
@@ -100,6 +115,15 @@ mod tests {
                 return (frame, sar);
             }
         }
+    }
+
+    #[test]
+    fn display_time_adds_one_refresh_period_or_sixty_hz_default() {
+        let now = Instant::now();
+        let later = |refresh| display_time(now, refresh).duration_since(now);
+        assert_eq!(later(Some(165_000)), Duration::from_nanos(6_060_606));
+        assert_eq!(later(None), Duration::from_nanos(16_666_666));
+        assert_eq!(later(Some(0)), Duration::from_nanos(16_666_666));
     }
 
     #[test]

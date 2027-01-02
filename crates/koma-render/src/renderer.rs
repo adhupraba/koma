@@ -197,10 +197,6 @@ pub struct Renderer {
     semi_planar: Option<SemiPlanarTextures>,
     pub(crate) converted: Option<ConvertedTexture>,
     target: Option<TargetTextures>,
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code) // GPU surface import cache is read only by Linux Vulkan/DMA-BUF interop in step 5b
-    )]
     pub(crate) gpu_cache: GpuImportCache,
 }
 
@@ -366,6 +362,16 @@ impl Renderer {
             target: None,
             gpu_cache: GpuImportCache::new(),
         }
+    }
+
+    /// Lets go of the film: the picture that was uploaded, every imported hardware surface and the subtitles, shown or
+    /// waiting. The next [`Renderer::draw`] clears to black. Call it before the decoder of the film frees its frame pool.
+    ///
+    /// The pipelines, the buffers and the textures that hold uploaded planes stay for the next film.
+    pub fn forget_film(&mut self) {
+        self.active = None;
+        self.gpu_cache.clear();
+        self.subtitles.forget();
     }
 
     /// Validates and uploads `frame`'s planes and colour parameters onto the GPU.
@@ -1596,6 +1602,8 @@ mod tests {
         reference_at_peak, reference_convert_pixel, reference_linear, render_linear_on, render_on,
         render_semi_planar_on, renderer, rgb_to_yuv_codes,
     };
+    use crate::{SubtitleStaging, interop::cache_stand_in, layout::Rect};
+    use koma_core::hw::SurfaceId;
 
     const LINEAR_TOL: f64 = 1.0 / 1023.0;
 
@@ -2949,6 +2957,88 @@ mod tests {
         let (device, queue) = device();
         draw_into(renderer, device, queue, target, output).unwrap();
         read_rgba8(device, queue, target)
+    }
+
+    /// Subtitles that cover the whole of a 64 x 8 picture in white.
+    fn white_subtitles(pixels: &[u8]) -> SubtitleImage<'_> {
+        SubtitleImage {
+            pixels,
+            width: 64,
+            height: 8,
+            content: Some(Rect {
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 8,
+            }),
+        }
+    }
+
+    #[test]
+    fn forgetting_a_film_draws_black_and_empties_the_cache() {
+        let (device, queue) = device();
+        let mut renderer = renderer();
+        let frame = make_pq_ramp();
+        let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
+        let target = make_rgba8_target(device, 64, 8);
+        renderer.upload(device, queue, &frame.as_source()).unwrap();
+        let pixels = vec![255; 64 * 8 * 4];
+        let subtitles = white_subtitles(&pixels);
+        renderer
+            .set_subtitles(device, queue, Some(&subtitles))
+            .unwrap();
+        // Some that still wait for their copy, too.
+        let slot = SubtitleStaging::new(device.clone())
+            .write(&subtitles)
+            .unwrap();
+        renderer.set_subtitles_staged(device, slot);
+        let surface = SurfaceId {
+            pool_id: 7,
+            handle: 1,
+        };
+        cache_stand_in(&mut renderer.gpu_cache, device, surface);
+
+        renderer.forget_film();
+
+        assert!(renderer.gpu_cache.get(surface).is_none());
+        assert_eq!(
+            (renderer.gpu_cache.len(), renderer.gpu_cache.active_pool()),
+            (0, None)
+        );
+        assert!(!renderer.has_subtitles() && !renderer.subtitles.has_pending());
+        let black = draw_and_read(&mut renderer, &target, output);
+        assert!(black.iter().all(|&pixel| pixel == [0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn a_film_after_forgetting_draws_as_before() {
+        let (device, queue) = device();
+        let mut renderer = renderer();
+        let frame = make_pq_ramp();
+        let source = frame.as_source();
+        let size = (64, 8);
+        // The static peak: the tracked one of the draw before is reset by a film's first picture, not by forgetting.
+        let output = Output {
+            dynamic_peak: false,
+            ..Output::new(Scaler::Bilinear, Encoding::Srgb8)
+        };
+        let target = make_rgba8_target(device, size.0, size.1);
+        let pixels = vec![255; 64 * 8 * 4];
+        renderer.upload(device, queue, &source).unwrap();
+        renderer
+            .set_subtitles(device, queue, Some(&white_subtitles(&pixels)))
+            .unwrap();
+        draw_and_read(&mut renderer, &target, output);
+
+        renderer.forget_film();
+        renderer.upload(device, queue, &source).unwrap();
+
+        // The picture again, and nothing of the subtitles of the film before.
+        assert_image_near(
+            &draw_and_read(&mut renderer, &target, output),
+            &reference(&source, size, output),
+            "after forgetting",
+        );
     }
 
     #[test]

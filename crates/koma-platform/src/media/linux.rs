@@ -40,6 +40,8 @@ const IFACE_ROOT: &str = "org.mpris.MediaPlayer2";
 const IFACE_PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const IFACE_PROPS: &str = "org.freedesktop.DBus.Properties";
 const TRACK_ID: &str = "/io/github/adhupraba/koma/track";
+/// What can be done only while a film is open.
+const FILM_FLAGS: [&str; 3] = ["CanPlay", "CanPause", "CanSeek"];
 const DBUS_SERVICE: &str = "org.freedesktop.DBus";
 const DBUS_PATH: &str = "/org/freedesktop/DBus";
 const DBUS_NAME_FLAG_DO_NOT_QUEUE: u32 = 4;
@@ -243,12 +245,18 @@ async fn drain_updates(
     for update in updates {
         match update {
             Update::Playback(status) => {
+                let had_film = state.has_film();
                 state.status = status;
                 let mut changed = HashMap::new();
                 changed.insert(
                     "PlaybackStatus",
                     Value::from(playback_status_str(state.status)),
                 );
+                if state.has_film() != had_film {
+                    for flag in FILM_FLAGS {
+                        changed.insert(flag, Value::from(state.has_film()));
+                    }
+                }
                 emit_changed(connection, IFACE_PLAYER, changed).await;
             }
             Update::Metadata(metadata) => {
@@ -276,6 +284,11 @@ fn track_path(raw: &str) -> Option<ObjectPath<'_>> {
 }
 
 impl ServiceState {
+    /// Whether there is something to steer: desktops show an entry for a player that can play.
+    fn has_film(&self) -> bool {
+        self.status != PlaybackStatus::Stopped
+    }
+
     fn metadata_map<'a>(&'a self, track_id: &'a str) -> HashMap<&'static str, Value<'a>> {
         let mut map = HashMap::new();
         if let Some(path) = track_path(track_id) {
@@ -322,16 +335,13 @@ impl ServiceState {
                 map.insert("Rate", Value::from(1.0_f64));
                 map.insert("MinimumRate", Value::from(1.0_f64));
                 map.insert("MaximumRate", Value::from(1.0_f64));
-                for flag in [
-                    "CanGoNext",
-                    "CanGoPrevious",
-                    "CanPlay",
-                    "CanPause",
-                    "CanSeek",
-                    "CanControl",
-                ] {
-                    map.insert(flag, Value::from(true));
+                for flag in FILM_FLAGS {
+                    map.insert(flag, Value::from(self.has_film()));
                 }
+                // Next and previous do nothing until Koma has a queue.
+                map.insert("CanGoNext", Value::from(false));
+                map.insert("CanGoPrevious", Value::from(false));
+                map.insert("CanControl", Value::from(true));
                 Some(map)
             }
             _ => None,
@@ -551,6 +561,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     use std::env;
     use std::process::Command;
     use std::sync::mpsc::channel;
@@ -887,6 +898,99 @@ mod tests {
         );
         call!(IFACE_PLAYER, "Unknown", ());
         assert_eq!(wait_reply(incoming).header().message_type(), Type::Error);
+    }
+
+    /// What a `PropertiesChanged` of the player tells, in the order of the names.
+    fn changed_of(sig: &Message) -> BTreeMap<String, OwnedValue> {
+        assert_eq!(sig.header().member().unwrap().as_str(), "PropertiesChanged");
+        let (iface, changed, _): (String, BTreeMap<String, OwnedValue>, Vec<String>) =
+            sig.body().deserialize().unwrap();
+        assert_eq!(iface, IFACE_PLAYER);
+        changed
+    }
+
+    fn flag_of(properties: &BTreeMap<String, OwnedValue>, name: &str) -> bool {
+        properties
+            .get(name)
+            .unwrap()
+            .downcast_ref::<bool>()
+            .unwrap()
+    }
+
+    fn player_properties(
+        bus: &mut FakeBus,
+        incoming: &mpsc::Receiver<Message>,
+    ) -> BTreeMap<String, OwnedValue> {
+        let call = Message::method_call(MPRIS_OBJECT_PATH, "GetAll")
+            .unwrap()
+            .interface(IFACE_PROPS)
+            .unwrap()
+            .build(&IFACE_PLAYER)
+            .unwrap();
+        bus.send_msg(&call);
+        wait_reply(incoming).body().deserialize().unwrap()
+    }
+
+    fn started() -> (FakeBus, mpsc::Receiver<Message>, LinuxBackend) {
+        let (client, server) = UnixStream::pair().unwrap();
+        let (bus, incoming) = FakeBus::start(server, NameReply::Code(DBUS_REPLY_PRIMARY_OWNER));
+        let handler: CommandHandler = Arc::new(ignore_command);
+        let backend =
+            start_linux_with_bus(Ok(Builder::async_io_unix_stream(client)), handler, DEADLINE)
+                .unwrap();
+        (bus, incoming, backend)
+    }
+
+    #[test]
+    fn nothing_can_be_played_while_stopped() {
+        let (mut bus, incoming, mut backend) = started();
+        // Status before each reading, and whether there is something to steer then.
+        for (status, film) in [
+            (None, false),
+            (Some(PlaybackStatus::Playing), true),
+            (Some(PlaybackStatus::Paused), true),
+            (Some(PlaybackStatus::Stopped), false),
+        ] {
+            if let Some(status) = status {
+                backend.set_playback(status).unwrap();
+                changed_of(&wait_reply(&incoming));
+            }
+            let player = player_properties(&mut bus, &incoming);
+            for (name, expected) in [
+                ("CanPlay", film),
+                ("CanPause", film),
+                ("CanSeek", film),
+                ("CanGoNext", false),
+                ("CanGoPrevious", false),
+                ("CanControl", true),
+            ] {
+                assert_eq!(flag_of(&player, name), expected, "{name} at {status:?}");
+            }
+        }
+        drop(backend);
+        bus.close();
+    }
+
+    #[test]
+    fn the_flags_are_told_with_the_status() {
+        let (bus, incoming, mut backend) = started();
+        let with_flags = ["CanPause", "CanPlay", "CanSeek", "PlaybackStatus"];
+        let alone = ["PlaybackStatus"];
+        for (status, names, film) in [
+            (PlaybackStatus::Playing, &with_flags[..], true),
+            (PlaybackStatus::Paused, &alone[..], true),
+            (PlaybackStatus::Stopped, &with_flags[..], false),
+            (PlaybackStatus::Paused, &with_flags[..], true),
+        ] {
+            backend.set_playback(status).unwrap();
+            let changed = changed_of(&wait_reply(&incoming));
+            assert!(changed.keys().eq(names.iter()), "{status:?}: {changed:?}");
+            for name in names.iter().filter(|name| name.starts_with("Can")) {
+                assert_eq!(flag_of(&changed, name), film, "{name} at {status:?}");
+            }
+        }
+        drop(backend);
+        bus.close();
     }
 
     fn assert_props_changed(sig: &Message, expected_key: &str) {

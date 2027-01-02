@@ -17,7 +17,7 @@
 | 10a | `feat/playback-step11-10` (holds this plan) | the player screen, not wired | 95 (at most 25 in `koma-ui`) |
 | 10b | `feat/playback-step11-10b` | preparing a film: store, fingerprint, subtitles, `koma-open` | 95 (75 in `koma-app`) |
 | 10c | `feat/playback-step11-10c` | the playback session, media keys, sleep | 95 (all in `koma-app`) |
-| 10d | `feat/playback-step11-10d` | video in the window, entry points, `koma-viewer` removed | 75 (5 in `koma-render`, 5 in `koma-player`) |
+| 10d | six branches, [below](#pull-request-10d-video-in-the-window) | video in the window, entry points, `koma-viewer` removed | 20, 42, 30, 36, 9 and 3 |
 
 **10b came in two (2027-01-02):** the whole of Tasks 5 to 8 counted 124 mutants, 110 of them in `koma-app`, and a Windows shard of it was likely to need more than 900 s (an estimate from the times of earlier pull requests). 10b-1 (`feat/prepare-step11-10b1`) holds Tasks 5 and 6, 10b-2 (`feat/prepare-step11-10b`) Tasks 7 and 8. In Task 8 the file is read again after `fingerprint_now`: a renamed or moved file takes its old row, and with it another id.
 
@@ -419,6 +419,33 @@ The real port is `SystemPort` in `crates/koma-app/src/media_port.rs`, which only
 ---
 
 # Pull request 10d: video in the window
+
+**10d comes in six (pre-flight of 2027-01-02, against `main` `7cfb206`).** One after another, each from `main`. Where this part and Tasks 12 to 17 below differ, this part holds; each pull request writes its changes here. The stop rule stays 45 mutants.
+
+| PR | Branch | Content | Mutants, expected |
+|---|---|---|---|
+| 10d-1 | `feat/video-step11-10d1` | below the app: `Renderer::forget_film`, `display_time`, media flags that follow the status, the top of the player moves the window | 20 |
+| 10d-2 | `feat/video-step11-10d2` | `VideoView` and `draw_surface`, both in `koma-player` | 42 |
+| 10d-3 | `feat/video-step11-10d3` | parts of the app, not wired: `FilmPlayer`, the inhibition that is kept, the renderer made on `koma-open`, one waiting position for each film | 30 |
+| 10d-4 | `feat/video-step11-10d4` | the wiring: a video row plays in the window, media keys, the end of the program | 36 |
+| 10d-5 | `feat/video-step11-10d5` | `koma FILE` and the file of a second launch; the runs and measurements | 9 |
+| 10d-6 | `refactor/remove-viewer-step11-10d6` | `koma-viewer` removed, last and alone, after the comparison with it | 3 |
+
+**Rulings for all six:**
+- **`VideoView` goes into `koma-player`** (`src/view.rs`), not `koma-app`: it needs the player, the renderer and wgpu, and nothing of Slint. So `draw_surface` stays `pub(crate)`, and the feature `fakes`, `Player::fake_surface`, `koma-app/src/video.rs` and its test of Tasks 12 and 13 are not needed.
+- **What a later pull request calls** is `pub` and documented in a library crate. `media_port.rs` comes with its caller (10d-4).
+- **Excluded files** (`window.rs`, `gpu.rs`, `media_port.rs`) hold no decision.
+- **A frame can be drawn at any time**, so the video hook borrows neither the interface's state nor anything held across a call into Slint.
+- **The renderer lets go of a film before FFmpeg does:** `Playback::unload` gives `ForgetFilm` before `Player(Stop)` (10d-3), and `ReplacePlayer` calls `VideoView::forget_film` first. Forgetting never blanks the screen: the last picture slides out.
+- **An old picture never shows in a new film:** `VideoView` draws nothing without a film, and after `film(..)` nothing until a picture with `discontinuity`.
+- **Media seeks** are not folded in the port: `StoreInbox::change` lets a position take the place of the last waiting change when that is a position with the same key (10d-3).
+- **`PlayerBridge.moved`** calls `Playback::wake` (10d-4).
+
+**Changed in 10d-1 (built):**
+- Task 12 is split: `Renderer::forget_film` is here, `draw_surface` comes with 10d-2. Tests: `forgetting_a_film_draws_black_and_empties_the_cache`, `a_film_after_forgetting_draws_as_before`.
+- `koma_player::display_time` moved from the viewer, which keeps its own copy until 10d-6.
+- `koma-platform`: `CanPlay`, `CanPause` and `CanSeek` are true only while the status is not `Stopped` and are told with the status that changes them; `CanGoNext` and `CanGoPrevious` are false until pull request 18.
+- The top 68 px of the player act as the title bar (UI spec 2.9): drag, double click, off in full screen, a click does nothing. The back button lies on that strip and, while hidden, leaves the pointer to it (`Control.takes-pointer`). Dragging cannot be tested headlessly: 10d-4 checks it in the window.
 
 ### Task 12: Forget a film, draw and hold a surface
 

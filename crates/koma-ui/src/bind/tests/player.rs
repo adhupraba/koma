@@ -82,7 +82,12 @@ fn the_player_covers_the_page_and_its_bar() {
     screen.show(&view());
     assert_eq!(stage.focus(), (PLAYER.0, PLAY_NODE.to_owned()));
     stage.click_at(tab.0, tab.1);
-    assert_eq!(stage.events(), [TOGGLE], "the tab below is not reached");
+    let page = ui::PageBridge::get(&stage.window);
+    assert_eq!(
+        page.get_tab(),
+        ui::TabName::Home,
+        "the tab below is not reached"
+    );
     assert!(stage.exists("TIDE") && stage.exists("2024, Drama"));
 }
 
@@ -128,9 +133,10 @@ fn hidden_controls_hide_the_window_buttons_too() {
         ..view()
     });
     assert!(window.get_buttons_hidden());
+    // Both lie on the strip, where a click does nothing.
     for (x, y) in [close, back] {
         stage.click_at(x, y);
-        assert_eq!(stage.events(), [TOGGLE], "hidden controls take no click");
+        assert_eq!(stage.events(), [], "hidden controls take no click");
         stage.pass(1000);
     }
 
@@ -179,6 +185,114 @@ fn a_click_on_the_picture_toggles() {
 }
 
 #[test]
+fn a_click_on_the_strip_does_not_pause() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    for controls in [true, false] {
+        screen.show(&PlayerView { controls, ..view() });
+        // Over the title too, and down to the last row of the strip.
+        for (x, y) in [(300.0, 1.0), (140.0, 46.0), (300.0, 67.0)] {
+            stage.click_at(x, y);
+            assert_eq!(stage.events(), [], "controls {controls}, at {x}, {y}");
+            stage.pass(1000);
+        }
+        // The other buttons of the pointer do what they do on the picture.
+        stage.click_with(PointerEventButton::Back, 300.0, 30.0);
+        assert_eq!(stage.events(), [Event::ClosePlayer], "controls {controls}");
+    }
+}
+
+#[test]
+fn a_click_below_the_strip_pauses() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    for controls in [true, false] {
+        screen.show(&PlayerView { controls, ..view() });
+        stage.click_at(300.0, 69.0);
+        assert_eq!(stage.events(), [TOGGLE], "controls {controls}");
+        stage.pass(1000);
+    }
+}
+
+#[test]
+fn the_back_button_works_on_the_strip() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    let (x, y) = Stage::middle(&screen.back_button().unwrap());
+    assert!(y < 68.0, "it lies on the strip: {y}");
+    stage.click_at(x, y);
+    assert_eq!(stage.events(), [Event::ClosePlayer]);
+
+    // Hidden, it takes nothing: the strip is there.
+    screen.show(&PlayerView {
+        controls: false,
+        ..view()
+    });
+    stage.pass(1000);
+    stage.click_at(x, y);
+    assert_eq!(stage.events(), []);
+}
+
+// As on the top bar: the window move area takes the press once it has moved. The backend counts no window moves.
+#[test]
+fn a_drag_from_the_back_button_is_no_click() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    let (x, y) = Stage::middle(&screen.back_button().unwrap());
+    // Both ends lie on the button.
+    stage.drag(x, y - 12.0, 20.0);
+    assert_eq!(stage.events(), [], "it moves the window");
+    stage.pass(1000);
+    stage.drag(x, y, 4.0);
+    assert_eq!(stage.events(), [Event::ClosePlayer], "a shaky click counts");
+}
+
+#[test]
+fn a_double_click_on_the_strip_maximises_and_restores() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    let window = stage.window.window();
+    let double_click = || {
+        stage.pass(1000);
+        stage.click_at(300.0, 30.0);
+        stage.click_at(300.0, 30.0);
+        assert_eq!(stage.events(), [], "neither plays nor pauses");
+    };
+    for controls in [true, false] {
+        screen.show(&PlayerView { controls, ..view() });
+        double_click();
+        assert!(window.is_maximized(), "controls {controls}");
+        double_click();
+        assert!(!window.is_maximized(), "controls {controls}");
+    }
+    window.set_fullscreen(true);
+    stage.settle();
+    double_click();
+    assert!(!window.is_maximized(), "not in full screen");
+}
+
+#[test]
+fn the_clicks_that_opened_the_player_do_not_maximise() {
+    let screen = Screen::closed();
+    let stage = &screen.stage;
+    stage.bridge.set_reduced_motion(true);
+    // The tab lies where the strip will be.
+    let tab = Stage::middle(&stage.find("Films"));
+    assert!(tab.1 < 68.0);
+    stage.click_at(tab.0, tab.1);
+    stage.bridge.show_player(Some(&view()));
+    stage.settle();
+    // The rest of a triple click: Slint counts the last two as a double click on the strip.
+    stage.click_at(tab.0, tab.1);
+    stage.click_at(tab.0, tab.1);
+    assert!(!stage.window.window().is_maximized());
+    stage.pass(1000);
+    stage.click_at(tab.0, tab.1);
+    stage.click_at(tab.0, tab.1);
+    assert!(stage.window.window().is_maximized(), "the next ones count");
+}
+
+#[test]
 fn a_click_counts_after_a_click_opened_the_player() {
     let screen = Screen::closed();
     let stage = &screen.stage;
@@ -199,15 +313,15 @@ fn the_second_click_of_the_opening_double_click_does_not_toggle() {
     let stage = &screen.stage;
     // No slide, so that the picture is under the pointer at once.
     stage.bridge.set_reduced_motion(true);
-    let tab = Stage::middle(&stage.find("Films"));
-    stage.click_at(tab.0, tab.1);
-    stage.events();
+    // A control of the page below the strip was clicked: it opens the player.
+    let (x, y) = (300.0, 250.0);
+    ui::FocusBridge::get(&stage.window).invoke_click_begins(x, y, false);
     stage.bridge.show_player(Some(&view()));
     stage.settle();
-    stage.click_at(tab.0, tab.1);
+    stage.click_at(x, y);
     assert_eq!(stage.events(), [], "it is the rest of the double click");
     stage.pass(1000);
-    stage.click_at(tab.0, tab.1);
+    stage.click_at(x, y);
     assert_eq!(stage.events(), [TOGGLE], "the next click counts");
 }
 
@@ -351,6 +465,10 @@ fn a_moved_pointer_and_other_keys_wake_the_player() {
     stage.press(SlintKey::UpArrow);
     assert_eq!(screen.moved.get(), before + 1);
     assert_eq!(stage.events(), []);
+
+    let before = screen.moved.get();
+    stage.move_pointer(300.0, 30.0);
+    assert!(screen.moved.get() > before, "over the strip");
 
     // Hidden controls must not keep the pointer from waking them, over the picture or over where they were.
     let back = Stage::middle(&screen.back_button().unwrap());
