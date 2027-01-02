@@ -647,14 +647,32 @@ fn a_database_that_cannot_be_read_is_an_error() {
     assert_eq!(fixture.error(video(&fixture, item)), OpenError::Unreadable);
 }
 
+/// Without a key, so that no save writes over the position.
 #[test]
-fn a_position_that_cannot_be_read_is_zero() {
+fn a_position_that_cannot_be_read_leaves_no_key() {
     let fixture = Fixture::new();
-    let (_, _, key) = fixture.read_film("a.mp4", 1);
-    let position = fixture.save_position(&key);
-    assert_eq!(fixture.opening().position(Some(&key)), position);
-    fixture.drop_from(DbFile::User, "DROP TABLE user_state");
-    assert_eq!(fixture.opening().position(Some(&key)), MediaTime::ZERO);
+    let (item, _, _) = fixture.read_film("a.mp4", 1);
+    fixture.holds(&[("a.mp4", CLIP)]);
+    let wish = wish(PlayTarget::Video {
+        item,
+        path: fixture.path("a.mp4"),
+    });
+    thread::scope(|scope| {
+        let answered = scope.spawn(|| fixture.opening().answer(&wish));
+        let work = fixture.workers.store().next(Instant::now() + LIMIT);
+        let Work::Change(Change::Play { item, answer }) = work else {
+            panic!("nothing was noted as playing");
+        };
+        // Only now: the card, which needs the same table, is read already.
+        fixture.drop_from(DbFile::User, "DROP TABLE user_state");
+        answer
+            .send(fixture.databases.set_playing(item).unwrap())
+            .ok();
+        answered.join().unwrap();
+    });
+    let shown = fixture.workers.outbox.take().opened.unwrap().unwrap();
+    assert_eq!((shown.item, shown.key.as_ref()), (Some(item), None));
+    assert_eq!(shown.position, MediaTime::ZERO);
 }
 
 #[test]

@@ -163,7 +163,14 @@ impl Opening {
         });
         // No answer comes when the store has ended or could not read: then the film plays without a key.
         film.key = key.recv().ok().flatten();
-        film.position = self.position(film.key.as_ref());
+        match self.position(film.key.as_ref()) {
+            Ok(position) => film.position = position,
+            Err(error) => {
+                tracing::warn!(%error, "cannot read the position");
+                // A save would write over it.
+                film.key = None;
+            }
+        }
         Ok(film)
     }
 
@@ -295,17 +302,12 @@ impl Opening {
         })
     }
 
-    fn position(&self, key: Option<&ItemKey>) -> MediaTime {
-        let Some(key) = key else {
-            return MediaTime::ZERO;
-        };
-        match self.databases.user().item_state(key) {
-            Ok(state) => state.position,
-            Err(error) => {
-                tracing::warn!(%error, "cannot read the position");
-                MediaTime::ZERO
-            }
-        }
+    /// Where playing goes on: the start without a key or without a saved position.
+    fn position(&self, key: Option<&ItemKey>) -> Result<MediaTime, DbError> {
+        key.map_or(Ok(MediaTime::ZERO), |key| {
+            let state = self.databases.user().item_state(key);
+            state.map(|state| state.position)
+        })
     }
 }
 

@@ -209,8 +209,9 @@ program trigger the interrupt of the one before, which then gets no answer. The 
 - A file that Koma was asked to open plays like its row when a source holds it and the library knows it. Else its
   folder is its source (`SourceId(-1)`), and it has no key.
 - Subtitle files beside a film of one file are added, from its folder and its `Subs` folder.
-- Then the item is noted as playing through `koma-store`, which gives its key, and the saved position is read. A wish
-  that ends after that notes that nothing plays again.
+- Then the item is noted as playing through `koma-store`, which gives its key, and the saved position is read. When
+  that cannot be read, the film has no key, so that no save writes over the position. A wish that ends after the note
+  notes that nothing plays again.
 
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is met in four places: the check of both files after the first frame, and any call of `koma-store`, `koma-scan` or
