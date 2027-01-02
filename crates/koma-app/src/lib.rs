@@ -8,6 +8,7 @@ pub mod artwork;
 pub mod cli;
 pub mod crash;
 pub mod damage;
+pub mod film;
 pub mod identity;
 pub mod job_thread;
 pub mod lifecycle;
