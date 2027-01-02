@@ -177,21 +177,22 @@ component PlayerContent inherits Rectangle {
         TitleStrip {
             y: 0px;
             width: 100%;
-        }
-        // Above the strip, and so by itself.
-        back-button := RoundButton {
-            x: root.start;
-            y: Space.player-top + (root.top-row - self.height) / 2;
-            opacity: shown.opacity;
-            kind: RoundKind.bar;
-            scope: PlayerBridge.scope;
-            node: "player/back";
-            label: Strings.back;
-            icon: Icons.caret-left;
-            enabled: PlayerBridge.open;
-            takes-pointer: PlayerBridge.controls;
-            clicked => {
-                PlayerBridge.back();
+
+            // In the strip, as on the top bar: a drag from it moves the window.
+            back-button := RoundButton {
+                x: root.start;
+                y: Space.player-top + (root.top-row - self.height) / 2;
+                opacity: shown.opacity;
+                kind: RoundKind.bar;
+                scope: PlayerBridge.scope;
+                node: "player/back";
+                label: Strings.back;
+                icon: Icons.caret-left;
+                enabled: PlayerBridge.open;
+                takes-pointer: PlayerBridge.controls;
+                clicked => {
+                    PlayerBridge.back();
+                }
             }
         }
     }

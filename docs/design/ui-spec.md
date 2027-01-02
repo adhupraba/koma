@@ -295,7 +295,8 @@ grouped rows (title, one-line explanation, control on the right).
 - **Title bar:** the top 68 px of the player (the height of the top bar) move the window as the top bar does, also
   while the controls are hidden: dragging moves it and a double click maximises or restores it; in full screen neither
   does anything. A single click there does nothing, so that a double click never also plays and pauses. The back button
-  and the window buttons lie on it and work as elsewhere, and the pointer over it wakes the controls.
+  lies on it as on the top bar: a click goes back, and a drag that begins on it moves the window and is no click. The
+  window buttons work as elsewhere, and the pointer over any of them wakes the controls.
 - **Bottom:** scrub bar (2 px rail, 4 px while hovered or dragged; buffered part lighter; played part brass; ivory
   knob) with **chapter bulbs** that light once passed; elapsed time and "−remaining" below. Controls row:
   volume (icon; slider opens on hover or focus) at the left; back 10 s, previous chapter, **play/pause** (64 px

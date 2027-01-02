@@ -43,8 +43,8 @@ Slint:
   is drawn in it, because no key reaches a window whose focused element is invisible. Its top `Size.topbar-height` is a
   title bar (`WindowMoveArea`): dragging moves the window, a double click maximises or restores it, neither in full
   screen, and a click does nothing. There is one strip for shown and hidden controls, because a drag wakes the controls
-  and must not lose the area that it began on; the back button lies above it and, while hidden, leaves the pointer to it
-  (`Control.takes-pointer`). The move itself is not tested headlessly (below).
+  and must not lose the area that it began on; the back button lies in it, so that a drag from it moves the window, and, while
+  hidden, leaves the pointer to it (`Control.takes-pointer`). The move itself is not tested headlessly (below).
 - `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `PressArea` for
   what only keeps presses from what is below it, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,

@@ -233,6 +233,20 @@ fn the_back_button_works_on_the_strip() {
     assert_eq!(stage.events(), []);
 }
 
+// As on the top bar: the window move area takes the press once it has moved. The backend counts no window moves.
+#[test]
+fn a_drag_from_the_back_button_is_no_click() {
+    let screen = Screen::open();
+    let stage = &screen.stage;
+    let (x, y) = Stage::middle(&screen.back_button().unwrap());
+    // Both ends lie on the button.
+    stage.drag(x, y - 12.0, 20.0);
+    assert_eq!(stage.events(), [], "it moves the window");
+    stage.pass(1000);
+    stage.drag(x, y, 4.0);
+    assert_eq!(stage.events(), [Event::ClosePlayer], "a shaky click counts");
+}
+
 #[test]
 fn a_double_click_on_the_strip_maximises_and_restores() {
     let screen = Screen::open();
