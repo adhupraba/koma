@@ -1,0 +1,324 @@
+//! The playback session (step 11 design 4.4): a pure state machine. What the viewer, `koma-open` and the player report
+//! goes in, and what has to be done comes out as actions. Time is passed in.
+#![forbid(unsafe_code)]
+
+use std::borrow::Cow;
+use std::mem;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use koma_core::{Command, PlaybackError, PlayerEvent, PlayerState, SourceId};
+use koma_ui::player::{PlayerPage, PlayerView, title_lines};
+use koma_ui::strings::Strings;
+
+use crate::film::{OpenError, OpenedFilm, PlayTarget};
+use crate::open_thread::file_name;
+use crate::source_root::SourceRoot;
+use crate::store_thread::Change;
+
+/// The key of the toast for a video that cannot be opened or played.
+const CANNOT_PLAY: &str = "toast-cannot-play";
+
+/// What the owner of the session has to do, in the order given.
+pub enum PlaybackAction {
+    /// Ask `koma-open` for a film, with the number of the wish.
+    OpenFilm(u64, PlayTarget),
+    /// No film is wanted from `koma-open` any more.
+    CancelOpen,
+    /// Make the player if there is none, and give the opener these sources.
+    Sources(Vec<(SourceId, Arc<dyn SourceRoot>)>),
+    /// Send the player this command.
+    Player(Command),
+    /// The player takes no more commands: drop it and what it still reports.
+    ReplacePlayer,
+    /// The pictures that follow are those of a film like this.
+    Film {
+        /// The coded size of its first picture, zero without one.
+        size: (u32, u32),
+        /// The shape of one pixel, `(0, 1)` when the file does not say.
+        sample_aspect: (u32, u32),
+    },
+    /// Let go of the pictures of the film.
+    ForgetFilm,
+    /// Send a change to `koma-store`.
+    Change(Change),
+    /// Open the player screen over the page.
+    ShowPlayer,
+    /// Close the player screen. It keeps its look while it slides out.
+    HidePlayer,
+    /// What [`Playback::view`] gives has changed.
+    Render,
+    /// Draw a video picture.
+    Redraw,
+    /// Show the text with this key in a toast.
+    Toast(&'static str),
+}
+
+/// Where the session is with its film.
+enum Stage {
+    Closed,
+    /// `koma-open` prepares the film.
+    Opening(PlayerPage),
+    /// The player has the film.
+    Open(PlayerPage),
+    /// The screen slides out until this time.
+    Closing {
+        until: Duration,
+    },
+}
+
+/// The film on the screen, from the wish for it until the screen has slid out. Each call gives what has to be done.
+pub struct Playback {
+    /// How long the screen takes to leave.
+    slide: Duration,
+    stage: Stage,
+    /// Of the last wish for a film. Only its answer counts.
+    number: u64,
+    /// The player was given a film and not told to stop since.
+    loaded: bool,
+    /// The `Stop`s that the player has not answered yet. Until it has, its reports tell of a film before.
+    stops: u32,
+    /// What the screen shows, as far as the owner was told.
+    shown: Option<PlayerView>,
+}
+
+impl Playback {
+    /// A session without a film. `slide` is how long the screen takes to leave.
+    #[must_use]
+    pub fn new(slide: Duration) -> Self {
+        Self {
+            slide,
+            stage: Stage::Closed,
+            number: 0,
+            loaded: false,
+            stops: 0,
+            shown: None,
+        }
+    }
+
+    /// Ends the film before, shows the player at once and asks for this one.
+    pub fn play(
+        &mut self,
+        target: PlayTarget,
+        strings: &Strings,
+        now: Duration,
+    ) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| {
+            it.unload(out);
+            end_wish(out);
+            it.number += 1;
+            let (title, line) = title_lines(None, &name(&target), "", strings);
+            let mut page = PlayerPage::new(title, line, now);
+            page.state(PlayerState::Opening, now);
+            it.stage = Stage::Opening(page);
+            // Told again also when the new screen looks like the old one.
+            it.shown = None;
+            out.push(PlaybackAction::ShowPlayer);
+            out.push(PlaybackAction::OpenFilm(it.number, target));
+        })
+    }
+
+    /// An answer of `koma-open`. One to an earlier wish, or to one that was closed, does nothing: what `koma-open` noted
+    /// for it was taken back when that wish ended.
+    pub fn opened(
+        &mut self,
+        answer: Result<Box<OpenedFilm>, (u64, OpenError)>,
+        strings: &Strings,
+        now: Duration,
+    ) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| {
+            let number = answer
+                .as_ref()
+                .map_or_else(|(number, _)| *number, |film| film.number);
+            if number != it.number {
+                return;
+            }
+            match (mem::replace(&mut it.stage, Stage::Closed), answer) {
+                (Stage::Opening(page), Ok(film)) => it.open(*film, page, strings, now, out),
+                (Stage::Opening(_), Err(_)) => {
+                    it.leave(now, out);
+                    out.push(PlaybackAction::Toast(CANNOT_PLAY));
+                }
+                // The film was opened or closed meanwhile.
+                (stage, _) => it.stage = stage,
+            }
+        })
+    }
+
+    /// A report of the player.
+    pub fn on_player(&mut self, event: PlayerEvent, now: Duration) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| it.report(event, now, out))
+    }
+
+    /// The viewer leaves the player.
+    pub fn close(&mut self, now: Duration) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| {
+            if matches!(it.stage, Stage::Opening(_) | Stage::Open(_)) {
+                it.leave(now, out);
+            }
+        })
+    }
+
+    /// Time went by. `held` says that a menu or sheet is open.
+    pub fn tick(&mut self, held: bool, now: Duration) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| {
+            if let Stage::Opening(page) | Stage::Open(page) = &mut it.stage {
+                // Nothing skips yet, so no seek can be due.
+                page.tick(held, now);
+            }
+            it.finish_slide(now, out);
+        })
+    }
+
+    /// When [`tick`](Self::tick) has something to do next.
+    #[must_use]
+    pub fn next_wake(&self) -> Option<Duration> {
+        match &self.stage {
+            Stage::Closed => None,
+            Stage::Opening(page) | Stage::Open(page) => page.next_wake(),
+            Stage::Closing { until } => Some(*until),
+        }
+    }
+
+    /// What the player screen draws; `None` without a film. While the screen slides out it keeps its last look.
+    #[must_use]
+    pub fn view(&self, now: Duration) -> Option<PlayerView> {
+        match &self.stage {
+            Stage::Closed => None,
+            Stage::Opening(page) | Stage::Open(page) => Some(page.view(now)),
+            Stage::Closing { .. } => self.shown.clone(),
+        }
+    }
+
+    /// Runs one call and tells when the screen looks different after it.
+    fn step(
+        &mut self,
+        now: Duration,
+        act: impl FnOnce(&mut Self, &mut Vec<PlaybackAction>),
+    ) -> Vec<PlaybackAction> {
+        let mut out = Vec::new();
+        act(self, &mut out);
+        let view = self.view(now);
+        if view != self.shown {
+            self.shown = view;
+            out.push(PlaybackAction::Render);
+        }
+        out
+    }
+
+    /// Gives the film that was prepared to the player.
+    fn open(
+        &mut self,
+        film: OpenedFilm,
+        mut page: PlayerPage,
+        strings: &Strings,
+        now: Duration,
+        out: &mut Vec<PlaybackAction>,
+    ) {
+        let (title, line) = title_lines(
+            film.card.as_ref(),
+            &film.file_name,
+            &film.source_name,
+            strings,
+        );
+        page.set_texts(title, line);
+        out.push(PlaybackAction::Sources(film.sources));
+        out.push(PlaybackAction::Film {
+            size: film.film_size,
+            sample_aspect: film.sample_aspect,
+        });
+        out.push(PlaybackAction::Player(Command::Open {
+            playable: film.playable,
+            at: film.position,
+            paused: page.view(now).paused,
+        }));
+        self.loaded = true;
+        self.stage = Stage::Open(page);
+    }
+
+    fn report(&mut self, event: PlayerEvent, now: Duration, out: &mut Vec<PlaybackAction>) {
+        // A crash of the engine is never one of a film before: after it no answer to a `Stop` would come.
+        if event == PlayerEvent::State(PlayerState::Error(PlaybackError::Failed)) {
+            self.stops = 0;
+            self.loaded = false;
+            out.push(PlaybackAction::ReplacePlayer);
+            if matches!(self.stage, Stage::Open(_)) {
+                self.leave(now, out);
+                out.push(PlaybackAction::Toast(CANNOT_PLAY));
+            }
+            return;
+        }
+        if let Some(left) = self.stops.checked_sub(1) {
+            if event == PlayerEvent::State(PlayerState::Idle) {
+                self.stops = left;
+            }
+            return;
+        }
+        let Stage::Open(page) = &mut self.stage else {
+            return;
+        };
+        match event {
+            PlayerEvent::State(state) => {
+                out.push(PlaybackAction::Redraw);
+                match state {
+                    PlayerState::Ended => self.leave(now, out),
+                    PlayerState::Error(_) => {
+                        self.leave(now, out);
+                        out.push(PlaybackAction::Toast(CANNOT_PLAY));
+                    }
+                    _ => page.state(state, now),
+                }
+            }
+            PlayerEvent::Picture | PlayerEvent::Subtitles => out.push(PlaybackAction::Redraw),
+            _ => {}
+        }
+    }
+
+    /// Closes the screen. The film pauses at once and is let go when the screen has slid out.
+    fn leave(&mut self, now: Duration, out: &mut Vec<PlaybackAction>) {
+        if self.loaded {
+            out.push(PlaybackAction::Player(Command::Pause));
+        }
+        end_wish(out);
+        out.push(PlaybackAction::HidePlayer);
+        self.stage = Stage::Closing {
+            until: now + self.slide,
+        };
+        self.finish_slide(now, out);
+    }
+
+    fn finish_slide(&mut self, now: Duration, out: &mut Vec<PlaybackAction>) {
+        if matches!(self.stage, Stage::Closing { until } if now >= until) {
+            self.unload(out);
+            self.stage = Stage::Closed;
+        }
+    }
+
+    /// Lets go of the film that the player has.
+    fn unload(&mut self, out: &mut Vec<PlaybackAction>) {
+        if mem::take(&mut self.loaded) {
+            out.push(PlaybackAction::Player(Command::Stop));
+            self.stops += 1;
+        }
+        out.push(PlaybackAction::ForgetFilm);
+    }
+}
+
+/// Takes the last wish back. The order matters: either `koma-open` noted its film before the cancel, and the change
+/// that follows undoes it, or it sees the cancel and undoes it itself.
+fn end_wish(out: &mut Vec<PlaybackAction>) {
+    out.push(PlaybackAction::CancelOpen);
+    let (answer, _) = mpsc::channel();
+    out.push(PlaybackAction::Change(Change::Play { item: None, answer }));
+}
+
+/// The file name of what is to be played.
+fn name(target: &PlayTarget) -> Cow<'_, str> {
+    match target {
+        PlayTarget::Video { path, .. } => Cow::Borrowed(file_name(path)),
+        PlayTarget::File(file) => file.file_name().unwrap_or_default().to_string_lossy(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

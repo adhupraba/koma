@@ -1,0 +1,486 @@
+//! The actions of the session as short texts, because they hold a sender and sources.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use koma_core::{
+    Card, CardKind, Command, ItemId, ItemState, MediaTime, Playable, PlaybackError, PlayerEvent,
+    PlayerState, Progress, Segment, SourceId, TrackId, VPath,
+};
+use koma_ui::strings::Strings;
+
+use super::*;
+use crate::source_root::tests::FakeRoot;
+
+const SLIDE: Duration = Duration::from_millis(450);
+const STOP_AT_ONCE: Duration = Duration::ZERO;
+
+fn ms(time: u64) -> Duration {
+    Duration::from_millis(time)
+}
+
+fn text(action: &PlaybackAction) -> String {
+    match action {
+        PlaybackAction::OpenFilm(number, PlayTarget::Video { path, .. }) => {
+            format!("open {number} {}", path.path())
+        }
+        PlaybackAction::OpenFilm(number, PlayTarget::File(file)) => {
+            format!("open {number} {}", file.display())
+        }
+        PlaybackAction::CancelOpen => "cancel".to_owned(),
+        PlaybackAction::Sources(sources) => {
+            let ids: Vec<i64> = sources.iter().map(|(id, _)| id.0).collect();
+            format!("sources {ids:?}")
+        }
+        PlaybackAction::Player(Command::Open {
+            playable,
+            at,
+            paused,
+        }) => {
+            let path = playable.segments()[0].location.path();
+            let at = at.as_nanos() / 1_000_000;
+            format!("player open {path} at {at} paused {paused}")
+        }
+        PlaybackAction::Player(command) => format!("player {command:?}"),
+        PlaybackAction::ReplacePlayer => "replace".to_owned(),
+        PlaybackAction::Film {
+            size,
+            sample_aspect,
+        } => format!("film {size:?} {sample_aspect:?}"),
+        PlaybackAction::ForgetFilm => "forget".to_owned(),
+        PlaybackAction::Change(Change::Play { item: None, .. }) => "playing none".to_owned(),
+        PlaybackAction::Change(_) => "another change".to_owned(),
+        PlaybackAction::ShowPlayer => "show".to_owned(),
+        PlaybackAction::HidePlayer => "hide".to_owned(),
+        PlaybackAction::Render => "render".to_owned(),
+        PlaybackAction::Redraw => "redraw".to_owned(),
+        PlaybackAction::Toast(key) => (*key).to_owned(),
+    }
+}
+
+fn texts(actions: &[PlaybackAction]) -> Vec<String> {
+    actions.iter().map(text).collect()
+}
+
+const NOTHING: [&str; 0] = [];
+const TOAST: &str = "toast-cannot-play";
+
+fn video(path: &str) -> PlayTarget {
+    PlayTarget::Video {
+        item: ItemId(1),
+        path: VPath::new(SourceId(1), path).unwrap(),
+    }
+}
+
+/// The answer to the wish `number`: `a.mkv`, which goes on at 5 s.
+fn film(number: u64) -> OpenedFilm {
+    let location = VPath::new(SourceId(1), "a.mkv").unwrap();
+    let segment = Segment {
+        location,
+        start: MediaTime::ZERO,
+        end: MediaTime::from_millis(100_000).unwrap(),
+    };
+    OpenedFilm {
+        number,
+        playable: Playable::new(vec![segment], Vec::new(), Vec::new()).unwrap(),
+        sources: vec![(SourceId(1), Arc::new(FakeRoot::default()))],
+        card: None,
+        file_name: "a.mkv".to_owned(),
+        source_name: "Films".to_owned(),
+        item: None,
+        key: None,
+        last_file: None,
+        position: MediaTime::from_millis(5000).unwrap(),
+        length: None,
+        film_size: (1920, 1080),
+        sample_aspect: (4, 3),
+    }
+}
+
+fn play(playback: &mut Playback, path: &str, now: u64) -> Vec<String> {
+    texts(&playback.play(video(path), &Strings::english(), ms(now)))
+}
+
+fn opened(playback: &mut Playback, number: u64, now: u64) -> Vec<String> {
+    let answer = Ok(Box::new(film(number)));
+    texts(&playback.opened(answer, &Strings::english(), ms(now)))
+}
+
+fn failed(playback: &mut Playback, number: u64, now: u64) -> Vec<String> {
+    let answer = Err((number, OpenError::Missing));
+    texts(&playback.opened(answer, &Strings::english(), ms(now)))
+}
+
+fn report(playback: &mut Playback, event: PlayerEvent, now: u64) -> Vec<String> {
+    texts(&playback.on_player(event, ms(now)))
+}
+
+fn state(playback: &mut Playback, state: PlayerState, now: u64) -> Vec<String> {
+    report(playback, PlayerEvent::State(state), now)
+}
+
+fn error(playback: &mut Playback, error: PlaybackError, now: u64) -> Vec<String> {
+    state(playback, PlayerState::Error(error), now)
+}
+
+fn close(playback: &mut Playback, now: u64) -> Vec<String> {
+    texts(&playback.close(ms(now)))
+}
+
+fn tick(playback: &mut Playback, now: u64) -> Vec<String> {
+    texts(&playback.tick(false, ms(now)))
+}
+
+/// A session with this slide, in which `a.mkv` plays since time 0.
+fn playing_with(slide: Duration) -> Playback {
+    let mut playback = Playback::new(slide);
+    play(&mut playback, "a.mkv", 0);
+    opened(&mut playback, 1, 0);
+    state(&mut playback, PlayerState::Playing, 0);
+    playback
+}
+
+fn playing() -> Playback {
+    playing_with(SLIDE)
+}
+
+fn busy(playback: &Playback, now: u64) -> bool {
+    playback.view(ms(now)).unwrap().busy
+}
+
+#[test]
+fn playing_shows_the_player_at_once_and_opens_the_film() {
+    let mut playback = Playback::new(SLIDE);
+    assert!(playback.view(ms(0)).is_none());
+    assert_eq!(playback.next_wake(), None);
+    assert_eq!(tick(&mut playback, 0), NOTHING);
+    assert_eq!(close(&mut playback, 0), NOTHING);
+    let actions = play(&mut playback, "a.mkv", 0);
+    let expected = [
+        "forget",
+        "cancel",
+        "playing none",
+        "show",
+        "open 1 a.mkv",
+        "render",
+    ];
+    assert_eq!(actions, expected);
+    assert!(playback.view(ms(0)).is_some());
+}
+
+#[test]
+fn the_file_name_shows_while_the_film_opens() {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a/b/Film.mkv", 0);
+    let view = playback.view(ms(0)).unwrap();
+    assert_eq!((view.title.as_str(), view.line.as_str()), ("Film.mkv", ""));
+    assert!(!busy(&playback, 499));
+    assert!(busy(&playback, 500));
+    assert_eq!(playback.next_wake(), Some(ms(500)));
+    assert_eq!(tick(&mut playback, 500), ["render"]);
+
+    let file = PlayTarget::File("/x/Other.mp4".into());
+    playback.play(file, &Strings::english(), ms(600));
+    assert_eq!(playback.view(ms(600)).unwrap().title, "Other.mp4");
+}
+
+#[test]
+fn an_opened_film_starts_at_its_position() {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    let actions = opened(&mut playback, 1, 100);
+    let expected = [
+        "sources [1]",
+        "film (1920, 1080) (4, 3)",
+        "player open a.mkv at 5000 paused false",
+        "render",
+    ];
+    assert_eq!(actions, expected);
+    let view = playback.view(ms(100)).unwrap();
+    assert_eq!(
+        (view.title.as_str(), view.line.as_str()),
+        ("a.mkv", "Films")
+    );
+    assert!(busy(&playback, 500), "the spinner's time runs on");
+}
+
+#[test]
+fn an_opened_film_shows_the_title_of_its_card() {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    let mut answer = film(1);
+    answer.card = Some(Card {
+        id: ItemId(1),
+        kind: CardKind::Film,
+        key: None,
+        title: "Interference".to_owned(),
+        show_title: None,
+        year: Some(2024),
+        state: ItemState::default(),
+        progress: Progress::Unwatched,
+        poster: None,
+        backdrop: None,
+        blurhash: None,
+        wash: None,
+        length: None,
+        rating_tenths: None,
+        genres: Vec::new(),
+    });
+    playback.opened(Ok(Box::new(answer)), &Strings::english(), ms(0));
+    let view = playback.view(ms(0)).unwrap();
+    assert_eq!(
+        (view.title.as_str(), view.line.as_str()),
+        ("Interference", "2024")
+    );
+}
+
+#[test]
+fn an_answer_with_an_old_number_is_dropped() {
+    let mut playback = Playback::new(SLIDE);
+    assert_eq!(
+        opened(&mut playback, 0, 0),
+        NOTHING,
+        "nothing was asked for"
+    );
+    play(&mut playback, "a.mkv", 0);
+    play(&mut playback, "b.mkv", 0);
+    assert_eq!(opened(&mut playback, 1, 0), NOTHING);
+    assert_eq!(failed(&mut playback, 1, 0), NOTHING);
+    assert_eq!(opened(&mut playback, 2, 0).len(), 4);
+    assert_eq!(opened(&mut playback, 2, 0), NOTHING, "once");
+    assert_eq!(failed(&mut playback, 2, 0), NOTHING, "once");
+}
+
+#[test]
+fn a_film_closed_while_opening_is_cancelled() {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    let actions = close(&mut playback, 100);
+    assert_eq!(actions, ["cancel", "playing none", "hide"]);
+    assert_eq!(opened(&mut playback, 1, 100), NOTHING);
+    assert_eq!(failed(&mut playback, 1, 100), NOTHING);
+    assert_eq!(tick(&mut playback, 550), ["forget", "render"]);
+    assert!(playback.view(ms(550)).is_none());
+}
+
+#[test]
+fn closing_stops_after_the_slide() {
+    let mut playback = playing();
+    let look = playback.view(ms(1000)).unwrap();
+    let actions = close(&mut playback, 1000);
+    assert_eq!(actions, ["player Pause", "cancel", "playing none", "hide"]);
+    assert_eq!(playback.next_wake(), Some(ms(1450)));
+    assert_eq!(close(&mut playback, 1100), NOTHING);
+    assert_eq!(state(&mut playback, PlayerState::Paused, 1100), NOTHING);
+    assert_eq!(report(&mut playback, PlayerEvent::Picture, 1100), NOTHING);
+    assert_eq!(tick(&mut playback, 1449), NOTHING);
+    assert!(
+        playback.view(ms(9000)) == Some(look),
+        "the screen keeps its last look"
+    );
+    assert_eq!(
+        tick(&mut playback, 1450),
+        ["player Stop", "forget", "render"]
+    );
+    assert!(playback.view(ms(1450)).is_none());
+    assert_eq!(playback.next_wake(), None);
+    assert_eq!(tick(&mut playback, 2000), NOTHING);
+    assert_eq!(close(&mut playback, 2000), NOTHING);
+}
+
+#[test]
+fn without_a_slide_the_film_stops_at_once() {
+    let mut playback = playing_with(STOP_AT_ONCE);
+    let expected = [
+        "player Pause",
+        "cancel",
+        "playing none",
+        "hide",
+        "player Stop",
+        "forget",
+        "render",
+    ];
+    assert_eq!(close(&mut playback, 10), expected);
+    assert!(playback.view(ms(10)).is_none());
+}
+
+#[test]
+fn another_film_ends_the_first_before_it_is_asked_for() {
+    let mut playback = playing();
+    let expected = [
+        "player Stop",
+        "forget",
+        "cancel",
+        "playing none",
+        "show",
+        "open 2 b.mkv",
+        "render",
+    ];
+    assert_eq!(play(&mut playback, "b.mkv", 1000), expected);
+
+    // Also while the screen slides out; the slide is over then.
+    let mut playback = playing();
+    close(&mut playback, 1000);
+    assert_eq!(play(&mut playback, "b.mkv", 1100), expected);
+    assert_eq!(tick(&mut playback, 1450), NOTHING);
+    assert_eq!(playback.next_wake(), Some(ms(1600)), "the spinner");
+}
+
+#[test]
+fn the_same_file_again_is_rendered_again() {
+    let file = || PlayTarget::File("/x/a.mkv".into());
+    let mut playback = Playback::new(SLIDE);
+    playback.play(file(), &Strings::english(), ms(0));
+    close(&mut playback, 0);
+    let actions = playback.play(file(), &Strings::english(), ms(0));
+    assert_eq!(texts(&actions).last().map(String::as_str), Some("render"));
+}
+
+#[test]
+fn a_failed_answer_notes_that_nothing_plays() {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    let actions = failed(&mut playback, 1, 100);
+    assert_eq!(actions, ["cancel", "playing none", "hide", TOAST]);
+    assert_eq!(tick(&mut playback, 550), ["forget", "render"]);
+}
+
+#[test]
+fn an_error_closes_the_player_with_a_toast() {
+    let mut playback = playing();
+    let actions = error(&mut playback, PlaybackError::InvalidData, 100);
+    let expected = [
+        "redraw",
+        "player Pause",
+        "cancel",
+        "playing none",
+        "hide",
+        TOAST,
+    ];
+    assert_eq!(actions, expected);
+    assert_eq!(
+        tick(&mut playback, 550),
+        ["player Stop", "forget", "render"]
+    );
+}
+
+#[test]
+fn the_end_closes_without_a_toast() {
+    let mut playback = playing();
+    let actions = state(&mut playback, PlayerState::Ended, 100);
+    let expected = ["redraw", "player Pause", "cancel", "playing none", "hide"];
+    assert_eq!(actions, expected);
+}
+
+#[test]
+fn a_failed_engine_is_replaced() {
+    let mut playback = playing();
+    let actions = error(&mut playback, PlaybackError::Failed, 100);
+    let expected = ["replace", "cancel", "playing none", "hide", TOAST];
+    assert_eq!(actions, expected);
+    assert_eq!(
+        error(&mut playback, PlaybackError::Failed, 200),
+        ["replace"]
+    );
+
+    let mut playback = Playback::new(SLIDE);
+    assert_eq!(error(&mut playback, PlaybackError::Failed, 0), ["replace"]);
+    // The film that opens goes to the new player.
+    play(&mut playback, "a.mkv", 0);
+    assert_eq!(error(&mut playback, PlaybackError::Failed, 0), ["replace"]);
+    assert_eq!(opened(&mut playback, 1, 0).len(), 4);
+}
+
+#[test]
+fn a_replaced_player_gets_no_stop() {
+    let mut playback = playing();
+    error(&mut playback, PlaybackError::Failed, 100);
+    assert_eq!(tick(&mut playback, 550), ["forget", "render"]);
+
+    let mut playback = playing();
+    error(&mut playback, PlaybackError::Failed, 100);
+    assert!(!play(&mut playback, "b.mkv", 200).contains(&"player Stop".to_owned()));
+}
+
+#[test]
+fn events_wait_for_the_answer_to_stop() {
+    let mut playback = playing();
+    play(&mut playback, "b.mkv", 100);
+    opened(&mut playback, 2, 100);
+    play(&mut playback, "c.mkv", 100);
+    opened(&mut playback, 3, 100);
+    // Two stops are unanswered: what comes belongs to a film before.
+    for _ in 0..2 {
+        assert_eq!(state(&mut playback, PlayerState::Ended, 200), NOTHING);
+        assert_eq!(
+            error(&mut playback, PlaybackError::InvalidData, 200),
+            NOTHING
+        );
+        assert_eq!(report(&mut playback, PlayerEvent::Picture, 200), NOTHING);
+        assert_eq!(state(&mut playback, PlayerState::Idle, 200), NOTHING);
+    }
+    assert_eq!(report(&mut playback, PlayerEvent::Picture, 200), ["redraw"]);
+}
+
+#[test]
+fn a_failure_while_a_stop_is_open_does_not_block_the_next_film() {
+    let mut playback = playing();
+    play(&mut playback, "b.mkv", 100);
+    assert_eq!(
+        error(&mut playback, PlaybackError::Failed, 100),
+        ["replace"]
+    );
+    opened(&mut playback, 2, 100);
+    assert_eq!(state(&mut playback, PlayerState::Playing, 100), ["redraw"]);
+}
+
+#[test]
+fn only_an_open_film_listens() {
+    let mut playback = Playback::new(SLIDE);
+    assert_eq!(report(&mut playback, PlayerEvent::Picture, 0), NOTHING);
+    play(&mut playback, "a.mkv", 0);
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0), NOTHING);
+    assert_eq!(report(&mut playback, PlayerEvent::Picture, 0), NOTHING);
+}
+
+#[test]
+fn reports_of_an_open_film_reach_the_screen() {
+    let mut playback = playing();
+    for event in [PlayerEvent::Picture, PlayerEvent::Subtitles] {
+        assert_eq!(report(&mut playback, event, 100), ["redraw"]);
+    }
+    let others = [
+        PlayerEvent::Position(MediaTime::ZERO),
+        PlayerEvent::Tracks {
+            video: None,
+            audio: None,
+            subtitle: None,
+        },
+        PlayerEvent::TrackFailed {
+            id: TrackId(1),
+            error: PlaybackError::InvalidData,
+        },
+        PlayerEvent::SoundOutput { available: false },
+    ];
+    for event in others {
+        assert_eq!(report(&mut playback, event, 100), NOTHING);
+    }
+    assert_eq!(
+        state(&mut playback, PlayerState::Buffering, 1000),
+        ["redraw"]
+    );
+    assert_eq!(tick(&mut playback, 1500), ["render"]);
+    assert!(busy(&playback, 1500));
+    let actions = state(&mut playback, PlayerState::Playing, 1600);
+    assert_eq!(actions, ["redraw", "render"]);
+}
+
+#[test]
+fn the_controls_hide_unless_something_holds_them() {
+    let mut playback = playing();
+    assert_eq!(texts(&playback.tick(true, ms(3000))), NOTHING);
+    assert_eq!(playback.next_wake(), Some(ms(6000)));
+    assert_eq!(tick(&mut playback, 6000), ["render"]);
+    assert!(!playback.view(ms(6000)).unwrap().controls);
+    assert_eq!(playback.next_wake(), None);
+}
