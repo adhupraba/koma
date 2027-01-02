@@ -256,8 +256,11 @@ impl Opening {
         ) {
             tracing::warn!(%error, "no fingerprint before playing");
         }
-        // After the fingerprint, which can move a copy to the items of the other one.
-        self.read(self.version_of(root, file, wished))
+        // Read again: the fingerprint can move a copy to the items of the other one, and gives a moved file its old row.
+        let file = self
+            .read(self.databases.file_at(&file.path))?
+            .ok_or(OpenError::Missing)?;
+        self.read(self.version_of(root, &file, wished))
     }
 
     /// The item of `file`, `wished` when it still holds it, and the parts of the version that holds it. A file that no

@@ -202,7 +202,8 @@ program trigger the interrupt of the one before, which then gets no answer. The 
 `Updates::opened` with the number of the wish.
 
 - A video of the library is looked up by the path of its row. A file without a fingerprint gets one first
-  (`fingerprint_now`); when that fails, it plays all the same and has no key.
+  (`fingerprint_now`) and is then read again, because a renamed or moved file takes the row it had before; when the
+  fingerprint fails, it plays all the same and has no key.
 - The item of the row plays when it still holds the file, else the first one that does, in the version that holds the
   file, all its parts. A file that no item shows, as one in a folder that is left out, plays alone.
 - A file that Koma was asked to open plays like its row when a source holds it and the library knows it. Else its

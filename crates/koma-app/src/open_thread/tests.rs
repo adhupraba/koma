@@ -3,7 +3,7 @@ use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use koma_core::fakes::{MemoryRandomAccess, MemorySource};
-use koma_core::{CardKind, Entry, EntryKind, FileStat, ItemKind, RandomAccess, TrackSource};
+use koma_core::{CardKind, Entry, EntryKind, FileStat, ItemKind, TrackSource};
 use koma_db::{DbFile, LibraryBatch};
 use tempfile::TempDir;
 
@@ -194,12 +194,16 @@ fn stat(bytes: &[u8]) -> FileStat {
     }
 }
 
+/// The hash that the fingerprint of `bytes` holds.
+fn hash_of(bytes: &[u8]) -> [u8; 32] {
+    let mut stream = MemoryRandomAccess::new(bytes.to_vec(), Interrupt::new());
+    let hash = koma_library::fingerprint::compute(&mut stream, bytes.len() as u64);
+    hash.unwrap().unwrap()
+}
+
 /// The key that the fingerprint of `bytes` gives.
 fn file_key(bytes: &[u8]) -> ItemKey {
-    let mut stream = MemoryRandomAccess::new(bytes.to_vec(), Interrupt::new());
-    let size = stream.size().unwrap();
-    let hash = koma_library::fingerprint::compute(&mut stream, size);
-    ItemKey::file(size, &hash.unwrap().unwrap())
+    ItemKey::file(bytes.len() as u64, &hash_of(bytes))
 }
 
 fn locations(film: &OpenedFilm) -> Vec<&str> {
@@ -278,11 +282,8 @@ fn a_copy_plays_as_the_item_it_joined() {
     let (first, file) = fixture.film("a.mp4", CLIP);
     let (second, copy) = fixture.film("b.mp4", CLIP);
     let key = ItemKey::movie(5);
-    let mut stream = MemoryRandomAccess::new(CLIP.to_vec(), Interrupt::new());
-    let hash = koma_library::fingerprint::compute(&mut stream, CLIP.len() as u64);
-    let hash = hash.unwrap().unwrap();
     fixture.write(|batch| {
-        batch.set_fingerprint(file, stat(CLIP), &hash)?;
+        batch.set_fingerprint(file, stat(CLIP), &hash_of(CLIP))?;
         batch.set_match(first, &key, false)
     });
     fixture.holds(&[("a.mp4", CLIP), ("b.mp4", CLIP)]);
@@ -290,6 +291,31 @@ fn a_copy_plays_as_the_item_it_joined() {
     assert_eq!((shown.item, shown.key.as_ref()), (Some(first), Some(&key)));
     assert_eq!(locations(&shown), ["b.mp4"]);
     assert_eq!(shown.last_file, Some(copy));
+}
+
+#[test]
+fn a_renamed_film_goes_on_where_it_was() {
+    let fixture = Fixture::new();
+    let (first, old) = fixture.film("a.mp4", CLIP);
+    let key = ItemKey::movie(5);
+    fixture.write(|batch| {
+        batch.set_fingerprint(old, stat(CLIP), &hash_of(CLIP))?;
+        batch.set_match(first, &key, false)?;
+        batch.file_gone(old)
+    });
+    let position = fixture.save_position(&key);
+    // The scan met the new name, and no job has read the file yet.
+    let (second, _) = fixture.film("new.mp4", CLIP);
+    fixture.holds(&[("new.mp4", CLIP)]);
+    let (opened, noted) = fixture.open(PlayTarget::Video {
+        item: second,
+        path: fixture.path("new.mp4"),
+    });
+    let shown = opened.unwrap();
+    assert_eq!(noted, [Some(first)]);
+    assert_eq!((shown.item, shown.key.as_ref()), (Some(first), Some(&key)));
+    assert_eq!(shown.position, position);
+    assert_eq!(shown.last_file, Some(old));
 }
 
 #[test]
