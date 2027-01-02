@@ -14,6 +14,7 @@ pub mod job_thread;
 pub mod lifecycle;
 pub mod logfile;
 pub mod logging;
+pub mod media_thread;
 pub mod new_source;
 pub mod notifier;
 pub mod observe;
