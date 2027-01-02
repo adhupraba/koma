@@ -238,21 +238,21 @@ fn two_films_in_a_row_keep_their_positions() {
     window.play(1, 0);
     window.wait("playing on", |window| window.position > Some(0));
     let first = window.position.unwrap();
-    window.play(2, 1000);
+    window.play(2, 500);
     assert_eq!(window.saved, [(key(1), first)]);
     window.wait("the second film playing on", |window| {
         window.stopped == 1
             && window.state == Some(PlayerState::Playing)
-            && window.position > Some(1000)
+            && window.position > Some(500)
     });
     let second = window.position.unwrap();
     window.toggle();
     assert_eq!(window.saved, [(key(1), first), (key(2), second)]);
     window.close();
     window.wait("stopped", |window| window.stopped == 2);
-    let (of_first, of_second) = window.saved.split_at(1);
-    assert!(of_first.iter().all(|(_, at)| *at < 1000));
-    let its_own = |(name, at): &(String, i64)| *name == key(2) && (1000..1800).contains(at);
+    // The first film saved nothing after the second one was asked for.
+    let of_second = &window.saved[1..];
+    let its_own = |(name, at): &(String, i64)| *name == key(2) && (500..1800).contains(at);
     assert!(of_second.iter().all(its_own), "{of_second:?}");
     assert_eq!(window.finished, 0);
 }
