@@ -10,7 +10,8 @@ use std::time::Duration;
 use koma_core::{
     Chapter, Command, FileId, ItemKey, MediaTime, PlaybackError, PlayerEvent, PlayerState, SourceId,
 };
-use koma_ui::player::{PlayerPage, PlayerView, title_lines};
+use koma_ui::input::PlayerKey;
+use koma_ui::player::{PlayerIntent, PlayerPage, PlayerView, title_lines};
 use koma_ui::strings::Strings;
 
 use crate::film::{OpenError, OpenedFilm, PlayTarget};
@@ -23,6 +24,9 @@ const CANNOT_PLAY: &str = "toast-cannot-play";
 
 /// How far a film plays before its position is saved again.
 const SAVE_EVERY: MediaTime = MediaTime::from_nanos(10_000_000_000);
+/// How far a film plays on from a seek past the watched mark before it counts as watched. More than the few
+/// milliseconds that the engine reports before it ends a copy whose data is missing.
+const PLAYED: MediaTime = MediaTime::from_nanos(1_000_000_000);
 /// The titles of a chapter that starts the credits, in any case.
 const CREDITS: [&str; 4] = ["credits", "end credits", "closing credits", "ending"];
 
@@ -85,6 +89,12 @@ struct Watching {
     position: MediaTime,
     /// The position saved last, at first the one that the film starts at; `None` once the film was finished.
     saved: Option<MediaTime>,
+    /// The next save is due [`SAVE_EVERY`] after this: the position saved last, the start, or where a seek went.
+    from: MediaTime,
+    /// A run of skips goes on: what the player reports are places on the way.
+    dragging: bool,
+    /// A seek went past the mark and playing has not gone on from there: until then the film does not count as watched.
+    sought: bool,
 }
 
 impl Watching {
@@ -98,33 +108,75 @@ impl Watching {
             mark,
             position,
             saved: Some(position),
+            from: position,
+            dragging: false,
+            sought: false,
         }
+    }
+
+    /// Does what the viewer asked for.
+    fn obey(&mut self, intent: PlayerIntent, out: &mut Vec<PlaybackAction>) {
+        match intent {
+            PlayerIntent::Play => out.push(PlaybackAction::Player(Command::Play)),
+            PlayerIntent::Pause => {
+                out.push(PlaybackAction::Player(Command::Pause));
+                self.save(false, out);
+            }
+            PlayerIntent::Scrub(to) => {
+                self.jump(to);
+                self.dragging = true;
+                out.push(PlaybackAction::Player(Command::Scrub(to)));
+            }
+            PlayerIntent::Seek(to) => {
+                self.jump(to);
+                self.dragging = false;
+                out.push(PlaybackAction::Player(Command::Seek(to)));
+                self.save(false, out);
+            }
+        }
+    }
+
+    /// Playing is sent to another place, which is not playing up to it.
+    fn jump(&mut self, to: MediaTime) {
+        let past = |time| self.mark.is_some_and(|mark| time >= mark);
+        // A seek from past the mark changes nothing about what was played there before.
+        self.sought = past(to) && (self.sought || !past(self.position));
+        self.position = to;
+        self.from = to;
     }
 
     /// Playing came to this position.
     fn moved(&mut self, position: MediaTime, out: &mut Vec<PlaybackAction>) {
+        if self.dragging {
+            return;
+        }
         self.position = position;
+        let played = position.checked_sub(self.from);
+        if played.is_some_and(|played| played >= PLAYED) {
+            self.sought = false;
+        }
         // After the film was finished, the next position before the mark is always saved.
-        let due = self.saved.is_none_or(|saved| {
-            let played = position.checked_sub(saved);
-            played.is_some_and(|played| played >= SAVE_EVERY)
-        });
-        if due {
-            self.save(out);
+        if self.saved.is_none() || played.is_some_and(|played| played >= SAVE_EVERY) {
+            self.save(true, out);
         }
     }
 
-    /// Saves the position unless it is saved already. At or after the mark the film is marked as watched instead, once.
-    fn save(&mut self, out: &mut Vec<PlaybackAction>) {
+    /// Saves the position unless it is saved already. At or after the mark nothing is saved: with `finish` the film is
+    /// marked as watched instead, once, unless a seek brought it there.
+    fn save(&mut self, finish: bool, out: &mut Vec<PlaybackAction>) {
         let Some((key, file)) = &self.saves else {
             return;
         };
         if self.mark.is_some_and(|mark| self.position >= mark) {
+            if !finish || self.sought {
+                return;
+            }
             if self.saved.take().is_some() {
                 out.push(PlaybackAction::Change(Change::Finish(*file)));
             }
         } else if self.saved != Some(self.position) {
             self.saved = Some(self.position);
+            self.from = self.position;
             out.push(PlaybackAction::Change(Change::SavePosition {
                 key: key.clone(),
                 position: self.position,
@@ -132,10 +184,13 @@ impl Watching {
         }
     }
 
-    /// The data of the film ran out. At or after the mark, or without one, the film is watched and nothing is saved
-    /// after this. Before the mark the data stopped early, as in a copy that is not complete: this does nothing, and the
+    /// The data of the film ran out. At or after the mark, unless only a seek came there, or without a mark, the film is
+    /// watched and nothing is saved after this. Before the mark the data stopped early, as in a copy that is not complete: this does nothing, and the
     /// position is saved like at any other stop.
     fn end(&mut self, out: &mut Vec<PlaybackAction>) {
+        if self.sought {
+            return;
+        }
         if self.mark.is_none_or(|mark| self.position >= mark)
             && let Some((_, file)) = self.saves.take()
             && self.saved.is_some()
@@ -251,12 +306,56 @@ impl Playback {
         })
     }
 
+    /// A key of the player. While the film opens only play and pause count: there is nothing to skip in yet.
+    pub fn key(&mut self, key: PlayerKey, now: Duration) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| match (&mut it.stage, key) {
+            (Stage::Opening(page), PlayerKey::Toggle) => {
+                page.toggle(now);
+            }
+            (Stage::Open(page, watching), _) => {
+                if let Some(intent) = page.key(key, now) {
+                    watching.obey(intent, out);
+                }
+            }
+            (Stage::Opening(_), PlayerKey::Back10 | PlayerKey::Forward10)
+            | (Stage::Closed | Stage::Closing { .. } | Stage::Quit, _) => {}
+        })
+    }
+
+    /// Play or pause, as the button does.
+    pub fn toggle(&mut self, now: Duration) -> Vec<PlaybackAction> {
+        self.key(PlayerKey::Toggle, now)
+    }
+
+    /// The pointer moved: the controls show.
+    pub fn wake(&mut self, now: Duration) -> Vec<PlaybackAction> {
+        self.step(now, |it, _| {
+            if let Stage::Opening(page) | Stage::Open(page, _) = &mut it.stage {
+                page.wake(now);
+            }
+        })
+    }
+
+    /// How long the screen takes to leave from now on, zero with reduced motion.
+    pub fn set_slide(&mut self, slide: Duration) {
+        self.slide = slide;
+    }
+
     /// Time went by. `held` says that a menu or sheet is open.
     pub fn tick(&mut self, held: bool, now: Duration) -> Vec<PlaybackAction> {
         self.step(now, |it, out| {
-            if let Stage::Opening(page) | Stage::Open(page, _) = &mut it.stage {
-                // Nothing skips yet, so no seek can be due.
-                page.tick(held, now);
+            match &mut it.stage {
+                // Nothing skips while the film opens, so no seek can be due.
+                Stage::Opening(page) => {
+                    page.tick(held, now);
+                }
+                // The seek that ends a run of skips.
+                Stage::Open(page, watching) => {
+                    if let Some(intent) = page.tick(held, now) {
+                        watching.obey(intent, out);
+                    }
+                }
+                Stage::Closed | Stage::Closing { .. } | Stage::Quit => {}
             }
             it.finish_slide(now, out);
         })
@@ -318,6 +417,7 @@ impl Playback {
             strings,
         );
         page.set_texts(title, line);
+        page.set_length(film.length);
         let watching = Watching::new(&film);
         page.position(watching.position);
         out.push(PlaybackAction::Sources(film.sources));
@@ -399,7 +499,7 @@ impl Playback {
     /// Saves where an open film is.
     fn save(&mut self, out: &mut Vec<PlaybackAction>) {
         if let Stage::Open(_, watching) = &mut self.stage {
-            watching.save(out);
+            watching.save(true, out);
         }
     }
 
