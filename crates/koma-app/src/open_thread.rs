@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use koma_core::{
     FileId, Interrupt, ItemFile, ItemId, ItemKey, LibraryFile, MediaTime, Playable, Source,
-    SourceError, SourceId, TrackKind, VPath,
+    SourceError, SourceId, StoreError, TrackKind, VPath,
 };
 use koma_db::{Databases, DbError};
 use koma_ffmpeg::{Demuxer, FfmpegError, MediaInfo, StreamKind};
@@ -165,11 +165,8 @@ impl Opening {
         film.key = key.recv().ok().flatten();
         match self.position(film.key.as_ref()) {
             Ok(position) => film.position = position,
-            Err(error) => {
-                tracing::warn!(%error, "cannot read the position");
-                // A save would write over it.
-                film.key = None;
-            }
+            // A save would write over what cannot be read.
+            Err(_) => film.key = None,
         }
         Ok(film)
     }
@@ -262,6 +259,9 @@ impl Opening {
             interrupt,
         ) {
             tracing::warn!(%error, "no fingerprint before playing");
+            if error == StoreError::Damaged {
+                self.workers.damaged();
+            }
         }
         // Read again: the fingerprint can move a copy to the items of the other one, and gives a moved file its old row.
         let file = self
@@ -290,7 +290,7 @@ impl Opening {
         })
     }
 
-    /// What was read, or why not. The one place for an error of the databases, and so for damage. The error holds no
+    /// What was read, or why not: every error of a read goes through here, and so does its damage. The error holds no
     /// path (ADR-0028).
     fn read<T>(&self, result: Result<T, DbError>) -> Result<T, OpenError> {
         result.map_err(|error| {
@@ -303,9 +303,9 @@ impl Opening {
     }
 
     /// Where playing goes on: the start without a key or without a saved position.
-    fn position(&self, key: Option<&ItemKey>) -> Result<MediaTime, DbError> {
+    fn position(&self, key: Option<&ItemKey>) -> Result<MediaTime, OpenError> {
         key.map_or(Ok(MediaTime::ZERO), |key| {
-            let state = self.databases.user().item_state(key);
+            let state = self.read(self.databases.user().item_state(key));
             state.map(|state| state.position)
         })
     }

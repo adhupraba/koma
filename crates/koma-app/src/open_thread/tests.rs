@@ -172,6 +172,31 @@ impl Fixture {
         error
     }
 
+    /// Overwrites the first page of `table`, so that what reads it meets a damaged database.
+    fn break_table(&mut self, file: DbFile, table: &str) {
+        const PAGE: usize = 4096;
+        // Closed, so that SQLite has written its log into the file and holds no page of it.
+        let elsewhere = tempfile::tempdir().unwrap();
+        self.databases = Arc::new(Databases::open(elsewhere.path()).ok().unwrap());
+        let path = self.folder.path().join(file.name());
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let sql = "SELECT rootpage FROM sqlite_master WHERE name = ?1";
+        let page: u32 = connection
+            .query_row(sql, [table], |row| row.get(0))
+            .unwrap();
+        drop(connection);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let end = page as usize * PAGE;
+        bytes[end - PAGE..end].fill(0xFF);
+        std::fs::write(&path, bytes).unwrap();
+        self.databases = Arc::new(Databases::open(self.folder.path()).ok().unwrap());
+    }
+
+    /// Whether the damage is noted for the next start.
+    fn marked(&self) -> bool {
+        self.folder.path().join("check-databases").exists()
+    }
+
     /// Takes a table or a column out of a database, so that what reads it fails.
     fn drop_from(&self, file: DbFile, what: &str) {
         let connection = rusqlite::Connection::open(self.folder.path().join(file.name())).unwrap();
@@ -679,13 +704,34 @@ fn a_position_that_cannot_be_read_leaves_no_key() {
 fn damage_is_told_to_the_workers() {
     let fixture = Fixture::new();
     let opening = fixture.opening();
-    let mark = fixture.folder.path().join("check-databases");
     let other = opening.read::<()>(Err(DbError::UnknownValue(DbFile::Library)));
     assert_eq!(other, Err(OpenError::Unreadable));
-    assert!(!mark.exists());
+    assert!(!fixture.marked());
     let damaged = opening.read::<()>(Err(DbError::Damaged(DbFile::Library)));
     assert_eq!(damaged, Err(OpenError::Unreadable));
-    assert!(mark.exists());
+    assert!(fixture.marked());
+}
+
+#[test]
+fn damage_met_while_a_position_is_read_is_noted() {
+    let mut fixture = Fixture::new();
+    let (_, _, key) = fixture.read_film("a.mp4", 1);
+    fixture.save_position(&key);
+    fixture.break_table(DbFile::User, "user_state");
+    assert!(fixture.opening().position(Some(&key)).is_err());
+    assert!(fixture.marked());
+}
+
+#[test]
+fn damage_met_while_a_fingerprint_is_stored_is_noted() {
+    let mut fixture = Fixture::new();
+    let (item, _) = fixture.film("a.mp4", CLIP);
+    fixture.holds(&[("a.mp4", CLIP)]);
+    // Storing it queues the jobs that match the file.
+    fixture.break_table(DbFile::Library, "jobs");
+    let shown = fixture.opened(item, "a.mp4");
+    assert_eq!((shown.item, shown.key.as_ref()), (Some(item), None));
+    assert!(fixture.marked());
 }
 
 #[test]
