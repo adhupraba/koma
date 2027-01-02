@@ -513,7 +513,7 @@ fn koma_scan_starts_after_the_first_frame_and_once() {
     workers.first_frame_drawn(true);
     workers.start_threads(&databases);
     workers.start_threads(&databases);
-    assert_eq!(names(&started), ["koma-scan", "koma-jobs"]);
+    assert_eq!(names(&started), ["koma-scan", "koma-jobs", "koma-open"]);
 }
 
 #[test]
@@ -533,12 +533,13 @@ fn no_thread_starts_after_stop_has_been_asked_for() {
 fn a_thread_that_the_system_refuses_is_started_at_the_next_try() {
     let (databases, _folder) = databases();
     let workers = workers();
-    let started = noted_starts(&workers, 2);
+    let started = noted_starts(&workers, 3);
     workers.first_frame_drawn(true);
     let ((), written) = logged(|| workers.start_threads(&databases));
     assert!(written.contains("cannot start a thread"), "{written}");
     assert!(written.contains("koma-scan"), "{written}");
     assert!(written.contains("koma-jobs"), "{written}");
+    assert!(written.contains("koma-open"), "{written}");
     assert!(written.contains("WouldBlock"), "{written}");
     // Each step tries again, and the log is not filled by it.
     let ((), written) = logged(|| workers.start_threads(&databases));
@@ -547,7 +548,14 @@ fn a_thread_that_the_system_refuses_is_started_at_the_next_try() {
     workers.start_threads(&databases);
     assert_eq!(
         names(&started),
-        ["koma-scan", "koma-jobs", "koma-scan", "koma-jobs"]
+        [
+            "koma-scan",
+            "koma-jobs",
+            "koma-open",
+            "koma-scan",
+            "koma-jobs",
+            "koma-open"
+        ]
     );
 }
 
@@ -557,7 +565,8 @@ fn koma_scan_ends_at_stop_and_lets_the_databases_go() {
     let workers = workers();
     workers.first_frame_drawn(true);
     workers.start_threads(&databases);
-    assert_eq!(Arc::strong_count(&databases), 3);
+    // This one, and those of `koma-scan`, `koma-jobs` and `koma-open`.
+    assert_eq!(Arc::strong_count(&databases), 4);
     end(&workers);
     assert_eq!(Arc::strong_count(&databases), 1);
     assert_eq!(Arc::strong_count(&workers), 1);
@@ -571,8 +580,13 @@ fn damage_ends_koma_scan() {
     workers.first_frame_drawn(true);
     workers.start_threads(&databases);
     workers.damaged();
-    // Without a call to `stop`.
-    assert!(workers.join_writers(LIMIT));
+    // Without a call to `stop`, `koma-scan` and `koma-jobs` end. `koma-open` goes on, so that films still play.
+    let began = Instant::now();
+    while Arc::strong_count(&databases) > 2 {
+        assert!(began.elapsed() < LIMIT, "a writer did not end");
+        thread::yield_now();
+    }
+    end(&workers);
     assert_eq!(Arc::strong_count(&databases), 1);
 }
 

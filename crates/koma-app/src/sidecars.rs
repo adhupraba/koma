@@ -18,8 +18,7 @@ const HEAD_BYTES: usize = 4096;
 /// Only links that are named like a sidecar or `Subs` are followed, so any other link to a dead network mount cannot
 /// hang this. A sidecar link is offered only when it leads to a file that can be opened. The film's stem must match
 /// exactly, case included. A triggered `interrupt` ends the search between two calls to the source, and gives none.
-#[must_use]
-pub fn discover(root: &dyn SourceRoot, film: &VPath, interrupt: &Interrupt) -> Vec<Sidecar> {
+pub(crate) fn discover(root: &dyn SourceRoot, film: &VPath, interrupt: &Interrupt) -> Vec<Sidecar> {
     let (folder, name) = film
         .path()
         .rsplit_once('/')
