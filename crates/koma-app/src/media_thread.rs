@@ -73,6 +73,13 @@ struct Slot {
     stopped: bool,
 }
 
+impl Slot {
+    /// Neither a state to tell nor the end.
+    fn is_idle(&self) -> bool {
+        !self.stopped && self.state.is_none()
+    }
+}
+
 /// The handle of the thread `koma-media`.
 pub struct MediaThread {
     inbox: Arc<Inbox>,
@@ -120,15 +127,15 @@ impl MediaThread {
 impl Inbox {
     /// The next state, once there is one; `None` after the end.
     fn next(&self) -> Option<MediaState> {
-        let mut slot = lock(&self.slot);
-        loop {
-            if slot.stopped {
-                return None;
-            }
-            if let Some(state) = slot.state.take() {
-                return Some(state);
-            }
-            slot = self.news.wait(slot).unwrap_or_else(PoisonError::into_inner);
+        // `wait_while` and no loop of our own: whether the thread ever has to wait depends on how the threads are run.
+        let mut slot = self
+            .news
+            .wait_while(lock(&self.slot), |slot| slot.is_idle())
+            .unwrap_or_else(PoisonError::into_inner);
+        if slot.stopped {
+            None
+        } else {
+            slot.state.take()
         }
     }
 }

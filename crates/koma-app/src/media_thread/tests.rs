@@ -302,6 +302,19 @@ fn until(calls: &Receiver<String>, last: &str) -> Vec<String> {
     seen
 }
 
+/// Whether the thread has to wait depends on how the threads are run, so the decision is tested without them.
+#[test]
+fn the_thread_waits_only_while_there_is_nothing_to_do() {
+    let mut slot = Slot::default();
+    assert!(slot.is_idle());
+    slot.state = Some(MediaState::default());
+    assert!(!slot.is_idle(), "a state to tell");
+    slot.stopped = true;
+    assert!(!slot.is_idle(), "the end");
+    slot.state = None;
+    assert!(!slot.is_idle(), "the end, without a state");
+}
+
 #[test]
 fn joining_ends_the_thread() {
     let (port, calls, _) = fake();
