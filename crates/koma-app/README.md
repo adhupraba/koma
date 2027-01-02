@@ -214,10 +214,11 @@ program trigger the interrupt of the one before, which then gets no answer. The 
   notes that nothing plays again.
 
 ## Damaged databases
-A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is met in five places: the check of both files after the first frame, and any call of `koma-store`, `koma-scan`,
+A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
+met in five places: the check of both files after the first frame, and any call of `koma-store`, `koma-scan`,
 `koma-jobs` or `koma-open` that fails with `Damaged`, whichever file the error names. All of them call
-`Workers::damaged`, which writes the file `check-databases` into the data folder and sends one toast. `koma-store` goes
-on, and so does `koma-open`, which can still write a fingerprint; no scan or job starts any more in this run.
+`Workers::damaged`, which writes the file `check-databases` into the data folder and sends one toast. `koma-store`
+goes on, and so does `koma-open`, which can still write a fingerprint; no scan or job starts any more in this run.
 
 The next start then reads both files completely before it opens them, in the windowed and the headless run:
 

@@ -236,8 +236,9 @@ impl Workers {
         self.store.nudge();
     }
 
-    /// Starts `koma-scan`, `koma-jobs`, `koma-open` and a watch thread for each source that has none, once the first frame was drawn and until
-    /// Koma ends. `koma-store` calls it in each step, so that a thread the system refused is tried again.
+    /// Starts `koma-scan`, `koma-jobs`, `koma-open` and a watch thread for each source that has none, once the first
+    /// frame was drawn and until Koma ends. `koma-store` calls it in each step, so that a thread the system refused is
+    /// tried again.
     pub(crate) fn start_threads(self: &Arc<Self>, databases: &Arc<Databases>) {
         let mut refused = Vec::new();
         // One hold for the flags and the starts, so that no thread starts after `stop`.

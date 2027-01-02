@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::film::{OpenError, OpenedFilm};
 use koma_core::{ItemId, SourceId, SourcesNow};
 use koma_ui::data::{
     FilesData, FolderData, FolderListing, LibraryData, ScanSummary, SettingsData, TitlesCardsData,
     TitlesGenresData, TitlesListData,
 };
+
+use crate::film::{OpenError, OpenedFilm};
 
 /// Most toasts that wait for the interface.
 const MAX_MESSAGES: usize = 8;

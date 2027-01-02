@@ -439,7 +439,7 @@ fn a_file_that_cannot_be_opened_is_an_error() {
         fixture.error(video(fixture.path("a.mp4"))),
         OpenError::Missing
     );
-    // Text, and subtitles without a shown.
+    // Text, and subtitles without a film.
     for bytes in [&b"just some words"[..], SRT] {
         fixture.holds(&[("a.mp4", bytes)]);
         let error = fixture.error(video(fixture.path("a.mp4")));

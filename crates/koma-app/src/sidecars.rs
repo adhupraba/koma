@@ -479,6 +479,7 @@ mod tests {
         link_folder(target.path(), &dir.path().join("Subs"));
         assert_eq!(found(dir.path()), [sidecar("Subs/English.srt", Some("en"))]);
     }
+
     #[test]
     fn discover_works_in_a_subfolder() {
         let dir = folder(&[

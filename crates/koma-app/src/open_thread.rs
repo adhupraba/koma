@@ -36,7 +36,8 @@ pub(crate) struct Wish {
     interrupt: Interrupt,
 }
 
-/// Where the interface leaves what `koma-open` has to do: the newest wish only. The lock is only held to put or take it.
+/// Where the interface leaves what `koma-open` has to do: the newest wish only. The lock is only held to put or take
+/// it.
 #[derive(Default)]
 pub(crate) struct OpenInbox {
     state: Mutex<Wishes>,
@@ -264,7 +265,8 @@ impl Opening {
                 self.workers.damaged();
             }
         }
-        // Read again: the fingerprint can move a copy to the items of the other one, and gives a moved file its old row.
+        // Read again: the fingerprint can move a copy to the items of the other one, and it gives a moved file its old
+        // row.
         let file = self
             .read(self.databases.file_at(&file.path))?
             .ok_or(OpenError::Missing)?;
