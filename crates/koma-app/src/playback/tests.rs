@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use koma_core::{
     Card, CardKind, Command, ItemId, ItemState, MediaTime, Playable, PlaybackError, PlayerEvent,
-    PlayerState, Progress, Segment, SourceId, TrackId, VPath,
+    PlayerState, Progress, Segment, SourceError, SourceId, TrackId, VPath,
 };
 use koma_ui::strings::Strings;
 
 use super::*;
+use crate::logging::tests::logged;
 use crate::source_root::tests::FakeRoot;
 
 const SLIDE: Duration = Duration::from_millis(450);
@@ -483,4 +484,36 @@ fn the_controls_hide_unless_something_holds_them() {
     assert_eq!(tick(&mut playback, 6000), ["render"]);
     assert!(!playback.view(ms(6000)).unwrap().controls);
     assert_eq!(playback.next_wake(), None);
+}
+
+#[test]
+fn why_a_video_cannot_be_opened_is_logged() {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    play(&mut playback, "b.mkv", 0);
+    let (_, log) = logged(|| failed(&mut playback, 1, 0));
+    assert_eq!(log, "", "the answer to an old wish");
+    let (_, log) = logged(|| failed(&mut playback, 2, 0));
+    assert!(log.contains("WARN"), "{log}");
+    assert!(log.contains("cannot open a video error=Missing"), "{log}");
+    assert!(!log.contains("b.mkv"), "{log}");
+}
+
+#[test]
+fn why_a_video_cannot_be_played_is_logged() {
+    let mut playback = playing();
+    let cause = PlaybackError::Source(SourceError::NotFound);
+    let (_, log) = logged(|| error(&mut playback, cause, 100));
+    assert!(log.contains("WARN"), "{log}");
+    let line = "cannot play a video error=Source(NotFound)";
+    assert!(log.contains(line), "{log}");
+}
+
+#[test]
+fn a_crash_of_the_engine_is_logged() {
+    // Also without a film.
+    let mut playback = Playback::new(SLIDE);
+    let (_, log) = logged(|| error(&mut playback, PlaybackError::Failed, 0));
+    assert!(log.contains("WARN"), "{log}");
+    assert!(log.contains("the player crashed"), "{log}");
 }

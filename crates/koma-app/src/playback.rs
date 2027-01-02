@@ -135,7 +135,8 @@ impl Playback {
             }
             match (mem::replace(&mut it.stage, Stage::Closed), answer) {
                 (Stage::Opening(page), Ok(film)) => it.open(*film, page, strings, now, out),
-                (Stage::Opening(_), Err(_)) => {
+                (Stage::Opening(_), Err((_, error))) => {
+                    tracing::warn!(?error, "cannot open a video");
                     it.leave(now, out);
                     out.push(PlaybackAction::Toast(CANNOT_PLAY));
                 }
@@ -239,6 +240,7 @@ impl Playback {
     fn report(&mut self, event: PlayerEvent, now: Duration, out: &mut Vec<PlaybackAction>) {
         // A crash of the engine is never one of a film before: after it no answer to a `Stop` would come.
         if event == PlayerEvent::State(PlayerState::Error(PlaybackError::Failed)) {
+            tracing::warn!("the player crashed");
             self.stops = 0;
             self.loaded = false;
             out.push(PlaybackAction::ReplacePlayer);
@@ -262,7 +264,8 @@ impl Playback {
                 out.push(PlaybackAction::Redraw);
                 match state {
                     PlayerState::Ended => self.leave(now, out),
-                    PlayerState::Error(_) => {
+                    PlayerState::Error(error) => {
+                        tracing::warn!(?error, "cannot play a video");
                         self.leave(now, out);
                         out.push(PlaybackAction::Toast(CANNOT_PLAY));
                     }
