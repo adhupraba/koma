@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::mem;
+use std::ops::Range;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -28,6 +29,8 @@ const SAVE_EVERY: MediaTime = MediaTime::from_nanos(10_000_000_000);
 /// How far a film plays on from a seek past the watched mark before it counts as watched. More than the few
 /// milliseconds that the engine reports before it ends a copy whose data is missing.
 const PLAYED: MediaTime = MediaTime::from_nanos(1_000_000_000);
+/// How many reports of another place are taken for older than a seek that the player has not answered.
+const OLD_REPORTS: u8 = 4;
 /// The titles of a chapter that starts the credits, in any case.
 const CREDITS: [&str; 4] = ["credits", "end credits", "closing credits", "ending"];
 
@@ -98,6 +101,10 @@ struct Watching {
     dragging: bool,
     /// A seek went past the mark and playing has not gone on from there: until then the film does not count as watched.
     sought: bool,
+    /// Where the last seek or scrub went, until the player reports that place or a state: what it reports before is
+    /// older than the seek. The range counts those reports, so that a seek that is never answered cannot hold them
+    /// back for good.
+    awaits: Option<(MediaTime, Range<u8>)>,
 }
 
 impl Watching {
@@ -115,6 +122,7 @@ impl Watching {
             from: position,
             dragging: false,
             sought: false,
+            awaits: None,
         }
     }
 
@@ -150,13 +158,20 @@ impl Watching {
         self.sought = past(to) && (self.sought || !past(self.position));
         self.position = to;
         self.from = to;
+        self.awaits = Some((to, 0..OLD_REPORTS));
     }
 
-    /// Playing came to this position.
-    fn moved(&mut self, position: MediaTime, out: &mut Vec<PlaybackAction>) {
+    /// Playing came to this position. The page is told it too, unless it is from before a seek.
+    fn moved(&mut self, position: MediaTime, page: &mut PlayerPage, out: &mut Vec<PlaybackAction>) {
         if self.dragging {
             return;
         }
+        self.awaits.take_if(|(to, _)| *to == position);
+        let older = self.awaits.as_mut();
+        if older.is_some_and(|(_, reports)| reports.next().is_some()) {
+            return;
+        }
+        page.position(position);
         self.position = position;
         let played = position.checked_sub(self.from);
         if played.is_some_and(|played| played >= PLAYED) {
@@ -192,8 +207,8 @@ impl Watching {
     }
 
     /// The data of the film ran out. At or after the mark, unless only a seek came there, or without a mark, the film is
-    /// watched and nothing is saved after this. Before the mark the data stopped early, as in a copy that is not complete: this does nothing, and the
-    /// position is saved like at any other stop.
+    /// watched and nothing is saved after this. Before the mark the data stopped early, as in a copy that is not
+    /// complete: this does nothing, and the position is saved like at any other stop.
     fn end(&mut self, out: &mut Vec<PlaybackAction>) {
         if self.sought {
             return;
@@ -501,6 +516,7 @@ impl Playback {
         match event {
             PlayerEvent::State(state) => {
                 out.push(PlaybackAction::Redraw);
+                watching.awaits = None;
                 match state {
                     PlayerState::Ended => {
                         watching.end(out);
@@ -514,10 +530,7 @@ impl Playback {
                     _ => page.state(state, now),
                 }
             }
-            PlayerEvent::Position(position) => {
-                page.position(position);
-                watching.moved(position, out);
-            }
+            PlayerEvent::Position(position) => watching.moved(position, page, out),
             PlayerEvent::Picture | PlayerEvent::Subtitles => out.push(PlaybackAction::Redraw),
             _ => {}
         }

@@ -1008,9 +1008,11 @@ fn pause_seek_and_close_save() {
     assert_eq!(forward(&mut playback, 1000), [seek(17_000), saved(17_000)]);
     // The 10 s count from where the seek went.
     tick(&mut playback, 1300);
+    position(&mut playback, 17_000);
     assert_eq!(position(&mut playback, 26_999), NOTHING);
     assert_eq!(position(&mut playback, 27_000), [saved(27_000)]);
     assert_eq!(back(&mut playback, 2000), [seek(17_000), saved(17_000)]);
+    position(&mut playback, 17_000);
     position(&mut playback, 19_000);
     tick(&mut playback, 2300);
     position(&mut playback, 19_000);
@@ -1067,6 +1069,7 @@ fn nothing_is_saved_while_skips_run() {
     assert_eq!(position(&mut playback, 60_000), NOTHING);
     assert_eq!(position(&mut playback, 40_000), NOTHING);
     assert_eq!(tick(&mut playback, 500), [seek(30_000), saved(30_000)]);
+    assert_eq!(position(&mut playback, 30_000), NOTHING);
     assert_eq!(position(&mut playback, 40_000), [saved(40_000)]);
 
     // A close during a run saves where the run went.
@@ -1112,6 +1115,7 @@ fn playing_on_after_a_seek_past_the_mark_counts() {
         let mut playback = playing_film(keyed_at(85_000));
         forward(&mut playback, 0);
         tick(&mut playback, 300);
+        assert_eq!(position(&mut playback, 95_000), NOTHING);
         assert_eq!(position(&mut playback, 96_000), NOTHING);
         playback
     };
@@ -1135,6 +1139,7 @@ fn a_seek_inside_the_credits_takes_nothing_back() {
     let mut playback = playing_film(keyed_at(79_500));
     assert_eq!(forward(&mut playback, 0), [seek(89_500), saved(89_500)]);
     tick(&mut playback, 300);
+    position(&mut playback, 89_500);
     position(&mut playback, 90_200);
     assert_eq!(close(&mut playback, 400)[1], "finish 7");
 }
@@ -1244,4 +1249,42 @@ fn media_keys_while_a_film_opens_only_pause_and_play() {
     assert_eq!(media(&mut playback, MediaCommand::Pause, 0), ["render"]);
     let open = "player open a.mkv at 5000 paused true";
     assert_eq!(opened(&mut playback, 1, 0)[2], open);
+}
+
+#[test]
+fn a_report_from_before_a_seek_does_not_count() {
+    // Past the mark and back: a report that still waited lies 10 s ahead of where the seek went.
+    let mut playback = playing_film(keyed_at(85_000));
+    assert_eq!(forward(&mut playback, 0), [seek(95_000)]);
+    tick(&mut playback, 300);
+    position(&mut playback, 95_000);
+    assert_eq!(back(&mut playback, 400), [seek(85_000)]);
+    assert_eq!(position(&mut playback, 95_500), NOTHING);
+    assert_eq!(close(&mut playback, 500), CLOSED);
+
+    // Before the mark it would write the old place over the new one, and the next skip would start from it.
+    let mut playback = playing_film(keyed_at(60_000));
+    assert_eq!(back(&mut playback, 0), [seek(50_000), saved(50_000)]);
+    assert_eq!(position(&mut playback, 60_100), NOTHING);
+    tick(&mut playback, 300);
+    assert_eq!(back(&mut playback, 1000), [seek(40_000), saved(40_000)]);
+}
+
+#[test]
+fn a_state_ends_the_wait_for_the_place_of_a_seek() {
+    // A newer report can take the place of the one of the seek before it is taken.
+    let mut playback = playing_film(keyed(1));
+    forward(&mut playback, 0);
+    state(&mut playback, PlayerState::Playing, 0);
+    assert_eq!(position(&mut playback, 25_000), [saved(25_000)]);
+}
+
+#[test]
+fn a_seek_that_is_never_answered_holds_saving_up_for_four_reports() {
+    let mut playback = playing_film(keyed(1));
+    forward(&mut playback, 0);
+    for time in [25_000, 25_250, 25_500, 25_750] {
+        assert_eq!(position(&mut playback, time), NOTHING, "{time}");
+    }
+    assert_eq!(position(&mut playback, 26_000), [saved(26_000)]);
 }

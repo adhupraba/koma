@@ -41,7 +41,7 @@ Changed in 10c-2:
 
 Changed in 10c-3:
 - While a film opens only play and pause count; skips are ignored, because there is no position or length yet.
-- A seek or drag from before the watched mark to it or past it counts only once the film has played 1 s on from there (ruling 2027-01-02, D10). The 10 s of D9 count from the position saved last, the start, or where the last seek went. While a run of skips goes on, its reports are not taken.
+- A seek or drag from before the watched mark to it or past it counts only once the film has played 1 s on from there (ruling 2027-01-02, D10). The 10 s of D9 count from the position saved last, the start, or where the last seek went. While a run of skips goes on, its reports are not taken. After a seek or scrub, reports of another place are older than it and are not taken until the player reports that place or a state, and four at most (review of 10c-3: a report from before a skip back marked a film as watched).
 - `Play` and `Pause` of the media keys toggle only when that changes something. `SeekRelative` counts from the position of the session; both seeks are kept inside the film, then go the way of a key. `Next`, `Previous`, `Raise` and `Quit` do nothing here.
 - The test with a real player is `crates/koma-app/tests/playback.rs`. It probes the sample file, builds the `Playable` with `koma_player::playable` and uses a sound backend without a device.
 
