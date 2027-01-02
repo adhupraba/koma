@@ -7,7 +7,9 @@ use std::mem;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use koma_core::{Command, PlaybackError, PlayerEvent, PlayerState, SourceId};
+use koma_core::{
+    Chapter, Command, FileId, ItemKey, MediaTime, PlaybackError, PlayerEvent, PlayerState, SourceId,
+};
 use koma_ui::player::{PlayerPage, PlayerView, title_lines};
 use koma_ui::strings::Strings;
 
@@ -18,6 +20,11 @@ use crate::store_thread::Change;
 
 /// The key of the toast for a video that cannot be opened or played.
 const CANNOT_PLAY: &str = "toast-cannot-play";
+
+/// How far a film plays before its position is saved again.
+const SAVE_EVERY: MediaTime = MediaTime::from_nanos(10_000_000_000);
+/// The titles of a chapter that starts the credits, in any case.
+const CREDITS: [&str; 4] = ["credits", "end credits", "closing credits", "ending"];
 
 /// What the owner of the session has to do, in the order given.
 pub enum PlaybackAction {
@@ -60,11 +67,82 @@ enum Stage {
     /// `koma-open` prepares the film.
     Opening(PlayerPage),
     /// The player has the film.
-    Open(PlayerPage),
+    Open(PlayerPage, Watching),
     /// The screen slides out until this time.
     Closing {
         until: Duration,
     },
+    /// The program ends.
+    Quit,
+}
+
+/// How far the film that the player has got, and what was saved of that.
+struct Watching {
+    /// The key of the position and the file to mark as watched; `None` when nothing is saved.
+    saves: Option<(ItemKey, FileId)>,
+    /// From here on the film counts as watched.
+    mark: Option<MediaTime>,
+    position: MediaTime,
+    /// The position saved last, at first the one that the film starts at; `None` once the film was finished.
+    saved: Option<MediaTime>,
+}
+
+impl Watching {
+    fn new(film: &OpenedFilm) -> Self {
+        let mark = watched_mark(film.length, film.playable.chapters());
+        // Another version, or a film with a part gone, can be shorter than the position saved under its key.
+        let past = mark.is_some_and(|mark| film.position >= mark);
+        let position = if past { MediaTime::ZERO } else { film.position };
+        Self {
+            saves: film.key.clone().zip(film.last_file),
+            mark,
+            position,
+            saved: Some(position),
+        }
+    }
+
+    /// Playing came to this position.
+    fn moved(&mut self, position: MediaTime, out: &mut Vec<PlaybackAction>) {
+        self.position = position;
+        // After the film was finished, the next position before the mark is always saved.
+        let due = self.saved.is_none_or(|saved| {
+            let played = position.checked_sub(saved);
+            played.is_some_and(|played| played >= SAVE_EVERY)
+        });
+        if due {
+            self.save(out);
+        }
+    }
+
+    /// Saves the position unless it is saved already. At or after the mark the film is marked as watched instead, once.
+    fn save(&mut self, out: &mut Vec<PlaybackAction>) {
+        let Some((key, file)) = &self.saves else {
+            return;
+        };
+        if self.mark.is_some_and(|mark| self.position >= mark) {
+            if self.saved.take().is_some() {
+                out.push(PlaybackAction::Change(Change::Finish(*file)));
+            }
+        } else if self.saved != Some(self.position) {
+            self.saved = Some(self.position);
+            out.push(PlaybackAction::Change(Change::SavePosition {
+                key: key.clone(),
+                position: self.position,
+            }));
+        }
+    }
+
+    /// The data of the film ran out. At or after the mark, or without one, the film is watched and nothing is saved
+    /// after this. Before the mark the data stopped early, as in a copy that is not complete: this does nothing, and the
+    /// position is saved like at any other stop.
+    fn end(&mut self, out: &mut Vec<PlaybackAction>) {
+        if self.mark.is_none_or(|mark| self.position >= mark)
+            && let Some((_, file)) = self.saves.take()
+            && self.saved.is_some()
+        {
+            out.push(PlaybackAction::Change(Change::Finish(file)));
+        }
+    }
 }
 
 /// The film on the screen, from the wish for it until the screen has slid out. Each call gives what has to be done.
@@ -104,6 +182,7 @@ impl Playback {
         now: Duration,
     ) -> Vec<PlaybackAction> {
         self.step(now, |it, out| {
+            it.save(out);
             it.unload(out);
             end_wish(out);
             it.number += 1;
@@ -154,16 +233,28 @@ impl Playback {
     /// The viewer leaves the player.
     pub fn close(&mut self, now: Duration) -> Vec<PlaybackAction> {
         self.step(now, |it, out| {
-            if matches!(it.stage, Stage::Opening(_) | Stage::Open(_)) {
+            if matches!(it.stage, Stage::Opening(_) | Stage::Open(..)) {
                 it.leave(now, out);
             }
+        })
+    }
+
+    /// The program ends: an open film pauses and its position is saved. `Stop` is for the owner to send, once the
+    /// position is stored. No later call gives anything.
+    pub fn quit(&mut self, now: Duration) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| {
+            if matches!(it.stage, Stage::Open(..)) {
+                out.push(PlaybackAction::Player(Command::Pause));
+                it.save(out);
+            }
+            it.stage = Stage::Quit;
         })
     }
 
     /// Time went by. `held` says that a menu or sheet is open.
     pub fn tick(&mut self, held: bool, now: Duration) -> Vec<PlaybackAction> {
         self.step(now, |it, out| {
-            if let Stage::Opening(page) | Stage::Open(page) = &mut it.stage {
+            if let Stage::Opening(page) | Stage::Open(page, _) = &mut it.stage {
                 // Nothing skips yet, so no seek can be due.
                 page.tick(held, now);
             }
@@ -175,19 +266,20 @@ impl Playback {
     #[must_use]
     pub fn next_wake(&self) -> Option<Duration> {
         match &self.stage {
-            Stage::Closed => None,
-            Stage::Opening(page) | Stage::Open(page) => page.next_wake(),
+            Stage::Closed | Stage::Quit => None,
+            Stage::Opening(page) | Stage::Open(page, _) => page.next_wake(),
             Stage::Closing { until } => Some(*until),
         }
     }
 
-    /// What the player screen draws; `None` without a film. While the screen slides out it keeps its last look.
+    /// What the player screen draws; `None` without a film. While the screen slides out, and after
+    /// [`quit`](Self::quit), it keeps its last look.
     #[must_use]
     pub fn view(&self, now: Duration) -> Option<PlayerView> {
         match &self.stage {
             Stage::Closed => None,
-            Stage::Opening(page) | Stage::Open(page) => Some(page.view(now)),
-            Stage::Closing { .. } => self.shown.clone(),
+            Stage::Opening(page) | Stage::Open(page, _) => Some(page.view(now)),
+            Stage::Closing { .. } | Stage::Quit => self.shown.clone(),
         }
     }
 
@@ -198,6 +290,9 @@ impl Playback {
         act: impl FnOnce(&mut Self, &mut Vec<PlaybackAction>),
     ) -> Vec<PlaybackAction> {
         let mut out = Vec::new();
+        if matches!(self.stage, Stage::Quit) {
+            return out;
+        }
         act(self, &mut out);
         let view = self.view(now);
         if view != self.shown {
@@ -223,6 +318,8 @@ impl Playback {
             strings,
         );
         page.set_texts(title, line);
+        let watching = Watching::new(&film);
+        page.position(watching.position);
         out.push(PlaybackAction::Sources(film.sources));
         out.push(PlaybackAction::Film {
             size: film.film_size,
@@ -230,21 +327,21 @@ impl Playback {
         });
         out.push(PlaybackAction::Player(Command::Open {
             playable: film.playable,
-            at: film.position,
+            at: watching.position,
             paused: page.view(now).paused,
         }));
         self.loaded = true;
-        self.stage = Stage::Open(page);
+        self.stage = Stage::Open(page, watching);
     }
 
     fn report(&mut self, event: PlayerEvent, now: Duration, out: &mut Vec<PlaybackAction>) {
-        // A crash of the engine is never one of a film before: after it no answer to a `Stop` would come.
+        // `Failed` is never held back: the engine may have crashed, and then no answer to a `Stop` would come.
         if event == PlayerEvent::State(PlayerState::Error(PlaybackError::Failed)) {
-            tracing::warn!("the player crashed");
+            tracing::warn!("the player failed");
             self.stops = 0;
             self.loaded = false;
             out.push(PlaybackAction::ReplacePlayer);
-            if matches!(self.stage, Stage::Open(_)) {
+            if matches!(self.stage, Stage::Open(..)) {
                 self.leave(now, out);
                 out.push(PlaybackAction::Toast(CANNOT_PLAY));
             }
@@ -256,14 +353,17 @@ impl Playback {
             }
             return;
         }
-        let Stage::Open(page) = &mut self.stage else {
+        let Stage::Open(page, watching) = &mut self.stage else {
             return;
         };
         match event {
             PlayerEvent::State(state) => {
                 out.push(PlaybackAction::Redraw);
                 match state {
-                    PlayerState::Ended => self.leave(now, out),
+                    PlayerState::Ended => {
+                        watching.end(out);
+                        self.leave(now, out);
+                    }
                     PlayerState::Error(error) => {
                         tracing::warn!(?error, "cannot play a video");
                         self.leave(now, out);
@@ -271,6 +371,10 @@ impl Playback {
                     }
                     _ => page.state(state, now),
                 }
+            }
+            PlayerEvent::Position(position) => {
+                page.position(position);
+                watching.moved(position, out);
             }
             PlayerEvent::Picture | PlayerEvent::Subtitles => out.push(PlaybackAction::Redraw),
             _ => {}
@@ -282,12 +386,21 @@ impl Playback {
         if self.loaded {
             out.push(PlaybackAction::Player(Command::Pause));
         }
+        // Before the change that ends playback: `koma-store` reads the keys of a finished file when it comes to it.
+        self.save(out);
         end_wish(out);
         out.push(PlaybackAction::HidePlayer);
         self.stage = Stage::Closing {
             until: now + self.slide,
         };
         self.finish_slide(now, out);
+    }
+
+    /// Saves where an open film is.
+    fn save(&mut self, out: &mut Vec<PlaybackAction>) {
+        if let Stage::Open(_, watching) = &mut self.stage {
+            watching.save(out);
+        }
     }
 
     fn finish_slide(&mut self, now: Duration, out: &mut Vec<PlaybackAction>) {
@@ -305,6 +418,20 @@ impl Playback {
         }
         out.push(PlaybackAction::ForgetFilm);
     }
+}
+
+/// From where on a film counts as watched (D10 of the plan): the last chapter in its second half that is named for the
+/// credits, else nine tenths of its length. Without a length only the end counts.
+fn watched_mark(length: Option<MediaTime>, chapters: &[Chapter]) -> Option<MediaTime> {
+    let length = length?.as_nanos();
+    let credits = chapters.iter().rev().find(|chapter| {
+        let title = chapter.title.as_deref().map(str::trim);
+        let named =
+            title.is_some_and(|title| CREDITS.iter().any(|name| title.eq_ignore_ascii_case(name)));
+        named && chapter.start.as_nanos() >= length / 2
+    });
+    let usual = MediaTime::from_nanos(length / 10 * 9);
+    Some(credits.map_or(usual, |chapter| chapter.start))
 }
 
 /// Takes the last wish back. The order matters: either `koma-open` noted its film before the cancel, and the change

@@ -94,8 +94,8 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   file by its path), what it answers, and the one opener of the player, which reads from the sources of the open film
   only.
 - `playback::{Playback, PlaybackAction}` — the session of the film on the screen, a state machine without threads or
-  clocks: `play`, `opened` (the answer of `koma-open`), `on_player`, `close` and `tick` each give what has to be done;
-  `view` is what the player screen draws and `next_wake` when `tick` is due.
+  clocks: `play`, `opened` (the answer of `koma-open`), `on_player`, `close`, `quit` and `tick` each give what has to be
+  done; `view` is what the player screen draws and `next_wake` when `tick` is due.
 - `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
 - `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
@@ -226,11 +226,20 @@ runs it yet. It holds one film at a time, from the wish for it until the screen 
 - Only the answer to the newest wish counts; any other sends nothing.
 - `close`, the end of the film and an error pause, take the wish back and hide the player. `Stop` and `ForgetFilm`
   follow when the screen has slid out. An error also gives the toast `toast-cannot-play`.
-- The toast does not say why, so the log does: a `warn` with the kind of the error, which names no file. A crash of the
-  engine is logged too, also without a film.
+- The toast does not say why, so the log does: a `warn` with the kind of the error, which names no file. `Error(Failed)`
+  is logged too, also without a film.
 - A player answers each `Stop` of a film with `State(Idle)`; until every `Stop` is answered, its reports tell of a film
-  before and are ignored. `Error(Failed)` is the exception: the engine has crashed and answers nothing any more, so the
-  player is replaced.
+  before and are ignored. `Error(Failed)` is the exception: the engine may have crashed, and then it answers nothing any
+  more, so the player is replaced.
+- With a key and a last file, the position is saved every 10 s of film, on close, on error, before another film and at
+  `quit`, and never the same one twice. The position that a film starts at counts as saved.
+- A film counts as watched from its last chapter named for the credits in the second half, else from nine tenths of its
+  length. A save at or after that mark finishes the film instead, once; below it, positions are saved again. A saved
+  position at or after the mark starts the film at zero.
+- At the end of the data a film is finished only at or after the mark, or without one. Before the mark the data stopped
+  early, as in a copy that is not complete: the position is saved as at any stop, so that opening such a copy does not
+  wipe what the whole file saved.
+- `quit` pauses and saves, sends no `Stop`, and makes every later call give nothing.
 
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
