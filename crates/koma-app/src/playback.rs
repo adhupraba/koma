@@ -72,6 +72,8 @@ enum Stage {
     Closing {
         until: Duration,
     },
+    /// The program ends.
+    Quit,
 }
 
 /// How far the film that the player has got, and what was saved of that.
@@ -234,6 +236,18 @@ impl Playback {
         })
     }
 
+    /// The program ends: an open film pauses and its position is saved. `Stop` is for the owner to send, once the
+    /// position is stored. No later call gives anything.
+    pub fn quit(&mut self, now: Duration) -> Vec<PlaybackAction> {
+        self.step(now, |it, out| {
+            if matches!(it.stage, Stage::Open(..)) {
+                out.push(PlaybackAction::Player(Command::Pause));
+                it.save(out);
+            }
+            it.stage = Stage::Quit;
+        })
+    }
+
     /// Time went by. `held` says that a menu or sheet is open.
     pub fn tick(&mut self, held: bool, now: Duration) -> Vec<PlaybackAction> {
         self.step(now, |it, out| {
@@ -249,19 +263,20 @@ impl Playback {
     #[must_use]
     pub fn next_wake(&self) -> Option<Duration> {
         match &self.stage {
-            Stage::Closed => None,
+            Stage::Closed | Stage::Quit => None,
             Stage::Opening(page) | Stage::Open(page, _) => page.next_wake(),
             Stage::Closing { until } => Some(*until),
         }
     }
 
-    /// What the player screen draws; `None` without a film. While the screen slides out it keeps its last look.
+    /// What the player screen draws; `None` without a film. While the screen slides out, and after
+    /// [`quit`](Self::quit), it keeps its last look.
     #[must_use]
     pub fn view(&self, now: Duration) -> Option<PlayerView> {
         match &self.stage {
             Stage::Closed => None,
             Stage::Opening(page) | Stage::Open(page, _) => Some(page.view(now)),
-            Stage::Closing { .. } => self.shown.clone(),
+            Stage::Closing { .. } | Stage::Quit => self.shown.clone(),
         }
     }
 
@@ -272,6 +287,9 @@ impl Playback {
         act: impl FnOnce(&mut Self, &mut Vec<PlaybackAction>),
     ) -> Vec<PlaybackAction> {
         let mut out = Vec::new();
+        if matches!(self.stage, Stage::Quit) {
+            return out;
+        }
         act(self, &mut out);
         let view = self.view(now);
         if view != self.shown {

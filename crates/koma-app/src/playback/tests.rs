@@ -849,3 +849,51 @@ fn watched_mark_prefers_late_credits() {
     let longest = i64::MAX / 10 * 9;
     assert_eq!(tenths(i64::MAX), Some(MediaTime::from_nanos(longest)));
 }
+
+fn quit(playback: &mut Playback, now: u64) -> Vec<String> {
+    texts(&playback.quit(ms(now)))
+}
+
+#[test]
+fn quitting_saves_the_position_before_stop() {
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    let look = playback.view(ms(0)).unwrap();
+    // The controls have hidden by now; nothing is drawn any more all the same.
+    let actions = quit(&mut playback, 5000);
+    assert_eq!(actions, ["player Pause", &saved(7000)]);
+    assert!(playback.view(ms(9000)) == Some(look));
+    assert_eq!(playback.next_wake(), None);
+}
+
+#[test]
+fn after_quit_nothing_happens() {
+    let opening = || {
+        let mut playback = Playback::new(SLIDE);
+        play(&mut playback, "a.mkv", 0);
+        playback
+    };
+    let closing = || {
+        let mut playback = playing_film(keyed(1));
+        close(&mut playback, 0);
+        playback
+    };
+    // Without an open film there is nothing to save.
+    for mut playback in [Playback::new(SLIDE), opening(), closing()] {
+        assert_eq!(quit(&mut playback, 10), NOTHING);
+        assert_eq!(playback.next_wake(), None);
+        assert_eq!(play(&mut playback, "b.mkv", 20), NOTHING);
+        assert_eq!(opened(&mut playback, 1, 20), NOTHING);
+        assert_eq!(error(&mut playback, PlaybackError::Failed, 20), NOTHING);
+        assert_eq!(close(&mut playback, 20), NOTHING);
+        assert_eq!(tick(&mut playback, 9000), NOTHING);
+        assert_eq!(quit(&mut playback, 9000), NOTHING);
+    }
+
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    quit(&mut playback, 10);
+    assert_eq!(position(&mut playback, 30_000), NOTHING);
+    assert_eq!(close(&mut playback, 20), NOTHING);
+    assert_eq!(quit(&mut playback, 20), NOTHING);
+}
