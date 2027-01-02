@@ -23,6 +23,7 @@ pub mod run;
 mod scan_thread;
 pub mod session;
 pub mod shutdown;
+pub mod sidecars;
 pub mod source_root;
 pub mod startup;
 pub mod store_thread;

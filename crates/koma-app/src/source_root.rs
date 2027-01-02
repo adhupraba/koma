@@ -3,7 +3,7 @@
 //! A trait, so that the tests can put a folder in memory in its place, which can also hang.
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use koma_core::{Entry, MediaSource, RootLook, Source, SourceError, VPath};
@@ -47,13 +47,18 @@ pub struct LocalRoot {
 /// its own.
 #[must_use]
 pub fn local_roots() -> SourceMaker {
-    Box::new(|source| {
-        let root = PathBuf::from(&source.root);
-        Arc::new(LocalRoot {
-            files: LocalSource::new(&root),
-            root,
-        })
-    })
+    Box::new(|source| Arc::new(LocalRoot::at(Path::new(&source.root))))
+}
+
+impl LocalRoot {
+    /// The root at `folder`. It does not touch the disk.
+    #[must_use]
+    pub fn at(folder: &Path) -> LocalRoot {
+        LocalRoot {
+            files: LocalSource::new(folder),
+            root: folder.to_path_buf(),
+        }
+    }
 }
 
 impl SourceRoot for LocalRoot {
