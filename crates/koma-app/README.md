@@ -226,11 +226,11 @@ runs it yet. It holds one film at a time, from the wish for it until the screen 
 - Only the answer to the newest wish counts; any other sends nothing.
 - `close`, the end of the film and an error pause, take the wish back and hide the player. `Stop` and `ForgetFilm`
   follow when the screen has slid out. An error also gives the toast `toast-cannot-play`.
-- The toast does not say why, so the log does: a `warn` with the kind of the error, which names no file. A crash of the
-  engine is logged too, also without a film.
+- The toast does not say why, so the log does: a `warn` with the kind of the error, which names no file. `Error(Failed)`
+  is logged too, also without a film.
 - A player answers each `Stop` of a film with `State(Idle)`; until every `Stop` is answered, its reports tell of a film
-  before and are ignored. `Error(Failed)` is the exception: the engine has crashed and answers nothing any more, so the
-  player is replaced.
+  before and are ignored. `Error(Failed)` is the exception: the engine may have crashed, and then it answers nothing any
+  more, so the player is replaced.
 - With a key and a last file, the position is saved every 10 s of film, on close, on error, before another film and at
   `quit`, and never the same one twice. The position that a film starts at counts as saved.
 - A film counts as watched from its last chapter named for the credits in the second half, else from nine tenths of its
