@@ -120,6 +120,12 @@ impl PlayerPage {
         }
     }
 
+    /// Other texts, once the film's card is known. All else of the page stays.
+    pub fn set_texts(&mut self, title: String, line: String) {
+        self.title = title;
+        self.line = line;
+    }
+
     /// The length when it is known; skipping stops there.
     pub fn set_length(&mut self, length: Option<MediaTime>) {
         self.length = length;
@@ -331,6 +337,17 @@ mod tests {
             busy: false,
         };
         assert!(page.view(ms(0)) == expected);
+    }
+
+    #[test]
+    fn the_texts_can_come_after_the_page() {
+        let mut page = playing(0);
+        page.toggle(ms(0));
+        page.state(PlayerState::Opening, ms(0));
+        page.set_texts("Film".into(), "2024".into());
+        let view = page.view(ms(500));
+        assert_eq!((view.title.as_str(), view.line.as_str()), ("Film", "2024"));
+        assert!(view.paused && view.busy, "all else stays");
     }
 
     #[test]
