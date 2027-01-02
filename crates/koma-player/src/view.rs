@@ -45,6 +45,13 @@ struct Film {
     started: bool,
 }
 
+/// The texture that pictures are drawn into.
+struct Target {
+    texture: wgpu::Texture,
+    /// Whether it has been given out, which waits until something has been drawn into it.
+    given: bool,
+}
+
 /// Draws the pictures of a [`Player`] into a texture, one film after another.
 pub struct VideoView {
     device: wgpu::Device,
@@ -52,7 +59,7 @@ pub struct VideoView {
     ambient: f32,
     renderer: Option<Renderer>,
     draw_gpu: DrawGpu,
-    texture: Option<wgpu::Texture>,
+    target: Option<Target>,
     film: Option<Film>,
     playing: bool,
     /// The renderer has lost the subtitles, so they are given again.
@@ -73,7 +80,7 @@ impl VideoView {
             ambient,
             renderer: None,
             draw_gpu: Renderer::draw_gpu,
-            texture: None,
+            target: None,
             film: None,
             playing: false,
             lost_subtitles: false,
@@ -94,7 +101,8 @@ impl VideoView {
     }
 
     /// Begins another film, whose pixels have this shape. Call it before the player gets the command that opens it:
-    /// nothing is drawn until a picture of a new epoch comes, so the film before does not show again.
+    /// nothing is drawn until a picture of another epoch comes. Once the player has stopped the film before, that keeps
+    /// its pictures away; until then a seek of it that was not drawn yet counts as another epoch too.
     pub fn film(&mut self, sample_aspect: (u32, u32)) {
         self.forget_film();
         self.reported.clear();
@@ -106,10 +114,14 @@ impl VideoView {
     }
 
     /// Draws the picture for the instant `at` when there is something new to see. `size` is the size of the screen
-    /// that shows the film, in physical pixels; nothing happens while one side is zero, or without a film. Call it on
-    /// the thread that submits to the queue.
+    /// that shows the film, in physical pixels; nothing is drawn while one side is zero, without a film, or when the
+    /// player no longer has a picture. Without a film the player is still asked for one, so that after a
+    /// [`Command::Stop`](koma_core::Command::Stop) it lets go of the last: draw once more when the player is idle.
+    /// Call it on the thread that submits to the queue.
     pub fn draw(&mut self, player: &mut Player, size: (u32, u32), at: Instant) -> Drawn {
         let Some(film) = self.film.as_mut() else {
+            // The player lets go of a picture, and of its decoder surface, only when it is asked for one.
+            player.frame_at(at);
             return Drawn::default();
         };
         if size.0 == 0 || size.1 == 0 {
@@ -124,19 +136,23 @@ impl VideoView {
             .get_or_insert_with(|| Renderer::new(&self.device));
         let mut picture = player.frame_at(at);
         let again = self.playing || picture.busy;
-        // Until a picture of another epoch comes, the player may still give one of the film before.
+        // Until a picture of another epoch comes, the player may still give one of the film before. One that is gone
+        // leaves the last: after a hardware picture the renderer has nothing to draw but black.
         film.started |= picture.discontinuity;
-        if !film.started {
+        let (true, Some(frame)) = (film.started, picture.frame) else {
             return Drawn {
                 again,
                 ..Drawn::default()
             };
-        }
+        };
         let sample_aspect = film.sample_aspect;
-        let kept = self.texture.take();
-        let kept = kept.filter(|texture| (texture.width(), texture.height()) == size);
+        let kept = self.target.take();
+        let kept = kept.filter(|kept| (kept.texture.width(), kept.texture.height()) == size);
         let is_new = kept.is_none();
-        let texture = kept.unwrap_or_else(|| video_texture(&self.device, size));
+        let mut target = kept.unwrap_or_else(|| Target {
+            texture: video_texture(&self.device, size),
+            given: false,
+        });
         // The renderer keeps the subtitles, so they are given only when they change or when it has lost them.
         let subtitled = mem::take(&mut self.lost_subtitles) || picture.fresh_subtitles;
         let mut given = Ok(());
@@ -149,8 +165,7 @@ impl VideoView {
         let mut drawn = Ok(());
         if picture.fresh || subtitled || is_new || self.retry || renderer.wants_redraw() {
             let output = output(self.ambient, &picture);
-            let frame = picture.frame;
-            if frame.is_some_and(|frame| gpu_frame(frame, sample_aspect).is_some()) {
+            if gpu_frame(frame, sample_aspect).is_some() {
                 let draw = self.draw_gpu;
                 let surface = player.draw_surface(sample_aspect, &self.queue, |surface| {
                     let done = draw(
@@ -158,7 +173,7 @@ impl VideoView {
                         &self.device,
                         &self.queue,
                         surface,
-                        &texture,
+                        &target.texture,
                         output,
                     );
                     done.map(drop)
@@ -171,12 +186,12 @@ impl VideoView {
                 if picture.fresh {
                     if let Some(slot) = picture.staged.take() {
                         renderer.upload_staged(&self.device, &self.queue, &mut encoder, slot);
-                    } else if let Some(frame) = frame {
+                    } else {
                         let source = source_frame(frame, sample_aspect);
                         uploaded = renderer.upload(&self.device, &self.queue, &source);
                     }
                 }
-                drawn = renderer.draw(&self.device, &mut encoder, &texture, output);
+                drawn = renderer.draw(&self.device, &mut encoder, &target.texture, output);
                 self.queue.submit([encoder.finish()]);
             }
         }
@@ -188,8 +203,10 @@ impl VideoView {
             .into_iter()
             .filter_map(Result::err)
             .find(|&error| self.is_news(error));
-        let shown = is_new.then(|| texture.clone());
-        self.texture = Some(texture);
+        // A failed draw into a new texture leaves the screen the picture it has.
+        let shown = (!target.given && drawn.is_ok()).then(|| target.texture.clone());
+        target.given |= drawn.is_ok();
+        self.target = Some(target);
         Drawn {
             texture: shown,
             again,
@@ -205,7 +222,7 @@ impl VideoView {
             renderer.forget_film();
         }
         self.film = None;
-        self.texture = None;
+        self.target = None;
         self.lost_subtitles = false;
         self.retry = false;
     }
@@ -227,8 +244,11 @@ impl VideoView {
     }
 }
 
-/// The texture the picture is drawn into, which a screen samples. It can be copied, so that tests can read it.
+/// The texture the picture is drawn into, which a screen samples (tests also copy it out).
 fn video_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TEXTURE_BINDING);
+    #[cfg(test)]
+    let usage = usage.union(wgpu::TextureUsages::COPY_SRC);
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("koma video picture"),
         size: wgpu::Extent3d {
@@ -240,9 +260,7 @@ fn video_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            .union(wgpu::TextureUsages::TEXTURE_BINDING)
-            .union(wgpu::TextureUsages::COPY_SRC),
+        usage,
         view_formats: &[],
     })
 }

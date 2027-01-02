@@ -49,8 +49,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   ([ADR-0025](../../docs/adr/0025-video-and-ui-composition.md)), one film after another, on the thread that submits to the `wgpu::Queue`.
   `new(device, queue, ambient)` takes the level of the glow. `set_renderer` takes a renderer made on another thread; without one, the first draw makes
   it. `film(sample_aspect)` begins a film, before the player gets the command that opens it. `draw(player, size, at) -> Drawn` draws when there is
-  something new: call it after `PlayerEvent::Picture`, `State` and `Subtitles`, after a change of size and while `Drawn::again`. `Drawn` also has
-  a texture to show from now on (a new one for each film and size) and the first error of each kind in a film. `set_playing` tells what the player
+  something new: call it after `PlayerEvent::Picture`, `State` and `Subtitles`, after a change of size and while `Drawn::again`, also without a film.
+  `Drawn` also has a texture to show from now on (a new one for each film and size, once something is drawn into it) and the first error of each
+  kind in a film. `set_playing` tells what the player
   does not: whether the film plays. `forget_film` lets go of the film and `end` of the renderer too.
 
 ## Internals
@@ -134,7 +135,10 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 
 ## Invariants
 - `VideoView` draws nothing without a film, and after `film` nothing until the first picture of another epoch: until the engine has handled `Stop`,
-  the player still gives the picture of the film before.
+  the player still gives the picture of the film before. A seek of that film which was not drawn yet counts as another epoch until then.
+- A draw without a film still asks the player for its picture. The player lets go of the picture it showed, and of its decoder surface, only when it
+  is asked for one: after `Stop`, one more `draw` is needed.
+- The screen keeps its picture when the player's is gone, and when a draw into a new texture fails.
 - `VideoView::forget_film` comes before the player stops or goes, so that the renderer holds no imported surface when FFmpeg frees its frame pool
   ([ADR-0066](../../docs/adr/0066-named-threads-instead-of-tokio.md)). It does not touch the texture, so a screen that still shows it keeps the last
   picture.

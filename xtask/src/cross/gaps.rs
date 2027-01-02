@@ -194,6 +194,12 @@ pub const GAPS: &[Gap] = &[
         reason: GPU,
     },
     Gap {
+        test: "view::tests::a_picture_gone_after_a_hardware_draw_leaves_the_last_one",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
         test: "view::tests::other_subtitles_alone_are_drawn",
         file: "crates/koma-player/src/view/tests.rs",
         also: VIEW,
@@ -206,6 +212,12 @@ pub const GAPS: &[Gap] = &[
         reason: GPU,
     },
     Gap {
+        test: "view::tests::a_texture_is_shown_only_when_it_has_been_drawn_into",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
         test: "view::tests::a_size_of_zero_draws_nothing",
         file: "crates/koma-player/src/view/tests.rs",
         also: VIEW,
@@ -213,6 +225,12 @@ pub const GAPS: &[Gap] = &[
     },
     Gap {
         test: "view::tests::nothing_is_drawn_without_a_film",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_closed_film_leaves_no_picture_in_the_player",
         file: "crates/koma-player/src/view/tests.rs",
         also: VIEW,
         reason: GPU,
@@ -278,7 +296,7 @@ pub const GAPS: &[Gap] = &[
         reason: GPU,
     },
     Gap {
-        test: "view::tests::subtitles_come_back_with_a_new_renderer",
+        test: "view::tests::a_film_after_the_end_is_drawn_with_its_subtitles",
         file: "crates/koma-player/src/view/tests.rs",
         also: VIEW,
         reason: GPU,
@@ -401,7 +419,7 @@ pub(crate) mod tests {
         let tests: BTreeSet<&str> = GAPS.iter().map(|gap| gap.test).collect();
         assert_eq!(tests.len(), GAPS.len());
         assert!(GAPS.iter().all(|gap| !gap.reason.is_empty()));
-        assert_eq!(GAPS.len(), 45);
+        assert_eq!(GAPS.len(), 48);
     }
 
     #[test]

@@ -143,6 +143,11 @@ impl Bench {
         self.origin + Duration::from_nanos(u64::try_from(self.now()).unwrap())
     }
 
+    /// Whether the player holds a picture, and with a hardware one its surface. Unlike a look at the picture, this takes none.
+    pub(crate) fn shows_a_picture(&self) -> bool {
+        self.player.shown.frame.is_some()
+    }
+
     /// How many pictures the GPU may still read.
     pub(crate) fn held(&self) -> usize {
         self.player.frames.in_flight_len()

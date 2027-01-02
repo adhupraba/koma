@@ -244,6 +244,19 @@ fn a_picture_that_is_gone_leaves_the_last_one() {
 }
 
 #[test]
+fn a_picture_gone_after_a_hardware_draw_leaves_the_last_one() {
+    let (mut stage, texture) = Stage::showing("mp4", 0);
+    let before = stage.pixels(&texture);
+    // A hardware draw leaves the renderer without an uploaded picture, as forgetting does.
+    stage.view.renderer.as_mut().unwrap().forget_film();
+    stage.command(Command::Stop);
+    assert!(stage.draw(SIZE).texture.is_none());
+    assert_eq!(stage.pixels(&texture), before);
+    // Nor is another size drawn without a picture.
+    assert!(stage.draw(OTHER_SIZE).texture.is_none());
+}
+
+#[test]
 fn other_subtitles_alone_are_drawn() {
     let (mut stage, texture) = Stage::showing("bitmap", 400);
     assert!(stage.has_subtitles());
@@ -260,6 +273,20 @@ fn another_size_gives_another_texture_with_the_picture() {
     let texture = stage.draw(OTHER_SIZE).texture.unwrap();
     assert_eq!((texture.width(), texture.height()), OTHER_SIZE);
     assert!(!is_black(&stage.pixels(&texture)));
+}
+
+#[test]
+fn a_texture_is_shown_only_when_it_has_been_drawn_into() {
+    let (mut stage, _) = Stage::showing("mp4", 0);
+    stage.fake_hardware();
+    REFUSE.set(Some(RenderError::HardwareImport));
+    let drawn = stage.draw(OTHER_SIZE);
+    assert_eq!(drawn.error, Some(RenderError::HardwareImport));
+    assert!(drawn.texture.is_none());
+    REFUSE.set(None);
+    let texture = stage.draw(OTHER_SIZE).texture.unwrap();
+    assert_eq!((texture.width(), texture.height()), OTHER_SIZE);
+    assert!(stage.draw(OTHER_SIZE).texture.is_none());
 }
 
 #[test]
@@ -288,6 +315,16 @@ fn nothing_is_drawn_without_a_film() {
     assert!(!drawn.again);
     assert!(stage.view.renderer.is_none(), "no pipelines for nothing");
     stage.view.renderer = renderer;
+}
+
+#[test]
+fn a_closed_film_leaves_no_picture_in_the_player() {
+    let (mut stage, _) = Stage::showing("mp4", 0);
+    stage.view.forget_film();
+    stage.command(Command::Stop);
+    assert!(stage.bench.shows_a_picture());
+    assert!(stage.draw(SIZE).texture.is_none());
+    assert!(!stage.bench.shows_a_picture());
 }
 
 #[test]
@@ -443,7 +480,7 @@ fn a_refused_subtitle_image_takes_the_old_one_off() {
 }
 
 #[test]
-fn subtitles_come_back_with_a_new_renderer() {
+fn a_film_after_the_end_is_drawn_with_its_subtitles() {
     let (mut stage, _) = Stage::showing("bitmap", 400);
     // As good as a new one: it holds nothing.
     let mut renderer = stage.view.renderer.take().unwrap();
