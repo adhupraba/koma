@@ -4,9 +4,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use koma_core::{
-    Card, CardKind, Command, ItemId, ItemState, MediaTime, Playable, PlaybackError, PlayerEvent,
-    PlayerState, Progress, Segment, SourceError, SourceId, TrackId, VPath,
+    Card, CardKind, Chapter, Command, FileId, ItemId, ItemKey, ItemState, MediaTime, Playable,
+    PlaybackError, PlayerEvent, PlayerState, Progress, Segment, SourceError, SourceId, TrackId,
+    VPath,
 };
+use koma_ui::input::PlayerKey;
+use koma_ui::player::PlayerIntent;
 use koma_ui::strings::Strings;
 
 use super::*;
@@ -50,6 +53,10 @@ fn text(action: &PlaybackAction) -> String {
         } => format!("film {size:?} {sample_aspect:?}"),
         PlaybackAction::ForgetFilm => "forget".to_owned(),
         PlaybackAction::Change(Change::Play { item: None, .. }) => "playing none".to_owned(),
+        PlaybackAction::Change(Change::SavePosition { key, position }) => {
+            format!("save {} {}", key.as_str(), position.as_millis())
+        }
+        PlaybackAction::Change(Change::Finish(file)) => format!("finish {}", file.0),
         PlaybackAction::Change(_) => "another change".to_owned(),
         PlaybackAction::ShowPlayer => "show".to_owned(),
         PlaybackAction::HidePlayer => "hide".to_owned(),
@@ -96,6 +103,51 @@ fn film(number: u64) -> OpenedFilm {
         film_size: (1920, 1080),
         sample_aspect: (4, 3),
     }
+}
+
+fn at(millis: i64) -> MediaTime {
+    MediaTime::from_millis(millis).unwrap()
+}
+
+/// [`film`] with a key, the file 7 and a length of 100 s, so that it counts as watched from 90 s on.
+fn keyed(number: u64) -> OpenedFilm {
+    OpenedFilm {
+        key: Some(ItemKey::movie(number)),
+        last_file: Some(FileId(7)),
+        length: Some(at(100_000)),
+        ..film(number)
+    }
+}
+
+const KEY: &str = "tmdb:movie:1";
+
+fn saved(time: i64) -> String {
+    format!("save {KEY} {time}")
+}
+
+fn chapter(start: i64, title: &str) -> Chapter {
+    Chapter {
+        start: at(start),
+        title: Some(title.to_owned()),
+    }
+}
+
+fn answer(playback: &mut Playback, film: OpenedFilm, now: u64) -> Vec<String> {
+    let answer = Ok(Box::new(film));
+    texts(&playback.opened(answer, &Strings::english(), ms(now)))
+}
+
+fn position(playback: &mut Playback, time: i64) -> Vec<String> {
+    report(playback, PlayerEvent::Position(at(time)), 0)
+}
+
+/// A session in which this answer to the first wish plays since time 0.
+fn playing_film(film: OpenedFilm) -> Playback {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    answer(&mut playback, film, 0);
+    state(&mut playback, PlayerState::Playing, 0);
+    playback
 }
 
 fn play(playback: &mut Playback, path: &str, now: u64) -> Vec<String> {
@@ -516,4 +568,284 @@ fn a_crash_of_the_engine_is_logged() {
     let (_, log) = logged(|| error(&mut playback, PlaybackError::Failed, 0));
     assert!(log.contains("WARN"), "{log}");
     assert!(log.contains("the player failed"), "{log}");
+}
+
+#[test]
+fn the_page_knows_where_the_film_is() {
+    let mut playback = playing_film(keyed(1));
+    let skip = |playback: &mut Playback, now: u64| {
+        let Stage::Open(page, ..) = &mut playback.stage else {
+            panic!("no film is open");
+        };
+        page.key(PlayerKey::Forward10, ms(now))
+    };
+    assert_eq!(skip(&mut playback, 0), Some(PlayerIntent::Seek(at(15_000))));
+    assert_eq!(playback.tick(false, ms(300)).len(), 0);
+    position(&mut playback, 30_000);
+    let seek = Some(PlayerIntent::Seek(at(40_000)));
+    assert_eq!(skip(&mut playback, 1000), seek);
+}
+
+#[test]
+fn a_position_is_saved_every_ten_seconds_of_playing() {
+    // It starts at 5 s.
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(position(&mut playback, 14_999), NOTHING);
+    assert_eq!(position(&mut playback, 15_000), [saved(15_000)]);
+    assert_eq!(position(&mut playback, 24_999), NOTHING);
+    assert_eq!(position(&mut playback, 25_000), [saved(25_000)]);
+}
+
+#[test]
+fn closing_saves() {
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    let expected = [
+        "player Pause",
+        &saved(7000),
+        "cancel",
+        "playing none",
+        "hide",
+    ];
+    assert_eq!(close(&mut playback, 10), expected);
+    assert_eq!(
+        tick(&mut playback, 460),
+        ["player Stop", "forget", "render"]
+    );
+}
+
+#[test]
+fn playing_another_film_saves_and_stops_the_first() {
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    let expected = [
+        &saved(7000),
+        "player Stop",
+        "forget",
+        "cancel",
+        "playing none",
+        "show",
+        "open 2 b.mkv",
+        "render",
+    ];
+    assert_eq!(play(&mut playback, "b.mkv", 10), expected);
+}
+
+#[test]
+fn an_error_saves_the_position() {
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    let actions = error(&mut playback, PlaybackError::InvalidData, 0);
+    let expected = [
+        "redraw",
+        "player Pause",
+        &saved(7000),
+        "cancel",
+        "playing none",
+        "hide",
+        TOAST,
+    ];
+    assert_eq!(actions, expected);
+
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    let actions = error(&mut playback, PlaybackError::Failed, 0);
+    let expected = [
+        "replace",
+        &saved(7000),
+        "cancel",
+        "playing none",
+        "hide",
+        TOAST,
+    ];
+    assert_eq!(actions, expected);
+}
+
+#[test]
+fn events_before_the_answer_to_stop_are_ignored() {
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 50_000);
+    close(&mut playback, 100);
+    play(&mut playback, "b.mkv", 200);
+    let other = OpenedFilm {
+        position: MediaTime::ZERO,
+        ..keyed(2)
+    };
+    answer(&mut playback, other, 200);
+    // The film before still reports.
+    assert_eq!(position(&mut playback, 50_000), NOTHING);
+    assert_eq!(state(&mut playback, PlayerState::Idle, 200), NOTHING);
+    state(&mut playback, PlayerState::Opening, 200);
+    assert_eq!(position(&mut playback, 1000), NOTHING);
+    assert_eq!(close(&mut playback, 300)[1], "save tmdb:movie:2 1000");
+}
+
+#[test]
+fn without_a_key_nothing_is_saved() {
+    let no_key = OpenedFilm {
+        key: None,
+        ..keyed(1)
+    };
+    let no_file = OpenedFilm {
+        last_file: None,
+        ..keyed(1)
+    };
+    for film in [no_key, no_file] {
+        let mut playback = playing_film(film);
+        assert_eq!(position(&mut playback, 20_000), NOTHING);
+        assert_eq!(position(&mut playback, 95_000), NOTHING);
+        let actions = state(&mut playback, PlayerState::Ended, 0);
+        let expected = ["redraw", "player Pause", "cancel", "playing none", "hide"];
+        assert_eq!(actions, expected);
+    }
+}
+
+#[test]
+fn past_the_mark_the_film_is_finished_once() {
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(position(&mut playback, 89_999), [saved(89_999)]);
+    // Only when the next save is due.
+    assert_eq!(position(&mut playback, 90_000), NOTHING);
+    assert_eq!(position(&mut playback, 99_999), ["finish 7"]);
+    assert_eq!(position(&mut playback, 100_000), NOTHING);
+    let actions = close(&mut playback, 10);
+    assert_eq!(actions, ["player Pause", "cancel", "playing none", "hide"]);
+
+    // Closing finishes too, at the mark and before the next save.
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 89_000);
+    position(&mut playback, 90_000);
+    assert_eq!(close(&mut playback, 10)[1], "finish 7");
+}
+
+#[test]
+fn a_film_with_credits_is_finished_when_they_start() {
+    let mut film = keyed(1);
+    let segment = film.playable.segments()[0].clone();
+    let chapters = vec![chapter(60_000, "Credits")];
+    film.playable = Playable::new(vec![segment], chapters, Vec::new()).unwrap();
+    let mut playback = playing_film(film);
+    assert_eq!(position(&mut playback, 60_000), ["finish 7"]);
+}
+
+#[test]
+fn going_back_before_the_mark_saves_again() {
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(position(&mut playback, 95_000), ["finish 7"]);
+    // At once, also though 10 s have not gone by.
+    assert_eq!(position(&mut playback, 89_000), [saved(89_000)]);
+    assert_eq!(position(&mut playback, 95_000), NOTHING);
+    assert_eq!(close(&mut playback, 10)[1], "finish 7");
+}
+
+#[test]
+fn the_end_finishes_and_closes() {
+    let expected = [
+        "redraw",
+        "finish 7",
+        "player Pause",
+        "cancel",
+        "playing none",
+        "hide",
+    ];
+    // Also before the mark, and nothing is saved after it.
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 7000);
+    assert_eq!(state(&mut playback, PlayerState::Ended, 0), expected);
+    assert_eq!(
+        tick(&mut playback, 450),
+        ["player Stop", "forget", "render"]
+    );
+
+    // Once.
+    let mut playback = playing_film(keyed(1));
+    position(&mut playback, 95_000);
+    let actions = state(&mut playback, PlayerState::Ended, 0);
+    let expected = ["redraw", "player Pause", "cancel", "playing none", "hide"];
+    assert_eq!(actions, expected);
+}
+
+#[test]
+fn a_film_that_did_not_move_saves_nothing() {
+    let closed = ["player Pause", "cancel", "playing none", "hide"];
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(close(&mut playback, 10), closed);
+
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(position(&mut playback, 5000), NOTHING);
+    assert_eq!(close(&mut playback, 10), closed);
+
+    // One that starts over, because its position is past the mark.
+    let past = OpenedFilm {
+        position: at(95_000),
+        ..keyed(1)
+    };
+    let mut playback = playing_film(past);
+    assert_eq!(position(&mut playback, 0), NOTHING);
+    assert_eq!(close(&mut playback, 10), closed);
+}
+
+#[test]
+fn a_position_past_the_mark_starts_at_the_beginning() {
+    for (saved, start) in [(89_999, 89_999), (90_000, 0), (100_000, 0), (150_000, 0)] {
+        let mut playback = Playback::new(SLIDE);
+        play(&mut playback, "a.mkv", 0);
+        let film = OpenedFilm {
+            position: at(saved),
+            ..keyed(1)
+        };
+        let expected = format!("player open a.mkv at {start} paused false");
+        assert_eq!(answer(&mut playback, film, 0)[2], expected, "{saved}");
+    }
+}
+
+#[test]
+fn without_a_length_there_is_no_mark() {
+    assert_eq!(watched_mark(None, &[chapter(60_000, "Credits")]), None);
+
+    let film = OpenedFilm {
+        length: None,
+        position: at(500_000),
+        ..keyed(1)
+    };
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    let actions = answer(&mut playback, film, 0);
+    assert_eq!(actions[2], "player open a.mkv at 500000 paused false");
+    assert_eq!(position(&mut playback, 900_000), [saved(900_000)]);
+}
+
+#[test]
+fn watched_mark_prefers_late_credits() {
+    let mark = |chapters: &[Chapter]| watched_mark(Some(at(100_000)), chapters);
+    let usual = Some(at(90_000));
+    assert_eq!(mark(&[]), usual);
+    assert_eq!(mark(&[chapter(0, "Credits")]), usual);
+    assert_eq!(mark(&[chapter(49_999, "Credits")]), usual);
+    assert_eq!(mark(&[chapter(50_000, "Credits")]), Some(at(50_000)));
+    for name in ["credits", "END CREDITS", "Closing Credits", " Ending\t"] {
+        let found = mark(&[chapter(60_000, name)]);
+        assert_eq!(found, Some(at(60_000)), "{name}");
+    }
+    for name in ["Opening credits", "The ending", "Credits 2", ""] {
+        assert_eq!(mark(&[chapter(60_000, name)]), usual, "{name}");
+    }
+    let unnamed = Chapter {
+        start: at(60_000),
+        title: None,
+    };
+    assert_eq!(mark(&[unnamed]), usual);
+    let several = [
+        chapter(0, "Credits"),
+        chapter(60_000, "Credits"),
+        chapter(70_000, "Ending"),
+        chapter(95_000, "Scene"),
+    ];
+    assert_eq!(mark(&several), Some(at(70_000)));
+
+    // It divides before it multiplies, so that nothing overflows.
+    let tenths = |nanos| watched_mark(Some(MediaTime::from_nanos(nanos)), &[]);
+    assert_eq!(tenths(19), Some(MediaTime::from_nanos(9)));
+    let longest = i64::MAX / 10 * 9;
+    assert_eq!(tenths(i64::MAX), Some(MediaTime::from_nanos(longest)));
 }
