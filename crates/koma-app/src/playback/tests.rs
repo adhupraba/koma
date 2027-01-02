@@ -61,14 +61,40 @@ fn text(action: &PlaybackAction) -> String {
         PlaybackAction::Change(_) => "another change".to_owned(),
         PlaybackAction::ShowPlayer => "show".to_owned(),
         PlaybackAction::HidePlayer => "hide".to_owned(),
+        PlaybackAction::Media(state) => media_text(state),
         PlaybackAction::Render => "render".to_owned(),
         PlaybackAction::Redraw => "redraw".to_owned(),
         PlaybackAction::Toast(key) => (*key).to_owned(),
     }
 }
 
+/// All but what the system is told, which [`told`] gives: it goes to a thread of its own, in no order with the rest.
 fn texts(actions: &[PlaybackAction]) -> Vec<String> {
-    actions.iter().map(text).collect()
+    let media = |action: &&PlaybackAction| !matches!(action, PlaybackAction::Media(_));
+    actions.iter().filter(media).map(text).collect()
+}
+
+/// What the system is told by these actions.
+fn told(actions: &[PlaybackAction]) -> Vec<String> {
+    let media = |action: &&PlaybackAction| matches!(action, PlaybackAction::Media(_));
+    actions.iter().filter(media).map(text).collect()
+}
+
+fn media_text(state: &MediaState) -> String {
+    let Some(now) = &state.now else {
+        assert!(
+            *state == MediaState::default(),
+            "without a film nothing is left"
+        );
+        return "no film".to_owned();
+    };
+    let title = now.title.as_deref().unwrap();
+    let line = now.subtitle.as_deref().unwrap();
+    assert_eq!((&now.album, &now.art_url), (&None, &None));
+    let length = now.duration.map(|length| length.as_secs());
+    let position = state.position.as_millis();
+    let (status, awake) = (state.status, state.awake);
+    format!("{title} ({line}) {status:?} at {position} of {length:?} awake {awake}")
 }
 
 const NOTHING: [&str; 0] = [];
@@ -1299,4 +1325,67 @@ fn a_media_seek_ends_a_run_of_skips() {
     assert_eq!(sought, [seek(20_000), saved(20_000)]);
     assert_eq!(tick(&mut playback, 600), NOTHING, "the skips do not win");
     assert_eq!(forward(&mut playback, 1000), [seek(30_000), saved(30_000)]);
+}
+
+/// What the system is told of the film of [`keyed`].
+fn told_of(status: &str, time: i64, awake: bool) -> [String; 1] {
+    [format!(
+        "a.mkv (Films) {status} at {time} of Some(100) awake {awake}"
+    )]
+}
+
+#[test]
+fn the_system_is_told_what_plays() {
+    let strings = Strings::english();
+    let mut playback = Playback::new(SLIDE);
+    let actions = playback.play(video("a.mkv"), &strings, ms(0));
+    assert_eq!(told(&actions), NOTHING, "nothing is open yet");
+    let actions = playback.opened(Ok(Box::new(keyed(1))), &strings, ms(0));
+    assert_eq!(told(&actions), told_of("Playing", 5000, true));
+    let mut report = |event| told(&playback.on_player(event, ms(0)));
+    let position = PlayerEvent::Position(at(6000));
+    assert_eq!(report(position), told_of("Playing", 6000, true));
+    assert_eq!(report(position), NOTHING, "the same again");
+    assert_eq!(report(PlayerEvent::Picture), NOTHING);
+
+    let actions = playback.play(video("b.mkv"), &strings, ms(0));
+    assert_eq!(told(&actions), ["no film"]);
+    let actions = playback.opened(Ok(Box::new(film(2))), &strings, ms(0));
+    let second = "a.mkv (Films) Playing at 5000 of None awake true";
+    assert_eq!(told(&actions), [second]);
+    assert_eq!(told(&playback.close(ms(0))), ["no film"]);
+    assert_eq!(told(&playback.tick(false, ms(450))), NOTHING);
+}
+
+#[test]
+fn the_computer_stays_awake_only_while_playing() {
+    let mut playback = playing_film(keyed(1));
+    let mut report = |state| told(&playback.on_player(PlayerEvent::State(state), ms(0)));
+    // Waiting for data and seeking are part of playing.
+    assert_eq!(report(PlayerState::Buffering), NOTHING);
+    assert_eq!(report(PlayerState::Seeking), NOTHING);
+    let pause = told(&playback.toggle(ms(0)));
+    assert_eq!(pause, told_of("Paused", 5000, false));
+    let resume = told(&playback.toggle(ms(0)));
+    assert_eq!(resume, told_of("Playing", 5000, true));
+
+    let ends = [
+        PlayerState::Ended,
+        PlayerState::Error(PlaybackError::InvalidData),
+        PlayerState::Error(PlaybackError::Failed),
+    ];
+    for end in ends {
+        let mut playback = playing_film(keyed(1));
+        let actions = playback.on_player(PlayerEvent::State(end), ms(0));
+        assert_eq!(told(&actions), ["no film"], "{end:?}");
+    }
+    let mut playback = playing_film(keyed(1));
+    assert_eq!(told(&playback.quit(ms(0))), ["no film"]);
+
+    // A film that is paused while it opens is open and paused.
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    assert_eq!(told(&playback.toggle(ms(0))), NOTHING);
+    let actions = playback.opened(Ok(Box::new(keyed(1))), &Strings::english(), ms(0));
+    assert_eq!(told(&actions), told_of("Paused", 5000, false));
 }
