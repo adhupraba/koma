@@ -267,10 +267,11 @@ impl Opening {
         }
         // Read again: the fingerprint can move a copy to the items of the other one, and it gives a moved file its old
         // row.
-        let file = self
-            .read(self.databases.file_at(&file.path))?
-            .ok_or(OpenError::Missing)?;
-        let mut found = self.read(self.version_of(root, &file, wished))?;
+        let again = self.databases.file_at(&file.path).and_then(|now| {
+            // The row that was read before serves when a scan has dropped the file meanwhile.
+            self.version_of(root, now.as_ref().unwrap_or(file), wished)
+        });
+        let mut found = self.read(again)?;
         // Cards answer for any id, so there is one for an item.
         let items: Vec<ItemId> = found.item.into_iter().collect();
         found.card = self.read(self.databases.cards(&items))?.pop();
