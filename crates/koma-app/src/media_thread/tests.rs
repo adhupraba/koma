@@ -23,6 +23,8 @@ struct Refusals {
     status: Option<MediaControlsError>,
     position: Option<MediaControlsError>,
     sleep: Option<SleepError>,
+    /// The first call that starts with this panics, once.
+    panic: Option<&'static str>,
 }
 
 struct Fake {
@@ -34,7 +36,12 @@ struct Fake {
 
 impl Fake {
     fn tell(&self, call: String) {
+        let panics = lock(&self.refusals)
+            .panic
+            .take_if(|start| call.starts_with(*start))
+            .is_some();
         self.calls.send(call).ok();
+        assert!(!panics, "the port panics");
     }
 
     fn refusals(&self) -> Refusals {
@@ -99,6 +106,7 @@ struct Told {
     teller: Teller,
     calls: Receiver<String>,
     refusals: Arc<Mutex<Refusals>>,
+    log: String,
 }
 
 impl Told {
@@ -109,11 +117,15 @@ impl Told {
             teller,
             calls,
             refusals,
+            log: String::new(),
         }
     }
 
+    /// Tells under a log, also where no test reads it: tracing can leave out for good a line that a thread without a
+    /// subscriber reaches first, and the tests run side by side.
     fn tell(&mut self, state: MediaState) -> Vec<String> {
-        self.teller.tell(state);
+        let ((), log) = logged(|| self.teller.tell(state));
+        self.log.push_str(&log);
         self.calls.try_iter().collect()
     }
 
@@ -229,6 +241,35 @@ fn a_lost_connection_is_made_again_with_the_next_film() {
 }
 
 #[test]
+fn a_panic_of_the_port_ends_only_that_state() {
+    let calls = ["awake", "connect", "show", "status", "position"];
+    for (done, call) in calls.into_iter().enumerate() {
+        let mut told = Told::new();
+        told.refuse(|it| it.panic = Some(call));
+        // What comes after the call that panics is not tried.
+        assert_eq!(told.tell(playing("A", 0)), all_of_a(0)[..=done]);
+        assert!(told.log.contains("ERROR"), "{call}: {}", told.log);
+        let line = "telling the system panicked";
+        assert!(told.log.contains(line), "{call}: {}", told.log);
+        // Positions come four times a second; each try would panic again.
+        assert_eq!(told.tell(playing("A", 1)), NOTHING, "{call}");
+        let next = [
+            "awake true",
+            "connect",
+            "show B",
+            "status Playing",
+            "position 1",
+        ];
+        assert_eq!(told.tell(playing("B", 1)), next, "{call}");
+    }
+
+    let mut told = Told::new();
+    told.refuse(|it| it.panic = Some("show"));
+    told.tell(playing("Quiet Harbour", 0));
+    assert!(!told.log.contains("Quiet Harbour"), "{}", told.log);
+}
+
+#[test]
 fn a_refusal_is_logged_by_its_kind() {
     let refusal = |connect, sleep| {
         let mut told = Told::new();
@@ -236,10 +277,8 @@ fn a_refusal_is_logged_by_its_kind() {
             it.connect = Some(connect);
             it.sleep = Some(sleep);
         });
-        logged(|| {
-            told.tell(playing("A", 0));
-        })
-        .1
+        told.tell(playing("A", 0));
+        told.log
     };
     let log = refusal(MediaControlsError::Unsupported, SleepError::Unsupported);
     assert_eq!(log, "", "a system without the services is no news");
@@ -250,11 +289,8 @@ fn a_refusal_is_logged_by_its_kind() {
 
     let mut told = Told::new();
     told.refuse(|it| it.position = Some(MediaControlsError::Disconnected));
-    let log = logged(|| {
-        told.tell(playing("A", 0));
-    })
-    .1;
-    assert!(log.contains("Disconnected"), "{log}");
+    told.tell(playing("A", 0));
+    assert!(told.log.contains("Disconnected"), "{}", told.log);
 }
 
 /// The calls of the thread up to `last`.

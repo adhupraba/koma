@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use koma_platform::{MediaControlsError, NowPlaying, PlaybackStatus, SleepError};
 
+use crate::crash::catch_non_fatal;
 use crate::threads::ThreadGroup;
 use crate::workers::lock;
 
@@ -158,9 +159,19 @@ impl Teller {
         }
     }
 
-    /// Tells what changed since the state before. The media keys are claimed for the first film, and again for the
-    /// next one after a failure, so a service that fails is tried once for each film.
+    /// Tells what changed since the state before. A panic in a call ends only this state (ADR-0066): it counts as
+    /// told, so that the next positions do not try again, and the next film claims the media keys anew.
     fn tell(&mut self, state: MediaState) {
+        if catch_non_fatal(|| self.changes(&state)).is_err() {
+            self.connected = false;
+            tracing::error!("telling the system panicked");
+        }
+        self.last = state;
+    }
+
+    /// The calls for `state`. The media keys are claimed for the first film, and again for the next one after a
+    /// failure, so a service that fails is tried once for each film.
+    fn changes(&mut self, state: &MediaState) {
         let another = state.now.is_some() && state.now != self.last.now;
         // Not with each state: positions come four times a second.
         if (state.awake != self.last.awake || (another && state.awake))
@@ -176,12 +187,11 @@ impl Teller {
             }
         }
         if self.connected
-            && let Err(error) = self.report(&state, connects)
+            && let Err(error) = self.report(state, connects)
         {
             self.connected = false;
             log_controls(error);
         }
-        self.last = state;
     }
 
     /// The parts of `state` that differ from the last one, or `all` of them.

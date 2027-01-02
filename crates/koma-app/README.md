@@ -267,6 +267,8 @@ Only the newest state waits. Nothing runs it yet; the port to the system comes w
   changed. After a claim that failed, or a call that did, the next film claims again and is told all three.
 - Sleep is prevented or allowed when that changes, and asked for again for another film that plays.
 - A system without one of the services is logged at `debug`, any other failure at `warn`, both without a title.
+- A panic in a call ends only that state (ADR-0066): it is logged at `error` without a title, and the next film claims
+  the media keys again.
 - `join_within` ends the thread, which drops the port and so lets go of sleep and of the keys. A service that hangs does
   not hold the end of the program.
 

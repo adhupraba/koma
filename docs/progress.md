@@ -155,6 +155,8 @@ Step 11, pull request 10c-4 (`feat/media-thread-step11-10c4`, 2027-01-02, the th
 - For 10d: send `PlaybackAction::Media` to `MediaThread::set`, and end the thread with `join_within` inside the limit of the workers.
 - For 10d, not settled here (review of 10c-3): each seek of the media keys writes a position, one change for `koma-store`, where 256 may wait before changes are refused, and a system panel can send a seek for each move of its slider. The commands come in through the port, which does not exist yet: where it hands them to the interface, let a waiting seek give way to a newer one. `SeekRelative` steps have to be added up, not dropped.
 - A media service that fails is tried again only with the next film, sleep inhibition also at the next resume.
+- Found by the review of 10c-4 and fixed: a panic in a call of the port ended `koma-media` until the next start, so later
+  films had no media keys and did not keep the computer awake. It now ends only that state.
 
 Step 11, pull request 10c-3 (merged #205, 2027-01-02, keys, media commands and `PlayerEvents`):
 - Ruling (2027-01-02, from the review of 10c-2): a seek or drag from before the watched mark to it or past it counts for nothing until the film has played 1 s on from there. Until then a close, another film, quitting and the end of the data neither mark the film nor save that position. So the end of an incomplete copy that is sought past its data marks nothing. This narrows "a close or end at or after the mark finishes" of D10.
