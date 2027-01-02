@@ -36,6 +36,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   Languages from both become BCP 47 tags: `und`, also with subtags, and an empty tag give none; the whole string, or else the part before the first
   `-`, can be an ISO 639 code or an English name (`ger-CH` becomes `de-CH`), and a tag that is not known is kept in lower case. A trailing `-` is
   dropped. Matching a language must ignore case.
+- `display_time(now, refresh_millihertz) -> Instant` — when a picture drawn at `now` is expected on the screen: one
+  refresh period later, and that of 60 Hz when the monitor does not tell its rate. It is the moment to give `frame_at`.
 - `source_frame(frame, sample_aspect) -> SourceFrame<'_>` — borrows a decoded [`VideoFrame`](../koma-ffmpeg/README.md)'s planes, colour description and
   HDR metadata for [`koma-render`](../koma-render/README.md) without copying; missing planes become empty slices with stride 0 so `SourceFrame::check`
   reports them. The video stream's `VideoInfo::sample_aspect_ratio` gives the sample aspect ratio (`(0, 1)` when unknown).
