@@ -515,5 +515,5 @@ fn a_crash_of_the_engine_is_logged() {
     let mut playback = Playback::new(SLIDE);
     let (_, log) = logged(|| error(&mut playback, PlaybackError::Failed, 0));
     assert!(log.contains("WARN"), "{log}");
-    assert!(log.contains("the player crashed"), "{log}");
+    assert!(log.contains("the player failed"), "{log}");
 }

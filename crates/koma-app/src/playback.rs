@@ -240,7 +240,7 @@ impl Playback {
     fn report(&mut self, event: PlayerEvent, now: Duration, out: &mut Vec<PlaybackAction>) {
         // A crash of the engine is never one of a film before: after it no answer to a `Stop` would come.
         if event == PlayerEvent::State(PlayerState::Error(PlaybackError::Failed)) {
-            tracing::warn!("the player crashed");
+            tracing::warn!("the player failed");
             self.stops = 0;
             self.loaded = false;
             out.push(PlaybackAction::ReplacePlayer);
