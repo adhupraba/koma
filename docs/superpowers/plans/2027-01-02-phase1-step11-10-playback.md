@@ -21,6 +21,8 @@
 
 **10b came in two (2027-01-02):** the whole of Tasks 5 to 8 counted 124 mutants, 110 of them in `koma-app`, and a Windows shard of it was likely to need more than 900 s (an estimate from the times of earlier pull requests). 10b-1 (`feat/prepare-step11-10b1`) holds Tasks 5 and 6, 10b-2 (`feat/prepare-step11-10b`) Tasks 7 and 8. In Task 8 the file is read again after `fingerprint_now`: a renamed or moved file takes its old row, and with it another id.
 
+**10b-2 came in two as well (2027-01-02):** as one pull request (#200, 110 mutants) the Windows shard of `gate / windows-x64` took 985 s of 900 for its 55 mutants. 10b-2a (`feat/prepare-step11-10b2a`) holds Task 7 and the types that Task 8 starts from (`film.rs`), 10b-2b (`feat/prepare-step11-10b2b`, on top of it) the thread `koma-open`. `sidecars::discover` and `film::path_in_sources` are public in 10b-2a only, because their one caller is in 10b-2b.
+
 **Written:** 2027-01-02 at `main` `ff0d4ed`. Names and signatures were read in the code. One thing was compiled: `Player`, `Renderer`, `HwDecodeCap` and `wgpu::Texture` are `Send`. Nothing was measured; the mutant counts are estimates.
 
 ## Global Constraints
