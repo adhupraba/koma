@@ -21,6 +21,7 @@ pub mod online;
 mod open_thread;
 pub mod outbox;
 pub mod pictures;
+pub mod playback;
 pub mod run;
 mod scan_thread;
 pub mod session;

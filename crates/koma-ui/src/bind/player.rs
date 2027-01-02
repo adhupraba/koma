@@ -67,4 +67,5 @@ pub(super) fn show_strings(global: &ui::Strings<'_>, text: &dyn Fn(&str) -> Shar
     global.set_player_play(text("player-play"));
     global.set_player_pause(text("player-pause"));
     global.set_player_loading(text("player-loading"));
+    global.set_toast_cannot_play(text("toast-cannot-play"));
 }

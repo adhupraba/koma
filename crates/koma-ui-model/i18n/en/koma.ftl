@@ -259,3 +259,4 @@ player-pause = Pause
 player-loading = Loading
 player-episode = Season { $season }, episode { $episode }: { $title }
 player-episode-number = Episode { $episode }: { $title }
+toast-cannot-play = This video cannot be played

@@ -23,12 +23,20 @@
 
 **10b-2 came in two as well (2027-01-02):** as one pull request (#200, 110 mutants) the Windows shard of `gate / windows-x64` took 985 s of 900 for its 55 mutants. 10b-2a (`feat/prepare-step11-10b2a`, merged, #201) holds Task 7 and the types that Task 8 starts from (`film.rs`), 10b-2b (`feat/prepare-step11-10b2b`, on top of it) the thread `koma-open`. `sidecars::discover` and `film::path_in_sources` are public in 10b-2a only, because their one caller is in 10b-2b.
 
+**10c came in four (2027-01-02):** counted on a sketch of its three files it was about 143 mutants, all but one in `koma-app`. 10c-1 (`feat/playback-step11-10c1`) is the session that opens, plays, fails and closes a film (Task 9 in part); 10c-2 adds positions, the watched mark, quitting and `PlayerEvents` (the rest of the saving in Task 9, Task 10 without `tests/playback.rs`); 10c-3 the keys, the media commands and the test with a real player; 10c-4 the thread `koma-media` (Task 11 without `media_port.rs`, which moves to 10d, because only `main.rs` can declare it). Each holds at most 45 mutants. Changed in 10c-1:
+- `play` takes `&Strings` too: while the film opens, the screen shows its file name. `PlayerPage::set_texts` puts the title in when the answer has come.
+- `PlaybackAction::Media` comes with 10c-4, `key`, `toggle`, `wake`, `on_media` and `set_slide` with 10c-3, `quit` with 10c-2.
+- `Render` says that `view` gives something else; `Redraw` asks for a video picture, after each accepted state, picture and subtitle report. While the screen slides out, `view` gives its last look, so no `Render` comes then.
+- `play` first ends the film before: `Stop` if the player has it, `ForgetFilm`, `CancelOpen`, `Change::Play { item: None }`. The last three are sent also when nothing played. `CancelOpen` comes before the change, so that the note of the old wish is undone whatever `koma-open` was doing. An answer with an old number therefore sends nothing; an error that answers the current wish closes the player, and that sends the change.
+- `Error(Failed)` is never ignored, unlike what D5 says of other reports: a crashed engine answers no `Stop`. The player is replaced, and a `Stop` is counted only when the player has a film.
+- The toast is a key, `toast-cannot-play`, a new message.
+
 **Written:** 2027-01-02 at `main` `ff0d4ed`. Names and signatures were read in the code. One thing was compiled: `Player`, `Renderer`, `HwDecodeCap` and `wgpu::Texture` are `Send`. Nothing was measured; the mutant counts are estimates.
 
 ## Global Constraints
 - **The owner's desktop:** never change a display mode, refresh rate, colour mode or GPU profile; never start a full-screen or maximised GPU run without asking the owner first. Use a private X server or a normal window, one GPU run at a time, under the shared GPU lock and the memory cap. Stop only programs that you started.
 - **The owner's media files must not be used.** Tests and runs use `crates/koma-ffmpeg/tests/media/` or clips made with FFmpeg's test sources below the git-ignored `target/`.
-- **Mutation budget:** 900 s for each CI shard. After each task count with `cargo mutants --list --in-diff`. Stop and split above 130 in a pull request, 110 in `koma-app`, 25 in `koma-ui`, 35 in `koma-render` or 75 in `koma-player`.
+- **Mutation budget:** 900 s for each CI shard. After each task count with `cargo mutants --list --in-diff`. Stop and split above 130 in a pull request, 110 in `koma-app`, 25 in `koma-ui`, 35 in `koma-render` or 75 in `koma-player`. From 10c on (2027-01-02): a Windows shard can spend about 400 s of its 900 s on the baseline build before the first mutant, so a pull request of `koma-app` stops at 45.
 - 100 % coverage. `window.rs` and `gpu.rs` of `koma-app` stay excluded, so they hold no decision: an `if` on playback belongs in a tested module.
 - Only the UI thread submits to the graphics queue. The UI thread never opens a file, waits for a database or for D-Bus.
 - No allocation for each frame while drawing. No log for each frame above `trace`.

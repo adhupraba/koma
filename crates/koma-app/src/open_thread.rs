@@ -393,7 +393,7 @@ fn demux_error(error: &FfmpegError) -> OpenError {
     }
 }
 
-fn file_name(path: &VPath) -> &str {
+pub(crate) fn file_name(path: &VPath) -> &str {
     let path = path.path();
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }

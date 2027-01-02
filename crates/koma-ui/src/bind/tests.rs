@@ -2202,6 +2202,10 @@ fn the_window_has_its_texts() {
         "Can’t refresh metadata right now."
     );
     assert_eq!(strings.get_pick_folder_title(), "Choose a folder");
+    assert_eq!(
+        strings.get_toast_cannot_play(),
+        "This video cannot be played"
+    );
 }
 
 #[test]
