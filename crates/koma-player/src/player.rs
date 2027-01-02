@@ -1,7 +1,7 @@
 //! The player: a handle to the engine and its threads.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::io;
 use std::sync::mpsc::{self, Receiver};
@@ -235,21 +235,21 @@ impl Player {
 
     /// Lets `draw` submit the shown hardware picture, and keeps its surface until the GPU is done with the
     /// submissions made so far. `None` without a hardware picture; after an error of `draw` nothing is held.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the video view calls it"))]
     pub(crate) fn draw_surface<E>(
         &mut self,
         sample_aspect: (u32, u32),
         queue: &wgpu::Queue,
         draw: impl FnOnce(&GpuFrame<'_>) -> Result<(), E>,
     ) -> Option<Result<(), E>> {
-        let frame = self.shown.frame.as_ref()?;
-        let drawn = draw(&gpu_frame(frame, sample_aspect)?);
-        if drawn.is_ok()
+        let frame = self.shown.frame.as_ref();
+        let surface = frame.and_then(|frame| gpu_frame(frame, sample_aspect));
+        let drawn = surface.map(|surface| draw(&surface));
+        if matches!(drawn, Some(Ok(())))
             && let Some(ticket) = self.defer_release()
         {
             queue.on_submitted_work_done(move || ticket.complete());
         }
-        Some(drawn)
+        drawn
     }
 
     /// Keeps the currently shown [`VideoFrame`] alive until the returned [`ReleaseTicket`] completes,

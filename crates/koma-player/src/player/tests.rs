@@ -13,8 +13,9 @@ use koma_core::{
 
 use super::*;
 use crate::resolve::{Sidecar, playable};
+use crate::subtitles::CanvasQueue;
 use crate::test_media::{
-    AV1_FLAC_MKV, FakeDevice, H264_AAC_MP4, HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV,
+    AV1_FLAC_MKV, FakeDevice, H264_AAC_MP4, HDR10_META_MKV, HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV,
     SUBS_BITMAP_MKV, SUBS_SRT, info, path, shared_gpu,
 };
 use crate::worker::{Job, Start, Step, lock};
@@ -25,13 +26,14 @@ const AUDIO: &str = "koma-audio";
 const SUBTITLES: &str = "koma-subtitles";
 
 /// The files the tests can open.
-const FILES: [(&str, &[u8]); 6] = [
+const FILES: [(&str, &[u8]); 7] = [
     ("mp4", H264_AAC_MP4),
     ("flac", AV1_FLAC_MKV),
     ("features", HEVC10_FEATURES_MKV),
     ("ass", SUBS_ASS_FONT_MKV),
     ("bitmap", SUBS_BITMAP_MKV),
     ("subs.srt", SUBS_SRT),
+    ("hdr10", HDR10_META_MKV),
 ];
 
 fn ms(millis: i64) -> MediaTime {
@@ -45,7 +47,7 @@ fn film(name: &str) -> Playable {
     playable(&[(path(name), info(clip))], &[]).unwrap()
 }
 
-fn open(name: &str, at: i64, paused: bool) -> Command {
+pub(crate) fn open(name: &str, at: i64, paused: bool) -> Command {
     Command::Open {
         playable: film(name),
         at: ms(at),
@@ -71,7 +73,7 @@ fn with_sidecars(names: &[&str], at: i64, paused: bool) -> Command {
     }
 }
 
-fn subtitle(id: Option<u32>) -> Command {
+pub(crate) fn subtitle(id: Option<u32>) -> Command {
     Command::SelectTrack {
         kind: TrackKind::Subtitle,
         id: id.map(TrackId),
@@ -93,7 +95,7 @@ fn opener() -> Opener {
 
 /// Takes the workers of a player, which then take turns on the test's thread. So nothing depends on how fast the machine is.
 #[derive(Clone, Default)]
-struct OneThread(Arc<Mutex<Waiting>>);
+pub(crate) struct OneThread(Arc<Mutex<Waiting>>);
 
 #[derive(Default)]
 struct Waiting {
@@ -116,12 +118,12 @@ impl Threads for OneThread {
 type Named = (String, Box<dyn Job>);
 
 /// A player whose time and device the test runs. The threads go before the player, which would wait for them.
-struct Bench {
+pub(crate) struct Bench {
     jobs: Vec<Named>,
     /// Those that hang in a call of the system.
     hung: Vec<Named>,
     threads: OneThread,
-    player: Player,
+    pub(crate) player: Player,
     device: FakeDevice,
     origin: Instant,
     events: mpsc::Receiver<PlayerEvent>,
@@ -131,18 +133,33 @@ struct Bench {
 
 impl Bench {
     /// Marks the shown picture as one of a hardware decoder.
-    fn fake_surface(&mut self) {
+    pub(crate) fn fake_surface(&mut self) {
         let frame = self.player.shown.frame.as_mut().unwrap();
         frame.set_fake_hw_surface();
+    }
+
+    /// This instant on the player's clock.
+    pub(crate) fn at(&self) -> Instant {
+        self.origin + Duration::from_nanos(u64::try_from(self.now()).unwrap())
+    }
+
+    /// How many pictures the GPU may still read.
+    pub(crate) fn held(&self) -> usize {
+        self.player.frames.in_flight_len()
+    }
+
+    /// The queue of the subtitles, to keep it in use.
+    pub(crate) fn canvases(&self) -> Arc<CanvasQueue> {
+        self.player.canvases.clone()
     }
 }
 
 impl Bench {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::on(OneThread::default(), VideoConfig::default()).unwrap()
     }
 
-    fn on(threads: OneThread, video: VideoConfig) -> io::Result<Self> {
+    pub(crate) fn on(threads: OneThread, video: VideoConfig) -> io::Result<Self> {
         let device = FakeDevice::new(48_000, 2);
         let origin = Instant::now();
         let (tell, events) = mpsc::channel();
@@ -183,7 +200,7 @@ impl Bench {
     }
 
     /// Gives a command and lets the threads do what follows, in no time.
-    fn command(&mut self, command: Command) {
+    pub(crate) fn command(&mut self, command: Command) {
         self.player.command(command);
         self.settle();
     }
@@ -205,7 +222,7 @@ impl Bench {
     }
 
     /// Lets the workers do all there is to do at this instant.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         let mut quiet = 0;
         for _ in 0..100_000 {
             quiet = if self.turn() { 0 } else { quiet + 1 };

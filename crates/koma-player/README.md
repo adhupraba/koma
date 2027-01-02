@@ -45,10 +45,20 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   surface together with its colour and HDR metadata as a [`GpuFrame`](../koma-render/README.md), returning `None` for software or empty frames.
 - `subtitle_image(canvas) -> SubtitleImage<'_>` — borrows a `SubtitleCanvas`'s pixels and size for
   [`Renderer::set_subtitles`](../koma-render/README.md) and `SubtitleStaging::write` without copying; the content box is the canvas's dirty box.
+- `VideoView` — draws the pictures of a `Player` into a texture that a screen shows
+  ([ADR-0025](../../docs/adr/0025-video-and-ui-composition.md)), one film after another, on the thread that submits to the `wgpu::Queue`.
+  `new(device, queue, ambient)` takes the level of the glow. `set_renderer` takes a renderer made on another thread; without one, the first draw makes
+  it. `film(sample_aspect)` begins a film, before the player gets the command that opens it. `draw(player, size, at) -> Drawn` draws when there is
+  something new: call it after `PlayerEvent::Picture`, `State` and `Subtitles`, after a change of size and while `Drawn::again`. `Drawn` also has
+  a texture to show from now on (a new one for each film and size) and the first error of each kind in a film. `set_playing` tells what the player
+  does not: whether the film plays. `forget_film` lets go of the film and `end` of the renderer too.
 
 ## Internals
 - `Player` is a handle: the engine thread runs `engine::Engine`, which gives the `Core` every message and the time, and performs its actions on the demux,
   video, sound and subtitle threads. It decides nothing. Every open, seek and track change gets new packet queues, so nothing of the old place is left in them.
+- `view::VideoView` gives the renderer the subtitles only when they change, or when a failed draw has lost them. A hardware picture goes through
+  `Player::draw_surface`, which draws it and keeps its surface until `on_submitted_work_done`; a software picture is uploaded, from its staging slot
+  when it has one, and drawn. Dynamic peak is on, and no glass is drawn.
 - `core::Core` takes every decision: an input and the time go in, actions come out. It knows no thread, device or clock, so its tests move the time themselves.
   The public state is never set. It follows from a few facts after each input (an error, what has arrived, whether the user paused, whether both lanes are
   ready), so no two of these can contradict the state. `film::Film` holds what is open, `lanes::Lanes` whether sound and picture are ready, and
@@ -123,6 +133,11 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   says is there goes out 1 s at a time, so the sound clock runs on. Without a device it closes the packet queue, so the demux thread never waits for it.
 
 ## Invariants
+- `VideoView` draws nothing without a film, and after `film` nothing until the first picture of another epoch: until the engine has handled `Stop`,
+  the player still gives the picture of the film before.
+- `VideoView::forget_film` comes before the player stops or goes, so that the renderer holds no imported surface when FFmpeg frees its frame pool
+  ([ADR-0066](../../docs/adr/0066-named-threads-instead-of-tokio.md)). It does not touch the texture, so a screen that still shows it keeps the last
+  picture.
 - Playback goes on without a sound device, by the system clock. Every play, seek and track change asks for the device again without waiting for it, and the
   sound joins at the same position when it answers. A device that fails three times in a row within a second of opening is left alone until then; the
   other threads then begin again at the position without sound, so the demux thread never waits for a sound queue that nobody takes. The sound thread
@@ -188,3 +203,5 @@ The tests that need a GPU take it from `test_media::shared_gpu()`, which opens o
 They wait with `poll(wait_indefinitely)` and set no deadline of their own, because a software GPU can take seconds for one wait.
 They must not call `open_device()` themselves: a second Vulkan instance can crash the loader
 ([ADR-0057](../../docs/adr/0057-one-test-device-from-open-device.md)).
+The tests of `view` share one renderer too, and draw a fake hardware surface through a fake in place of `Renderer::draw_gpu`, because such a surface
+must never reach a driver.

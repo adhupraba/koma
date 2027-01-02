@@ -202,7 +202,7 @@ mod tests {
     const MACOS: &str = "cargo-zigbuild clippy --target aarch64-apple-darwin --workspace --all-targets --locked -- -D warnings";
 
     /// What every run says first.
-    const LEFT_OUT: &str = "[skipped] koma-render, 19 tests and the mutants of the files they cover: \
+    const LEFT_OUT: &str = "[skipped] koma-render, 45 tests and the mutants of the files they cover: \
                             Wine cannot run them, see xtask/src/cross/gaps.rs\n";
 
     fn tests_command() -> String {

@@ -21,6 +21,12 @@ const NAME: &str = "Wine cannot create a file whose name is not Unicode";
 const LINK: &str = "Wine cannot make links to folders, which the test needs";
 const GPU: &str = "it needs a test GPU adapter, and Wine opens no D3D12 device";
 
+/// What only the GPU tests of the video view cover.
+const VIEW: &[&str] = &[
+    "crates/koma-player/src/player.rs",
+    "crates/koma-player/src/view.rs",
+];
+
 /// The tests found to fail under Wine 10.0 (2026-12-28). A row goes when Wine learns to run its test.
 pub const GAPS: &[Gap] = &[
     Gap {
@@ -164,6 +170,144 @@ pub const GAPS: &[Gap] = &[
         reason: GPU,
     },
     Gap {
+        test: "view::tests::the_first_picture_is_drawn",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::nothing_new_draws_nothing",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_new_picture_is_drawn_into_the_same_texture",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_picture_that_is_gone_leaves_the_last_one",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::other_subtitles_alone_are_drawn",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::another_size_gives_another_texture_with_the_picture",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_size_of_zero_draws_nothing",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::nothing_is_drawn_without_a_film",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::an_old_picture_does_not_show_in_the_next_film",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_paused_film_asks_for_no_more_frames",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_busy_picture_is_asked_for_again",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_waiting_readback_is_drawn_once_more",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::forgetting_a_film_shows_none_of_it",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::forgetting_a_film_leaves_the_texture_alone",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::the_shape_of_the_film_is_kept",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_new_film_tells_the_player_the_size",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::pictures_and_subtitles_from_upload_buffers_are_drawn",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_refused_subtitle_image_takes_the_old_one_off",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::subtitles_come_back_with_a_new_renderer",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::the_view_makes_a_renderer_when_none_was_given_and_ends_with_it",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_hardware_picture_goes_through_draw_surface",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::a_refused_surface_gives_the_subtitles_again",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
+        test: "view::tests::an_error_is_logged_once_for_each_film",
+        file: "crates/koma-player/src/view/tests.rs",
+        also: VIEW,
+        reason: GPU,
+    },
+    Gap {
         test: "video::tests::a_full_staging_ring_still_advances_software_pictures_for_direct_upload",
         file: "crates/koma-player/src/video/tests.rs",
         also: &[
@@ -257,7 +401,7 @@ pub(crate) mod tests {
         let tests: BTreeSet<&str> = GAPS.iter().map(|gap| gap.test).collect();
         assert_eq!(tests.len(), GAPS.len());
         assert!(GAPS.iter().all(|gap| !gap.reason.is_empty()));
-        assert_eq!(GAPS.len(), 22);
+        assert_eq!(GAPS.len(), 45);
     }
 
     #[test]
@@ -286,6 +430,8 @@ pub(crate) mod tests {
                 "crates/koma-player/src/test_media.rs",
                 "crates/koma-player/src/video.rs",
                 "crates/koma-player/src/video/tests.rs",
+                "crates/koma-player/src/view.rs",
+                "crates/koma-player/src/view/tests.rs",
                 "crates/koma-sources/src/local.rs",
                 "crates/koma-viewer/src/sidecars.rs",
             ]

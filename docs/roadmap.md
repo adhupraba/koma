@@ -74,7 +74,7 @@ Build order (each step is a tested crate before integration):
     and zero missed vsyncs are missed on the Radeon 780M; the app is at most 0.32 ms above the gallery
     ([results](testing/performance.md#step-11-pull-request-9-frame-times-with-real-cards-2027-01-01)); of the tenth,
     10a (#197), 10b-1 (#199), 10b-2a (#201), 10b-2b (#202), 10c-1 (#203), 10c-2 (#204), 10c-3 (#205) and 10c-4 (#206) are merged. 10d, video in the window, comes in six; the first, 10d-1, is
-    what the player needs below the app.
+    what the player needs below the app (#208), and the second, 10d-2, the video picture in `koma-player`.
 
 Applies from the first crate: input limits and fuzz targets for each parser ([ADR-0026](adr/0026-security-model.md)),
 redacted logging, and the platform minimums in [platforms](platforms.md).
