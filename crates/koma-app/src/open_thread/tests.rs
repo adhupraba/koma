@@ -11,7 +11,7 @@ use super::*;
 use crate::online::Online;
 use crate::outbox::Outbox;
 use crate::source_root::SourceMaker;
-use crate::source_root::tests::FakeRoot;
+use crate::source_root::tests::{FakeRoot, not_unicode_name};
 use crate::store_thread::Work;
 use crate::workers::{Times, WatchedSource};
 
@@ -461,6 +461,15 @@ fn a_launched_file_whose_name_is_no_path_is_an_error() {
         if std::fs::write(&file, CLIP).is_ok() {
             assert_eq!(fixture.error(PlayTarget::File(file)), OpenError::Unreadable);
         }
+    }
+}
+
+/// Asked without a disk, which on some systems holds no such name.
+#[test]
+fn a_path_without_a_name_in_unicode_is_no_loose_film() {
+    for file in [PathBuf::from(".."), Path::new("a").join(not_unicode_name())] {
+        let found = loose(&file);
+        assert!(matches!(found, Err(OpenError::Unreadable)), "{file:?}");
     }
 }
 

@@ -370,6 +370,24 @@ mod tests {
         assert_eq!(found(dir.path()), []);
     }
 
+    /// Listed by a fake, because no file system of Windows holds such a name.
+    #[test]
+    fn discover_leaves_out_a_listed_name_that_is_no_path() {
+        let root = FakeRoot::default();
+        let listed = [
+            entry("film.a\\b.srt", EntryKind::File),
+            entry("film.a\\b.sub", EntryKind::File),
+            entry("film.srt", EntryKind::File),
+            // A link that leads to nothing is not offered.
+            entry("film.de.srt", EntryKind::Link),
+        ]
+        .map(|entry| (entry, None));
+        root.set(MemorySource::new().with_dir(None, listed.into()));
+        let film = VPath::new(SOURCE, "film.mkv").unwrap();
+        let found = discover(&root, &film, &Interrupt::new());
+        assert_eq!(found, [sidecar("film.srt", None)]);
+    }
+
     #[test]
     fn discover_leaves_out_folders_inside_subs() {
         let dir = folder(&[("Subs/English.srt", b"")]);

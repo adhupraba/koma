@@ -5,7 +5,7 @@ use koma_core::fakes::MemorySource;
 use koma_core::{Interrupt, MediaTime, Playable, Segment, Source, SourceError, SourceId, VPath};
 
 use super::*;
-use crate::source_root::tests::FakeRoot;
+use crate::source_root::tests::{FakeRoot, not_unicode_name};
 
 fn source(id: i64, root: &str) -> Source {
     Source {
@@ -39,12 +39,9 @@ fn path_in_sources_compares_components() {
     assert_eq!(found, Some(path(2, "c.mkv")));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_name_that_is_not_unicode_is_in_no_source() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-    let file = Path::new("/v").join(OsStr::from_bytes(b"a\xff.mkv"));
+    let file = Path::new("/v").join(not_unicode_name());
     assert_eq!(path_in_sources(&file, &[source(1, "/v")]), None);
 }
 

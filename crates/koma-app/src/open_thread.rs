@@ -357,11 +357,11 @@ fn found(
 
 /// A file outside every source: its folder is its source, and nothing is saved for it.
 fn loose(file: &Path) -> Result<Found, OpenError> {
-    let (Some(folder), Some(name)) = (file.parent(), file.file_name().and_then(OsStr::to_str))
-    else {
+    let named = file.file_name().and_then(OsStr::to_str);
+    let named = named.and_then(|name| VPath::new(LOOSE, name).ok());
+    let (Some(folder), Some(path)) = (file.parent(), named) else {
         return Err(OpenError::Unreadable);
     };
-    let path = VPath::new(LOOSE, name).map_err(|_| OpenError::Unreadable)?;
     Ok(Found {
         root: Arc::new(LocalRoot::at(folder)),
         parts: vec![path.clone()],

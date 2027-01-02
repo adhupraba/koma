@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +11,15 @@ use koma_core::{EntryKind, FileStat, Interrupt, RandomAccess, SourceId};
 
 use super::*;
 use crate::workers::lock;
+
+/// A name that is not Unicode: a lone byte on Unix, half a surrogate pair on Windows.
+pub(crate) fn not_unicode_name() -> OsString {
+    #[cfg(unix)]
+    let name = std::os::unix::ffi::OsStringExt::from_vec(b"a\xff.mp4".to_vec());
+    #[cfg(windows)]
+    let name = std::os::windows::ffi::OsStringExt::from_wide(&[0x61, 0xD800]);
+    name
+}
 
 /// What a test does when a folder is listed, with the path of the folder, `None` for the root. It may block.
 type Hook = Box<dyn FnMut(Option<&str>) + Send>;
