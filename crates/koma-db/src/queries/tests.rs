@@ -3202,3 +3202,82 @@ fn files_in_the_root_make_no_folder() {
     library.file("root.mkv");
     assert_eq!(library.databases.library_folders(), Ok(Vec::new()));
 }
+
+#[test]
+fn file_at_finds_a_file_and_not_a_gone_one() {
+    let library = Library::new();
+    let file = library.file("Films/a.mkv");
+    let path = library.path("Films/a.mkv");
+    let found = library.databases.file_at(&path).unwrap().unwrap();
+    assert_eq!(found.id, file);
+    assert_eq!(found.path, path);
+    assert_eq!(found.stat, stat("Films/a.mkv"));
+    assert!(found.fingerprinted);
+    assert!(!found.gone);
+    let other = library.path("Films/b.mkv");
+    assert_eq!(library.databases.file_at(&other).unwrap(), None);
+    library.gone("Films/a.mkv");
+    assert_eq!(library.databases.file_at(&path).unwrap(), None);
+}
+
+#[test]
+fn file_at_tells_sources_apart() {
+    let library = Library::new();
+    let file = library.file("a.mkv");
+    let second = library
+        .databases
+        .user()
+        .add_source("More", "/more")
+        .unwrap();
+    let there = VPath::new(second, "a.mkv").unwrap();
+    assert_eq!(library.databases.file_at(&there).unwrap(), None);
+    let other = library.write(0, |batch| batch.save_file(&there, stat("a.mkv")).unwrap());
+    let found = library.databases.file_at(&there).unwrap().unwrap();
+    assert_eq!(found.id, other);
+    assert!(!found.fingerprinted);
+    let first = library.databases.file_at(&library.path("a.mkv")).unwrap();
+    assert_eq!(first.unwrap().id, file);
+}
+
+#[test]
+fn file_at_reports_a_table_that_cannot_be_read() {
+    let library = Library::new();
+    library.file("a.mkv");
+    library
+        .databases
+        .library
+        .lock()
+        .execute_batch("ALTER TABLE files RENAME COLUMN size TO bytes;")
+        .unwrap();
+    let found = library.databases.file_at(&library.path("a.mkv"));
+    assert!(matches!(
+        found,
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn items_of_file_gives_both_episodes() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Signal", &[(Some(1), 1)], 1);
+    let file = library.file_id("Signal/Some(1) 1.mkv");
+    let second = library.write(2, |batch| {
+        let kind = ItemKind::Episode {
+            show,
+            season: Some(1),
+            episode: 2,
+        };
+        let item = batch.add_item(kind, "Part 2", None).unwrap();
+        batch.add_part(item, file, 1).unwrap();
+        item
+    });
+    assert_eq!(
+        library.databases.items_of_file(file).unwrap(),
+        [episodes[0], second]
+    );
+    let alone = library.file("alone.mkv");
+    assert_eq!(library.databases.items_of_file(alone).unwrap(), []);
+}

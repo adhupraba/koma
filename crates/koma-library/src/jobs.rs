@@ -8,10 +8,10 @@ use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
 
 use koma_core::{
-    DetailsSource, FileId, FileStat, Interrupt, ItemId, ItemKey, Job, JobKind, JobStore, JobTarget,
-    JobWrite, LONGEST_WAIT, LibraryFile, MatchItemKind, MatchState, MediaProbe, MediaSource,
-    NfoHint, PictureStore, ProbeError, SearchError, SearchKind, SourceError, SourceId, StoreError,
-    TitleSearch, job_priority,
+    DetailsSource, FileId, FileStat, Interrupt, ItemId, ItemKey, Job, JobId, JobKind, JobStore,
+    JobTarget, JobWrite, LONGEST_WAIT, LibraryFile, MatchItemKind, MatchState, MediaProbe,
+    MediaSource, NfoHint, PictureStore, ProbeError, SearchError, SearchKind, SourceError, SourceId,
+    StoreError, TitleSearch, job_priority,
 };
 
 use crate::beside::{self, LookError};
@@ -223,6 +223,82 @@ pub fn run_ready_jobs(
     Ok(report)
 }
 
+/// Gives `file` its fingerprint now, outside the queue. True when it has one afterwards.
+///
+/// The id of the file and those of its items can be others then: a renamed or moved file takes the row it had before
+/// ([`JobWrite::set_fingerprint`], ADR-0062). Read the file again by its path.
+///
+/// Nothing is written while something plays, or when the file changed since it was listed. A queued job for the file
+/// stays and completes itself later, because the file then needs none.
+///
+/// # Errors
+/// Returns any [`StoreError`] produced while updating the job store.
+pub fn fingerprint_now(
+    store: &dyn JobStore,
+    media: &dyn MediaSource,
+    file: &LibraryFile,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<bool, StoreError> {
+    if file.fingerprinted {
+        return Ok(true);
+    }
+    if !needs_fingerprint(file) {
+        return Ok(false);
+    }
+    write_fingerprint(store, media, file, None, now, interrupt)
+        .map(|written| written == Written::Tried(true))
+}
+
+/// How reading and storing a fingerprint went.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Written {
+    Interrupted,
+    /// The file could not be read.
+    Unreadable,
+    /// Something plays, so nothing was written.
+    Held,
+    /// Whether it was stored: not when the file changed since it was listed.
+    Tried(bool),
+}
+
+/// Reads the fingerprint of `file` and stores it, asks for the matches that it allows and completes `job`.
+fn write_fingerprint(
+    store: &dyn JobStore,
+    media: &dyn MediaSource,
+    file: &LibraryFile,
+    job: Option<JobId>,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<Written, StoreError> {
+    let mut stream = match media.open(&file.path, interrupt.clone()) {
+        Ok(stream) => stream,
+        Err(SourceError::Interrupted) => return Ok(Written::Interrupted),
+        Err(_) => return Ok(Written::Unreadable),
+    };
+    let hash = match fingerprint::compute(&mut *stream, file.stat.size) {
+        Ok(Some(hash)) => hash,
+        Err(SourceError::Interrupted) => return Ok(Written::Interrupted),
+        Ok(None) | Err(_) => return Ok(Written::Unreadable),
+    };
+    let mut written = Written::Tried(false);
+    store.write_jobs(now, &mut |batch| {
+        if batch.playing_item().is_some() {
+            written = Written::Held;
+            return Ok(());
+        }
+        if batch.set_fingerprint(file.id, file.stat, &hash)? {
+            written = Written::Tried(true);
+            batch.enqueue_matches_for_file(&file.path)?;
+            if let Some(job) = job {
+                batch.complete_job(job)?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(written)
+}
+
 fn run_fingerprint<'a>(
     store: &dyn JobStore,
     source_lookup: &dyn Fn(SourceId) -> Option<&'a dyn MediaSource>,
@@ -240,33 +316,12 @@ fn run_fingerprint<'a>(
     let Some(media) = source_lookup(file.path.source()) else {
         return defer_job(store, job, now);
     };
-    let mut stream = match media.open(&file.path, interrupt.clone()) {
-        Ok(stream) => stream,
-        Err(SourceError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
-        Err(_) => return defer_job(store, job, now),
+    let applied = match write_fingerprint(store, media, &file, Some(job.id), now, interrupt)? {
+        Written::Interrupted => return Ok(StepOutcome::Interrupted(job.target)),
+        Written::Unreadable => return defer_job(store, job, now),
+        Written::Held => return Ok(StepOutcome::Deferred(job.target)),
+        Written::Tried(applied) => applied,
     };
-    let hash = match fingerprint::compute(&mut *stream, file.stat.size) {
-        Ok(Some(hash)) => hash,
-        Err(SourceError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
-        Ok(None) | Err(_) => return defer_job(store, job, now),
-    };
-    let mut applied = false;
-    let mut held = false;
-    store.write_jobs(now, &mut |batch| {
-        if batch.playing_item().is_some() {
-            held = true;
-            return Ok(());
-        }
-        applied = batch.set_fingerprint(file.id, file.stat, &hash)?;
-        if applied {
-            batch.enqueue_matches_for_file(&file.path)?;
-            batch.complete_job(job.id)?;
-        }
-        Ok(())
-    })?;
-    if held {
-        return Ok(StepOutcome::Deferred(job.target));
-    }
     finish_file_write(store, job, file_id, file.stat, now, applied, |current| {
         Ok(needs_fingerprint(current))
     })

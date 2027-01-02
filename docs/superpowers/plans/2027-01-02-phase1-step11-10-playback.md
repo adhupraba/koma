@@ -19,6 +19,8 @@
 | 10c | `feat/playback-step11-10c` | the playback session, media keys, sleep | 95 (all in `koma-app`) |
 | 10d | `feat/playback-step11-10d` | video in the window, entry points, `koma-viewer` removed | 75 (5 in `koma-render`, 5 in `koma-player`) |
 
+**10b came in two (2027-01-02):** the whole of Tasks 5 to 8 counted 124 mutants, 110 of them in `koma-app`, and a Windows shard of it was likely to need more than 900 s (an estimate from the times of earlier pull requests). 10b-1 (`feat/prepare-step11-10b1`) holds Tasks 5 and 6, 10b-2 (`feat/prepare-step11-10b`) Tasks 7 and 8. In Task 8 the file is read again after `fingerprint_now`: a renamed or moved file takes its old row, and with it another id.
+
 **Written:** 2027-01-02 at `main` `ff0d4ed`. Names and signatures were read in the code. One thing was compiled: `Player`, `Renderer`, `HwDecodeCap` and `wgpu::Texture` are `Send`. Nothing was measured; the mutant counts are estimates.
 
 ## Global Constraints
@@ -227,7 +229,7 @@ Finish(FileId)
 
 **Interfaces — Produces:**
 ```rust
-/// Gives `file` its fingerprint now, outside the queue. True when it has one afterwards. Its items can be others then.
+/// Gives `file` its fingerprint now, outside the queue. True when it has one afterwards. Its id and its items can be others then.
 /// Nothing is written while something plays, or when the file changed since it was listed.
 pub fn fingerprint_now(store: &dyn JobStore, media: &dyn MediaSource, file: &LibraryFile, now: SystemTime,
     interrupt: &Interrupt) -> Result<bool, StoreError>;

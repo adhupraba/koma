@@ -13,7 +13,7 @@ use rusqlite::{OptionalExtension, Row};
 use crate::Databases;
 use crate::error::DbError;
 use crate::library::{
-    FILE, LibraryBatch, all, begin_batch, finish_batch, from_nanos, stored, stored_path,
+    FILE, FileRow, LibraryBatch, all, begin_batch, finish_batch, library_file, stored, stored_path,
     to_store_error,
 };
 use crate::user::millis;
@@ -43,24 +43,10 @@ impl Databases {
         let row = FILE.sqlite(
             library
                 .connection
-                .query_one(sql, [file.0], |row| {
-                    <(i64, i64, String, i64, i64, bool, bool)>::try_from(row)
-                })
+                .query_one(sql, [file.0], |row| FileRow::try_from(row))
                 .optional(),
         )?;
-        row.map(|(id, source, path, size, modified, gone, fingerprinted)| {
-            stored_path(source, path).map(|path| LibraryFile {
-                id: FileId(id),
-                path,
-                stat: FileStat {
-                    size: size.cast_unsigned(),
-                    modified: from_nanos(modified),
-                },
-                gone,
-                fingerprinted,
-            })
-        })
-        .transpose()
+        row.map(library_file).transpose()
     }
 
     /// Returns the stored probe outcome for `file`, or `None` when the file is missing or has not been probed yet.

@@ -21,6 +21,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   it changed as `Marked`; `undo(&marked)` puts it back. `finish(file, now)` marks what a file holds as watched at the end of
   a video.
 - `Databases::files(source)`: the files that the library knows, also those that are gone, for comparing with a listing.
+- `Databases::file_at(path)`: the file at a path that is not gone, also one in a folder that is left out;
+  `items_of_file(file)`: the items that hold it, by id.
 - `Databases::beside_files(source)`: the NFO and recognised local artwork files remembered beside videos in a source,
   ordered by path (version 5 of `library.db`).
 - `Databases::file(file)`, `file_probe(file)`, `match_item(item)`, `show_episodes_to_match(show)`,

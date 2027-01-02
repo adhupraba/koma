@@ -3129,3 +3129,122 @@ fn a_position_saved_under_the_given_key_is_found() {
         pos
     );
 }
+
+/// A listed file that has no fingerprint, with its item and the source that holds its bytes.
+fn unread(db: &TestDb) -> (LibraryFile, ItemId, MemorySource) {
+    let data = b"glass-harbour-content".to_vec();
+    let (file, item, _) = db.add_film_with_job("a.mkv", &data, 1, JobKind::Fingerprint);
+    let file = db.databases.file(file).unwrap().unwrap();
+    (file, item, MemorySource::new().with_file("a.mkv", data))
+}
+
+fn fingerprinted(db: &TestDb, file: &LibraryFile) -> bool {
+    db.databases.file(file.id).unwrap().unwrap().fingerprinted
+}
+
+fn now_of(db: &TestDb, media: &dyn MediaSource, file: &LibraryFile) -> bool {
+    fingerprint_now(&db.databases, media, file, ts(2), &Interrupt::new()).unwrap()
+}
+
+#[test]
+fn fingerprint_now_gives_the_key() {
+    let db = TestDb::new();
+    let (file, item, media) = unread(&db);
+    assert!(now_of(&db, &media, &file));
+    assert!(fingerprinted(&db, &file));
+    assert!(
+        db.databases
+            .match_item(item)
+            .unwrap()
+            .unwrap()
+            .key
+            .is_some()
+    );
+    let next = db.databases.next_job(ts(3), &[JobKind::Match], None);
+    assert_eq!(next.unwrap().unwrap().target, JobTarget::Match(item));
+}
+
+#[test]
+fn fingerprint_now_reads_nothing_when_it_is_known() {
+    let db = TestDb::new();
+    let (mut file, _, _) = unread(&db);
+    file.fingerprinted = true;
+    assert!(now_of(&db, &MemorySource::new(), &file));
+}
+
+#[test]
+fn fingerprint_now_says_false_for_a_changed_file() {
+    let db = TestDb::new();
+    let (file, _, media) = unread(&db);
+    let mut older = file.clone();
+    older.stat.modified = ts(0);
+    assert!(!now_of(&db, &media, &older));
+    assert!(!fingerprinted(&db, &file));
+
+    let shorter = MemorySource::new().with_file("a.mkv", b"glass".to_vec());
+    assert!(!now_of(&db, &shorter, &file));
+    assert!(!now_of(&db, &MemorySource::new(), &file));
+    assert!(!fingerprinted(&db, &file));
+
+    // Nothing is read of a file that is gone or empty.
+    let gone = LibraryFile {
+        gone: true,
+        ..file.clone()
+    };
+    assert!(!now_of(&db, &media, &gone));
+    let mut empty = file.clone();
+    empty.stat.size = 0;
+    assert!(!now_of(&db, &media, &empty));
+    assert!(!fingerprinted(&db, &file));
+}
+
+#[test]
+fn fingerprint_now_writes_nothing_while_something_plays() {
+    let db = TestDb::new();
+    let (file, item, media) = unread(&db);
+    db.databases.set_playing(Some(item)).unwrap();
+    assert!(!now_of(&db, &media, &file));
+    assert!(!fingerprinted(&db, &file));
+    db.databases.set_playing(None).unwrap();
+    assert!(now_of(&db, &media, &file));
+}
+
+#[test]
+fn fingerprint_now_stops_when_interrupted() {
+    let db = TestDb::new();
+    let (mut file, _, _) = unread(&db);
+    // The size that the stream of the source claims.
+    file.stat.size = 4;
+    let sources: [&dyn MediaSource; 2] = [&InterruptOnOpenSource, &InterruptOnReadSource];
+    for source in sources {
+        let interrupt = Interrupt::new();
+        let done = fingerprint_now(&db.databases, source, &file, ts(2), &interrupt);
+        assert!(!done.unwrap());
+        assert!(interrupt.is_triggered());
+    }
+    assert!(!fingerprinted(&db, &file));
+}
+
+#[test]
+fn the_queued_job_completes_afterwards() {
+    let db = TestDb::new();
+    let (file, _, media) = unread(&db);
+    assert!(now_of(&db, &media, &file));
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: None,
+        enrich: None,
+    };
+    let outcome = run_next_job(&db.databases, &services, ts(3), &Interrupt::new()).unwrap();
+    assert_eq!(
+        outcome,
+        StepOutcome::Completed(JobTarget::Fingerprint(file.id))
+    );
+    assert!(
+        db.databases
+            .next_job(ts(3), &[JobKind::Fingerprint], None)
+            .unwrap()
+            .is_none()
+    );
+}
