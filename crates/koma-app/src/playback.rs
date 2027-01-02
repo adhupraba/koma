@@ -478,7 +478,8 @@ impl Playback {
         MediaState {
             now: Some(NowPlaying {
                 title: Some(view.title.clone()),
-                subtitle: Some(view.line.clone()),
+                // No line is no artist, not an artist without a name.
+                subtitle: (!view.line.is_empty()).then(|| view.line.clone()),
                 duration: watching.length.map(duration),
                 ..NowPlaying::default()
             }),

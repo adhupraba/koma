@@ -284,18 +284,15 @@ fn an_opened_film_starts_at_its_position() {
     assert!(busy(&playback, 500), "the spinner's time runs on");
 }
 
-#[test]
-fn an_opened_film_shows_the_title_of_its_card() {
-    let mut playback = Playback::new(SLIDE);
-    play(&mut playback, "a.mkv", 0);
-    let mut answer = film(1);
-    answer.card = Some(Card {
+/// The card of a film with this year and no genres.
+fn card(year: Option<u16>) -> Card {
+    Card {
         id: ItemId(1),
         kind: CardKind::Film,
         key: None,
         title: "Interference".to_owned(),
         show_title: None,
-        year: Some(2024),
+        year,
         state: ItemState::default(),
         progress: Progress::Unwatched,
         poster: None,
@@ -305,7 +302,31 @@ fn an_opened_film_shows_the_title_of_its_card() {
         length: None,
         rating_tenths: None,
         genres: Vec::new(),
+    }
+}
+
+#[test]
+fn an_empty_line_is_not_told_as_an_artist() {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    let mut answer = film(1);
+    answer.card = Some(card(None));
+    let actions = playback.opened(Ok(Box::new(answer)), &Strings::english(), ms(0));
+    let now = actions.iter().find_map(|action| match action {
+        PlaybackAction::Media(state) => state.now.as_ref(),
+        _ => None,
     });
+    let now = now.unwrap();
+    assert_eq!(now.title.as_deref(), Some("Interference"));
+    assert_eq!(now.subtitle, None);
+}
+
+#[test]
+fn an_opened_film_shows_the_title_of_its_card() {
+    let mut playback = Playback::new(SLIDE);
+    play(&mut playback, "a.mkv", 0);
+    let mut answer = film(1);
+    answer.card = Some(card(Some(2024)));
     playback.opened(Ok(Box::new(answer)), &Strings::english(), ms(0));
     let view = playback.view(ms(0)).unwrap();
     assert_eq!(
