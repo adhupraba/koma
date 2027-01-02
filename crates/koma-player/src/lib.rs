@@ -17,6 +17,7 @@ mod subtitles;
 #[cfg(test)]
 mod test_media;
 mod video;
+mod view;
 mod worker;
 
 pub use demux::Opener;
@@ -25,3 +26,4 @@ pub use koma_subs::{Rect, SubtitleCanvas};
 pub use picture::{display_time, gpu_frame, source_frame, subtitle_image};
 pub use player::{Picture, Player, VideoConfig};
 pub use resolve::{Sidecar, playable};
+pub use view::{Drawn, VideoView};

@@ -447,6 +447,17 @@ The real port is `SystemPort` in `crates/koma-app/src/media_port.rs`, which only
 - `koma-platform`: `CanPlay`, `CanPause` and `CanSeek` are true only while the status is not `Stopped` and are told with the status that changes them; `CanGoNext` and `CanGoPrevious` are false until pull request 18.
 - The top 68 px of the player act as the title bar (UI spec 2.9): drag, double click, off in full screen, a click does nothing. The back button lies on that strip and, while hidden, leaves the pointer to it (`Control.takes-pointer`). Dragging cannot be tested headlessly: 10d-4 checks it in the window.
 
+**Changed in 10d-2 (built):**
+- `VideoView` is `crates/koma-player/src/view.rs` with its tests in `view/tests.rs`: `new(device, queue, ambient)`, `set_renderer`, `set_playing`, `film(sample_aspect)`, `draw(player, size, at)`, `forget_film` and `end`. `film` takes no size. `at` comes from `display_time`, so the view needs no refresh rate. `Drawn` is `texture`, `again` and `error`.
+- `again` is "playing, or the picture was busy, or the renderer wants another draw".
+- `forget_film` also drops the view's hold on the texture, without touching it: the screen keeps the last picture, and the next film gets a new texture, which the window shows anew.
+- The player learns the size of the screen with the first draw of each film, so a new player after a failure learns it too.
+- A kind of error is given once for each film in `Drawn::error`; `koma-player` logs nothing. A failed draw is tried again with the next one. A new texture is given out only once a draw into it worked, so the screen keeps the picture it has.
+- A draw without a film asks the player for its picture, so that it lets go of the last one and of the decoder's surfaces. One more draw is needed after `Stop` is handled: 10d-4 draws once when `State(Idle)` comes after a close, and goes on while `Drawn::again`, which passes on that the queue of pictures was in use.
+- When the player's picture is gone, nothing is drawn: after a hardware picture the texture would turn black.
+- `draw_surface` is as in Task 12, and `pub(crate)`. The video texture can be copied (`COPY_SRC`) in test builds only, so that tests can read it back.
+- `the_display_time_is_one_refresh_later` is not needed (10d-1). The mutants of the diff are 37.
+
 ### Task 12: Forget a film, draw and hold a surface
 
 **Files:** Modify `crates/koma-render/src/{renderer.rs,device_select.rs}`, `crates/koma-player/src/player.rs` with their tests and READMEs.
